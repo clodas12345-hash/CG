@@ -48,10 +48,27 @@ jobs:
             fi
             cp android/keystore/fixed-debug.jks "$HOME/.android/debug.keystore"
 
-            DETECT_PASS="${REL_PASS:-android}"
+            DETECT_PASS="${REL_PASS:-}"
             DETECT_ALIAS="${REL_ALIAS:-}"
+            FILE_BYTES="$(wc -c < android/keystore/fixed-debug.jks | tr -d ' ')"
+            echo "DEBUG_KEYSTORE_BASE64 decodificado: ${FILE_BYTES} bytes."
 
-            if keytool -list -keystore android/keystore/fixed-debug.jks -storepass "$DETECT_PASS" >/dev/null 2>&1; then
+            OPEN_OK="false"
+            if [ -n "$DETECT_PASS" ]; then
+              if keytool -list -keystore android/keystore/fixed-debug.jks -storepass "$DETECT_PASS" >/dev/null 2>&1; then
+                OPEN_OK="true"
+              fi
+            else
+              for TRY_PASS in "android" "RotaLucro2026!"; do
+                if keytool -list -keystore android/keystore/fixed-debug.jks -storepass "$TRY_PASS" >/dev/null 2>&1; then
+                  DETECT_PASS="$TRY_PASS"
+                  OPEN_OK="true"
+                  break
+                fi
+              done
+            fi
+
+            if [ "$OPEN_OK" = "true" ]; then
               if [ -z "$DETECT_ALIAS" ]; then
                 DETECT_ALIAS="$(keytool -list -keystore android/keystore/fixed-debug.jks -storepass "$DETECT_PASS" 2>/dev/null | grep 'PrivateKeyEntry' | head -n 1 | cut -d',' -f1 | tr -d ' ')"
               fi
@@ -59,9 +76,14 @@ jobs:
               echo "mode=debug_fixed" >> "$GITHUB_OUTPUT"
               echo "keystore_file=keystore/fixed-debug.jks" >> "$GITHUB_OUTPUT"
               echo "keystore_alias=$DETECT_ALIAS" >> "$GITHUB_OUTPUT"
+              if [ -z "$REL_PASS" ]; then
+                echo "keystore_pass=$DETECT_PASS" >> "$GITHUB_OUTPUT"
+              fi
               echo "Usando Keystore fixa DEBUG_KEYSTORE_BASE64 (alias: $DETECT_ALIAS)."
             else
-              echo "::error::DEBUG_KEYSTORE_BASE64 encontrado, mas a senha padrão 'android' não abriu o arquivo. Adicione ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD nos Secrets do GitHub."
+              KEYTOOL_ERR="$(keytool -list -keystore android/keystore/fixed-debug.jks -storepass "${DETECT_PASS:-android}" 2>&1 | head -n 3 || true)"
+              echo "::error::Não foi possível abrir DEBUG_KEYSTORE_BASE64 (${FILE_BYTES} bytes). Motivo: $KEYTOOL_ERR"
+              echo "::error::Se ela tem uma senha própria, adicione ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD nos Secrets. Se veio corrompida, gere uma nova com '01 - Gerar Keystore Fixa'."
               exit 1
             fi
 
@@ -102,9 +124,9 @@ jobs:
         working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.check_signing.outputs.keystore_file }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'android' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || steps.check_signing.outputs.keystore_pass }}
           ANDROID_KEY_ALIAS: ${{ steps.check_signing.outputs.keystore_alias }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'android' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || steps.check_signing.outputs.keystore_pass }}
         run: |
           gradle assembleDebug --no-daemon
 
