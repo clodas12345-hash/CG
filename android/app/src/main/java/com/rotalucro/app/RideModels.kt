@@ -59,7 +59,8 @@ data class RideOffer(
     val destinationAddress: String,
     val originRegion: String,
     val passengerRating: String,
-    val timestamp: Long
+    val timestamp: Long,
+    val category: String = "Padrão"
 )
 
 data class RideCalculation(
@@ -195,6 +196,7 @@ object RideStorage {
                 put("destinationAddress", item.offer.destinationAddress)
                 put("originRegion", item.offer.originRegion)
                 put("passengerRating", item.offer.passengerRating)
+                put("category", item.offer.category)
                 put("timestamp", item.offer.timestamp)
                 put("decision", item.decision)
             }
@@ -228,7 +230,8 @@ object RideStorage {
                     destinationAddress = obj.optString("destinationAddress", "Destino não capturado"),
                     originRegion = obj.optString("originRegion", "Centro"),
                     passengerRating = obj.optString("passengerRating", "—"),
-                    timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                    timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                    category = obj.optString("category", "Padrão")
                 )
                 val calc = RideCalculator.calculate(offer, settings)
                 val decision = obj.optString("decision", "DETECTED")

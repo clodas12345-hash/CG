@@ -468,7 +468,12 @@ export default function App() {
       const offer: RideOffer = {
         id: `sample_${Date.now()}_${idx}`,
         app: s.app,
-        category: s.app === 'Uber' ? 'UberX' : s.app === '99' ? '99Pop' : 'InDrive Carro',
+        category:
+          s.app === 'Uber'
+            ? (['Uber X', 'Comfort', 'Black', 'Green'][idx % 4] ?? 'Uber X')
+            : s.app === '99'
+              ? (['Pop', 'Pop Express', 'Plus', '99 Eletric Pro'][idx % 4] ?? 'Pop')
+              : 'InDrive Carro',
         fareBRL: s.fare,
         pickupDistanceKm: s.pKm,
         pickupTimeMin: s.pMin,

@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="10dp"
+    android:background="#111827"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <!-- Verdict Accent Bar -->
+    <View
+        android:id="@+id/viewCardVerdictBar"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginBottom="8dp"
+        android:background="#16A34A" />
+
+    <!-- Header: App · Category · Rating · Date -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvCardHeader"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Uber · Black · 18/12 14:00"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvCardRating"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="★ 4.90"
+            android:textColor="#FBBF24"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Metrics Row -->
+    <TextView
+        android:id="@+id/tvCardMetrics"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="R$ 120,36 · R$ 4,05/km · R$ 104,66/h · Líq. R$ 101,06"
+        android:textColor="#34D399"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <!-- Pickup Row with Map Button -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvCardOriginLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Partida (Busca: 6 min · 1,2 km)"
+                android:textColor="#38BDF8"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvCardOrigin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Rua Mendes Júnior, Brás, São Paulo"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnMapOrigin"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="8dp"
+            android:background="#0C4A6E"
+            android:contentDescription="Localizar partida no mapa"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_map_pin" />
+    </LinearLayout>
+
+    <!-- Destination Row with Map Button -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvCardDestLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Destino (Viagem: 63 min · 28,5 km)"
+                android:textColor="#34D399"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvCardDest"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="R. Dom João Guedes de Brito, 301"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnMapDest"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="8dp"
+            android:background="#065F46"
+            android:contentDescription="Localizar destino no mapa"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_map_pin" />
+    </LinearLayout>
+
+    <!-- Full Route Button -->
+    <Button
+        android:id="@+id/btnMapRoute"
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:layout_marginTop="8dp"
+        android:backgroundTint="#1E293B"
+        android:text="Ver rota completa no mapa"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp" />
+
+</LinearLayout>

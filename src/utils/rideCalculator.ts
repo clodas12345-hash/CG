@@ -177,11 +177,22 @@ const SAMPLE_ROUTES: Array<{
   },
 ];
 
-const APP_CATEGORIES: Record<Exclude<RideApp, 'Outro'>, string[]> = {
-  Uber: ['UberX', 'Comfort', 'Uber Bag'],
-  '99': ['99Pop', '99Negocia', '99Plus'],
+export const APP_CATEGORIES: Record<Exclude<RideApp, 'Outro'>, string[]> = {
+  Uber: ['Uber X', 'Comfort', 'Black', 'Green'],
+  '99': ['Pop', 'Pop Express', 'Plus', '99 Eletric Pro'],
   InDrive: ['InDrive Carro', 'Oferta Passageiro', 'InDrive Conforto'],
 };
+
+export const ALL_MAIN_CATEGORIES: string[] = [
+  'Pop',
+  'Pop Express',
+  'Plus',
+  '99 Eletric Pro',
+  'Uber X',
+  'Comfort',
+  'Black',
+  'Green',
+];
 
 export function extractRegion(address: string): string {
   if (!address) return 'Centro';

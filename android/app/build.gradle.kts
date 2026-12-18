@@ -44,6 +44,14 @@ val hasReleaseSigning = !envKeystorePath.isNullOrBlank() &&
     !envKeyPassword.isNullOrBlank() &&
     rootProject.file(envKeystorePath).exists()
 
+val fixedDebugProjectFile = rootProject.file("keystore/fixed-debug.jks")
+val userHomeDebugFile = java.io.File(System.getProperty("user.home"), ".android/debug.keystore")
+val resolvedDebugKeystoreFile = when {
+    fixedDebugProjectFile.exists() && fixedDebugProjectFile.length() > 0L -> fixedDebugProjectFile
+    userHomeDebugFile.exists() && userHomeDebugFile.length() > 0L -> userHomeDebugFile
+    else -> null
+}
+
 android {
     namespace = "com.rotalucro.app"
     compileSdk = 34
@@ -68,6 +76,16 @@ android {
                 enableV2Signing = true
             }
         }
+        getByName("debug") {
+            if (resolvedDebugKeystoreFile != null) {
+                storeFile = resolvedDebugKeystoreFile
+                storePassword = envStorePassword?.takeIf { it.isNotBlank() } ?: "android"
+                keyAlias = envKeyAlias?.takeIf { it.isNotBlank() } ?: "androiddebugkey"
+                keyPassword = envKeyPassword?.takeIf { it.isNotBlank() } ?: "android"
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
     }
 
     buildTypes {
@@ -83,8 +101,10 @@ android {
         }
         debug {
             // Mantém o mesmo applicationId para não duplicar o aplicativo
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
         }
     }

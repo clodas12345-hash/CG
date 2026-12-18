@@ -44,7 +44,7 @@ class FloatingOverlayManager(private val context: Context) {
             val tvFare = view.findViewById<TextView>(R.id.tvOverlayFare)
 
             tvVerdict.text = calc.verdictLabel
-            tvApp.text = "${offer.appName} · ★ ${offer.passengerRating}"
+            tvApp.text = "${offer.appName} · ${offer.category} · ★ ${offer.passengerRating}"
             tvPerKm.text = "${RideCalculator.formatBRL(calc.grossPerKm)}/km"
             tvPerHour.text = "${RideCalculator.formatBRL(calc.grossPerHour)}/h"
             tvNet.text = "Líq: ${RideCalculator.formatBRL(calc.netProfitBRL)} · ${calc.totalDistanceKm.let { String.format("%.1f km", it) }} · ${calc.totalTimeMin}m"

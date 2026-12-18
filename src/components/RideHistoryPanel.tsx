@@ -4,13 +4,43 @@ import {
   LayoutGrid,
   MapPin,
   Navigation,
+  Route,
   Star,
   Table2,
   Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { AnalyzedRideRecord, RideApp, VerdictLevel } from '../types/ride';
-import { extractRegion, formatBRL } from '../utils/rideCalculator';
+import {
+  ALL_MAIN_CATEGORIES,
+  extractRegion,
+  formatBRL,
+} from '../utils/rideCalculator';
+
+const PLACEHOLDER_ADDRESSES = new Set([
+  'entrada manual',
+  'simulação rápida',
+  'origem não informada',
+  'destino não informado',
+  'embarque detectado na tela',
+  'destino detectado na tela',
+  'endereço não capturado',
+  'destino não capturado',
+]);
+
+function isLocatableAddress(address?: string): boolean {
+  if (!address) return false;
+  const normalized = address.trim().toLowerCase();
+  return normalized.length >= 5 && !PLACEHOLDER_ADDRESSES.has(normalized);
+}
+
+function buildMapsPlaceUrl(address: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+}
+
+function buildMapsDirectionsUrl(origin: string, destination: string): string {
+  return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}`;
+}
 
 interface RideHistoryPanelProps {
   records: AnalyzedRideRecord[];
@@ -25,6 +55,7 @@ export function RideHistoryPanel({
 }: RideHistoryPanelProps) {
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [appFilter, setAppFilter] = useState<'Todas' | RideApp>('Todas');
+  const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
   const [verdictFilter, setVerdictFilter] = useState<'Todos' | VerdictLevel>('Todos');
   const [decisionFilter, setDecisionFilter] = useState<
     'Todas' | 'accepted' | 'rejected'
@@ -33,11 +64,14 @@ export function RideHistoryPanel({
   const filtered = useMemo(() => {
     return records.filter((item) => {
       if (appFilter !== 'Todas' && item.offer.app !== appFilter) return false;
+      if (categoryFilter !== 'Todas' && item.offer.category !== categoryFilter) {
+        return false;
+      }
       if (verdictFilter !== 'Todos' && item.calc.verdict !== verdictFilter) return false;
       if (decisionFilter !== 'Todas' && item.decision !== decisionFilter) return false;
       return true;
     });
-  }, [records, appFilter, verdictFilter, decisionFilter]);
+  }, [records, appFilter, categoryFilter, verdictFilter, decisionFilter]);
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
@@ -188,6 +222,34 @@ export function RideHistoryPanel({
           </div>
 
           <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filtrar por categoria"
+            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+          >
+            <option value="Todas">Todas categorias</option>
+            {ALL_MAIN_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filtrar por categoria"
+            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+          >
+            <option value="Todas">Todas categorias</option>
+            {ALL_MAIN_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <select
             value={decisionFilter}
             onChange={(e) =>
               setDecisionFilter(e.target.value as 'Todas' | 'accepted' | 'rejected')
@@ -331,13 +393,13 @@ export function RideHistoryPanel({
                   </div>
                 </div>
 
-                {/* Full Origin & Destination Details */}
+                {/* Full Origin & Destination Details + Map Links */}
                 <div className="space-y-2.5 text-xs">
                   <div className="flex items-start gap-2">
                     <Navigation className="w-3.5 h-3.5 text-sky-500 mt-0.5 shrink-0" />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        De onde vem · <strong className="text-slate-700 dark:text-slate-300">{originRegion}</strong>
+                        Partida · <strong className="text-slate-700 dark:text-slate-300">{originRegion}</strong>
                       </p>
                       <p className="text-slate-800 dark:text-slate-200 leading-snug">
                         {item.offer.originAddress}
@@ -347,13 +409,25 @@ export function RideHistoryPanel({
                         Busca: {item.offer.pickupTimeMin} min ({item.offer.pickupDistanceKm.toFixed(1)} km)
                       </p>
                     </div>
+                    {isLocatableAddress(item.offer.originAddress) && (
+                      <a
+                        href={buildMapsPlaceUrl(item.offer.originAddress)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Localizar partida no mapa"
+                        aria-label="Localizar partida no mapa"
+                        className="shrink-0 p-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400 hover:bg-sky-500/20 transition-colors"
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                   </div>
 
                   <div className="flex items-start gap-2">
                     <MapPin className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Para onde vai · <strong className="text-slate-700 dark:text-slate-300">{destRegion}</strong>
+                        Destino · <strong className="text-slate-700 dark:text-slate-300">{destRegion}</strong>
                       </p>
                       <p className="text-slate-800 dark:text-slate-200 leading-snug">
                         {item.offer.destinationAddress}
@@ -363,7 +437,35 @@ export function RideHistoryPanel({
                         Corrida: {item.offer.tripTimeMin} min ({item.offer.tripDistanceKm.toFixed(1)} km)
                       </p>
                     </div>
+                    {isLocatableAddress(item.offer.destinationAddress) && (
+                      <a
+                        href={buildMapsPlaceUrl(item.offer.destinationAddress)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Localizar destino no mapa"
+                        aria-label="Localizar destino no mapa"
+                        className="shrink-0 p-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors"
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                   </div>
+
+                  {isLocatableAddress(item.offer.originAddress) &&
+                    isLocatableAddress(item.offer.destinationAddress) && (
+                      <a
+                        href={buildMapsDirectionsUrl(
+                          item.offer.originAddress,
+                          item.offer.destinationAddress
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full mt-1 py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Route className="w-3.5 h-3.5 text-emerald-500" />
+                        Ver rota completa no mapa
+                      </a>
+                    )}
                 </div>
               </article>
             );
@@ -398,23 +500,53 @@ export function RideHistoryPanel({
                         {item.offer.app}
                       </span>
                       <span className="text-slate-400 mx-1">·</span>
-                      <span className="font-mono tabular-nums text-amber-500">
-                        ★ {item.offer.passengerRating || '—'}
+                      <span className="text-slate-600 dark:text-slate-300 font-medium">
+                        {item.offer.category}
                       </span>
-                      <span className="block font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="block font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                        <span className="text-amber-500">★ {item.offer.passengerRating || '—'}</span>
+                        {' · '}
                         {new Date(item.offer.timestamp).toLocaleTimeString('pt-BR', {
                           hour: '2-digit',
                           minute: '2-digit',
                         })}
                       </span>
                     </td>
-                    <td className="py-3 px-4 max-w-[260px]">
-                      <p className="truncate text-slate-800 dark:text-slate-200">
-                        {item.offer.originAddress}
-                      </p>
-                      <p className="truncate text-slate-500 dark:text-slate-400">
-                        → {item.offer.destinationAddress}
-                      </p>
+                    <td className="py-3 px-4 max-w-[280px]">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-slate-800 dark:text-slate-200 flex-1">
+                          {item.offer.originAddress}
+                        </p>
+                        {isLocatableAddress(item.offer.originAddress) && (
+                          <a
+                            href={buildMapsPlaceUrl(item.offer.originAddress)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Abrir partida no mapa"
+                            aria-label="Abrir partida no mapa"
+                            className="shrink-0 text-sky-500 hover:text-sky-400"
+                          >
+                            <MapPin className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <p className="truncate text-slate-500 dark:text-slate-400 flex-1">
+                          → {item.offer.destinationAddress}
+                        </p>
+                        {isLocatableAddress(item.offer.destinationAddress) && (
+                          <a
+                            href={buildMapsPlaceUrl(item.offer.destinationAddress)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Abrir destino no mapa"
+                            aria-label="Abrir destino no mapa"
+                            className="shrink-0 text-emerald-500 hover:text-emerald-400"
+                          >
+                            <MapPin className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                       {formatBRL(item.offer.fareBRL)}

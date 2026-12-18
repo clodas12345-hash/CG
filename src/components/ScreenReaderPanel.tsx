@@ -16,7 +16,11 @@ import type {
   SplitZoneAssignment,
   SplitZoneId,
 } from '../types/ride';
-import { calculateRideMetrics, extractRegion } from '../utils/rideCalculator';
+import {
+  APP_CATEGORIES,
+  calculateRideMetrics,
+  extractRegion,
+} from '../utils/rideCalculator';
 import { SemaphoreOverlayCard } from './SemaphoreOverlayCard';
 
 interface ScreenReaderPanelProps {
@@ -39,6 +43,10 @@ interface ApiRideAnalysis {
   originAddress: string;
   destinationAddress: string;
   passengerRating: string;
+  passengerTrips?: string;
+  paymentBadge?: string;
+  stopsCount?: number;
+  appDisplayedPerKm?: number;
   dynamicBoost: string;
   confidenceNote: string;
 }
@@ -89,6 +97,10 @@ export function ScreenReaderPanel({
 
   // Manual quick calculator state
   const [manualApp, setManualApp] = useState<Exclude<RideApp, 'Outro'>>('Uber');
+  const [manualCategory, setManualCategory] = useState('Uber X');
+  const [manualRating, setManualRating] = useState('4.90');
+  const [manualOrigin, setManualOrigin] = useState('');
+  const [manualDest, setManualDest] = useState('');
   const [manualFare, setManualFare] = useState('22.50');
   const [manualPickupKm, setManualPickupKm] = useState('1.1');
   const [manualPickupMin, setManualPickupMin] = useState('4');
@@ -116,6 +128,10 @@ export function ScreenReaderPanel({
       originRegion: extractRegion(origin),
       destinationRegion: extractRegion(dest),
       passengerRating: parsed.passengerRating || '—',
+      passengerTrips: parsed.passengerTrips || '',
+      paymentBadge: parsed.paymentBadge || '',
+      stopsCount: Number(parsed.stopsCount) || 0,
+      appDisplayedPerKm: Number(parsed.appDisplayedPerKm) || 0,
       dynamicBoost: parsed.dynamicBoost || '',
       source,
       zoneId,
@@ -166,6 +182,10 @@ export function ScreenReaderPanel({
               originAddress: '',
               destinationAddress: '',
               passengerRating: '',
+              passengerTrips: '',
+              paymentBadge: '',
+              stopsCount: 0,
+              appDisplayedPerKm: 0,
               dynamicBoost: '',
               confidenceNote: 'Nenhuma oferta identificada nesta divisão.',
             };
@@ -344,18 +364,22 @@ export function ScreenReaderPanel({
     };
   }, []);
 
+  const manualOriginText = manualOrigin.trim() || 'Entrada manual';
+  const manualDestText = manualDest.trim() || 'Simulação rápida';
   const manualOffer: RideOffer = {
     id: 'manual_preview',
     app: manualApp,
-    category: 'Cálculo Manual',
+    category: manualCategory,
     fareBRL: Number(manualFare) || 0,
     pickupDistanceKm: Number(manualPickupKm) || 0,
     pickupTimeMin: Number(manualPickupMin) || 0,
     tripDistanceKm: Number(manualTripKm) || 0,
     tripTimeMin: Number(manualTripMin) || 0,
-    originAddress: 'Entrada manual',
-    destinationAddress: 'Simulação rápida',
-    passengerRating: '—',
+    originAddress: manualOriginText,
+    destinationAddress: manualDestText,
+    originRegion: extractRegion(manualOriginText),
+    destinationRegion: extractRegion(manualDestText),
+    passengerRating: manualRating.trim() || '—',
     dynamicBoost: '',
     source: 'manual',
     timestamp: Date.now(),
@@ -609,6 +633,29 @@ export function ScreenReaderPanel({
                       <span className="text-slate-500 dark:text-slate-400">Destino:</span>{' '}
                       {singleResult.offer.destinationAddress} ({singleResult.offer.tripDistanceKm} km · {singleResult.offer.tripTimeMin} min)
                     </p>
+                    {(singleResult.offer.passengerTrips ||
+                      singleResult.offer.paymentBadge ||
+                      (singleResult.offer.stopsCount ?? 0) > 0 ||
+                      (singleResult.offer.appDisplayedPerKm ?? 0) > 0) && (
+                      <p className="text-slate-600 dark:text-slate-300 pt-0.5">
+                        {[
+                          singleResult.offer.passengerRating &&
+                          singleResult.offer.passengerRating !== '—'
+                            ? `Nota ${singleResult.offer.passengerRating}`
+                            : null,
+                          singleResult.offer.passengerTrips || null,
+                          singleResult.offer.paymentBadge || null,
+                          (singleResult.offer.stopsCount ?? 0) > 0
+                            ? `${singleResult.offer.stopsCount} parada(s)`
+                            : null,
+                          (singleResult.offer.appDisplayedPerKm ?? 0) > 0
+                            ? `App exibiu R$ ${singleResult.offer.appDisplayedPerKm!.toFixed(2).replace('.', ',')}/km`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
                     {singleResult.note && (
                       <p className="text-slate-500 dark:text-slate-400 pt-1">
                         {singleResult.note}
@@ -637,7 +684,10 @@ export function ScreenReaderPanel({
               <button
                 key={app}
                 type="button"
-                onClick={() => setManualApp(app)}
+                onClick={() => {
+                  setManualApp(app);
+                  setManualCategory(APP_CATEGORIES[app][0]);
+                }}
                 className={`py-2 rounded-xl text-xs font-semibold border transition-colors ${
                   manualApp === app
                     ? 'border-emerald-600 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300'
@@ -650,6 +700,63 @@ export function ScreenReaderPanel({
           </div>
 
           <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
+                Categoria
+              </label>
+              <select
+                value={manualCategory}
+                onChange={(e) => setManualCategory(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-xs font-semibold text-slate-900 dark:text-white"
+              >
+                {APP_CATEGORIES[manualApp].map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
+                Nota do passageiro
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="Ex: 4.90"
+                value={manualRating}
+                onChange={(e) => setManualRating(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="col-span-2">
+              <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
+                Endereço de partida (opcional)
+              </label>
+              <input
+                type="text"
+                placeholder="Ex: Av. Paulista, 1374, São Paulo"
+                value={manualOrigin}
+                onChange={(e) => setManualOrigin(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="col-span-2">
+              <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
+                Endereço de destino (opcional)
+              </label>
+              <input
+                type="text"
+                placeholder="Ex: Rua Funchal, 418, Vila Olímpia"
+                value={manualDest}
+                onChange={(e) => setManualDest(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
             <div className="col-span-2">
               <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
                 Valor da corrida na tela (R$)

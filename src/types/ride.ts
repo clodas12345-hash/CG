@@ -53,6 +53,10 @@ export interface RideOffer {
   originRegion?: string;
   destinationRegion?: string;
   passengerRating: string;
+  passengerTrips?: string;
+  paymentBadge?: string;
+  stopsCount?: number;
+  appDisplayedPerKm?: number;
   dynamicBoost: string;
   source: 'simulator' | 'ai_screenshot' | 'ai_live_capture' | 'manual';
   zoneId?: SplitZoneId;

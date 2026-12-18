@@ -4,10 +4,19 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Criar GitHub Release com APK para download direto no celular'
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   build-apk:
+    name: Build & Package APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Baixar código do repositório
@@ -31,7 +40,7 @@ jobs:
           mkdir -p android/keystore "$HOME/.android"
 
           if [ -n "$REL_B64" ] && [ -n "$REL_PASS" ] && [ -n "$REL_ALIAS" ] && [ -n "$REL_KEY_PASS" ]; then
-            printf '%s' "$REL_B64" | tr -d '\r\n\t ' | base64 -d > android/keystore/rotalucro-release.jks
+            printf '%s' "$REL_B64" | tr -d '[:space:]' | base64 -d > android/keystore/rotalucro-release.jks
             if [ ! -s android/keystore/rotalucro-release.jks ]; then
               echo "::error::ANDROID_KEYSTORE_BASE64 inválido ou vazio após decodificar."
               exit 1
@@ -41,7 +50,7 @@ jobs:
             echo "Usando Keystore Release fixa (ANDROID_KEYSTORE_BASE64)."
 
           elif [ -n "$DBG_B64" ]; then
-            printf '%s' "$DBG_B64" | tr -d '\r\n\t ' | base64 -d > android/keystore/fixed-debug.jks
+            printf '%s' "$DBG_B64" | tr -d '[:space:]' | base64 -d > android/keystore/fixed-debug.jks 2>/dev/null || true
             if [ ! -s android/keystore/fixed-debug.jks ]; then
               echo "::error::DEBUG_KEYSTORE_BASE64 inválido ou vazio após decodificar."
               exit 1
@@ -55,16 +64,21 @@ jobs:
 
             OPEN_OK="false"
             if [ -n "$DETECT_PASS" ]; then
-              if keytool -list -keystore android/keystore/fixed-debug.jks -storepass "$DETECT_PASS" >/dev/null 2>&1; then
-                OPEN_OK="true"
-              fi
-            else
-              for TRY_PASS in "android" "RotaLucro2026!"; do
-                if keytool -list -keystore android/keystore/fixed-debug.jks -storepass "$TRY_PASS" >/dev/null 2>&1; then
-                  DETECT_PASS="$TRY_PASS"
+              for ST in "" "-storetype JKS" "-storetype PKCS12"; do
+                if keytool -list $ST -keystore android/keystore/fixed-debug.jks -storepass "$DETECT_PASS" >/dev/null 2>&1; then
                   OPEN_OK="true"
                   break
                 fi
+              done
+            else
+              for TRY_PASS in "android" "RotaLucro2026!"; do
+                for ST in "" "-storetype JKS" "-storetype PKCS12"; do
+                  if keytool -list $ST -keystore android/keystore/fixed-debug.jks -storepass "$TRY_PASS" >/dev/null 2>&1; then
+                    DETECT_PASS="$TRY_PASS"
+                    OPEN_OK="true"
+                    break 2
+                  fi
+                done
               done
             fi
 
@@ -83,13 +97,13 @@ jobs:
             else
               KEYTOOL_ERR="$(keytool -list -keystore android/keystore/fixed-debug.jks -storepass "${DETECT_PASS:-android}" 2>&1 | head -n 3 || true)"
               echo "::error::Não foi possível abrir DEBUG_KEYSTORE_BASE64 (${FILE_BYTES} bytes). Motivo: $KEYTOOL_ERR"
-              echo "::error::Se ela tem uma senha própria, adicione ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD nos Secrets. Se veio corrompida, gere uma nova com '01 - Gerar Keystore Fixa'."
+              echo "::error::Gere o secret usando android/scripts/gerar-keystore-base64.sh (senha 'android' / alias 'androiddebugkey') ou configure ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD."
               exit 1
             fi
 
           else
             echo "mode=debug_temp" >> "$GITHUB_OUTPUT"
-            echo "::warning::Nenhuma Keystore fixa encontrada nos Secrets. Compilando APK Debug com chave temporária."
+            echo "::warning::Nenhuma Keystore fixa encontrada nos Secrets. Compilando APK Debug com chave temporária (não atualizará por cima de futuras builds)."
           fi
 
       - name: Preparar Android SDK e licenças
@@ -117,7 +131,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle assembleRelease --no-daemon
+          gradle assembleRelease --no-daemon --stacktrace
 
       - name: Compilar APK Assinado com Keystore Fixa (DEBUG_KEYSTORE_BASE64)
         if: steps.check_signing.outputs.mode == 'debug_fixed'
@@ -128,15 +142,15 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ steps.check_signing.outputs.keystore_alias }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || steps.check_signing.outputs.keystore_pass }}
         run: |
-          gradle assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Compilar APK Debug (sem Keystore fixa)
         if: steps.check_signing.outputs.mode == 'debug_temp'
         working-directory: android
         run: |
-          gradle assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Verificar assinatura e renomear APK versionado
+      - name: Verificar fingerprint da assinatura e preparar APKs
         env:
           SIGN_MODE: ${{ steps.check_signing.outputs.mode }}
         run: |
@@ -144,32 +158,89 @@ jobs:
           FINAL_CODE=$((BASE_VERSION_CODE + GITHUB_RUN_NUMBER))
           FINAL_NAME="${VERSION_MAJOR}.${VERSION_MINOR}.$((VERSION_PATCH + GITHUB_RUN_NUMBER))"
 
+          mkdir -p release-artifacts
+
           if [ "$SIGN_MODE" = "release" ]; then
             APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
-            APK_DEST="android/app/build/outputs/apk/release/GiroCerto-v${FINAL_NAME}-c${FINAL_CODE}.apk"
             ARTIFACT_NAME="GiroCerto-APK-Assinado"
           elif [ "$SIGN_MODE" = "debug_fixed" ]; then
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-            APK_DEST="android/app/build/outputs/apk/debug/GiroCerto-v${FINAL_NAME}-c${FINAL_CODE}.apk"
             ARTIFACT_NAME="GiroCerto-APK-Assinado"
           else
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-            APK_DEST="android/app/build/outputs/apk/debug/GiroCerto-v${FINAL_NAME}-c${FINAL_CODE}-debug.apk"
             ARTIFACT_NAME="GiroCerto-APK-Debug"
           fi
 
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f 2>/dev/null | head -n 1 || true)"
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK_SRC"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "::error::APK não encontrado em $APK_SRC"
+            exit 1
           fi
 
-          cp "$APK_SRC" "$APK_DEST"
-          echo "APK_DEST=$APK_DEST" >> "$GITHUB_ENV"
-          echo "ARTIFACT_NAME=$ARTIFACT_NAME" >> "$GITHUB_ENV"
+          VERSIONED_NAME="GiroCerto-v${FINAL_NAME}-c${FINAL_CODE}.apk"
+          if [ "$SIGN_MODE" = "debug_temp" ]; then
+            VERSIONED_NAME="GiroCerto-v${FINAL_NAME}-c${FINAL_CODE}-debug.apk"
+          fi
 
-      - name: Publicar APK para download
+          cp "$APK_SRC" "release-artifacts/GiroCerto.apk"
+          cp "$APK_SRC" "release-artifacts/${VERSIONED_NAME}"
+
+          CERT_SHA256="indisponível"
+          CERT_SHA1="indisponível"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            echo "=== Fingerprint da assinatura deste APK ==="
+            CERT_INFO="$("$APKSIGNER" verify --print-certs "$APK_SRC" || true)"
+            echo "$CERT_INFO"
+            CERT_SHA256="$(echo "$CERT_INFO" | grep -i 'SHA-256' | head -n 1 | cut -d':' -f2- | xargs || echo 'indisponível')"
+            CERT_SHA1="$(echo "$CERT_INFO" | grep -i 'SHA-1' | head -n 1 | cut -d':' -f2- | xargs || echo 'indisponível')"
+          fi
+
+          echo "FINAL_NAME=${FINAL_NAME}" >> "$GITHUB_ENV"
+          echo "FINAL_CODE=${FINAL_CODE}" >> "$GITHUB_ENV"
+          echo "VERSIONED_NAME=${VERSIONED_NAME}" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=${ARTIFACT_NAME}" >> "$GITHUB_ENV"
+          echo "CERT_SHA256=${CERT_SHA256}" >> "$GITHUB_ENV"
+          echo "CERT_SHA1=${CERT_SHA1}" >> "$GITHUB_ENV"
+          echo "SIGN_MODE=${SIGN_MODE}" >> "$GITHUB_ENV"
+          ls -lh release-artifacts/
+
+      - name: Publicar APK como Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT_NAME }}
-          path: ${{ env.APK_DEST }}
+          path: |
+            release-artifacts/GiroCerto.apk
+            release-artifacts/${{ env.VERSIONED_NAME }}
+          retention-days: 30
           if-no-files-found: error
+
+      - name: Criar GitHub Release (Download Direto no Celular)
+        if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == 'true') || startsWith(github.ref, 'refs/tags/') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}-c{1}', env.FINAL_NAME, env.FINAL_CODE) }}
+          name: ${{ format('Giro Certo v{0} (código {1})', env.FINAL_NAME, env.FINAL_CODE) }}
+          body: |
+            ## 📱 Giro Certo · GKD Mobility — Versão Android
+
+            ### 🚀 Como instalar / atualizar no celular
+            1. Baixe o arquivo **`GiroCerto.apk`** (ou `${{ env.VERSIONED_NAME }}`) abaixo pelo navegador do celular.
+            2. Toque no arquivo baixado para abrir.
+            3. Mantendo a mesma keystore fixa (`${{ env.SIGN_MODE }}`) e `applicationId = com.rotalucro.app`, a nova versão **atualiza por cima sem perder endereços, histórico ou configurações**.
+
+            ### 🔐 Verificação técnica
+            - **Versão:** `${{ env.FINAL_NAME }}` (`versionCode`: `${{ env.FINAL_CODE }}`)
+            - **Package Name:** `com.rotalucro.app`
+            - **Modo de assinatura:** `${{ env.SIGN_MODE }}`
+            - **SHA-256:** `${{ env.CERT_SHA256 }}`
+            - **SHA-1:** `${{ env.CERT_SHA1 }}`
+
+            ---
+            *Build gerado automaticamente pelo GitHub Actions (Execução #${{ github.run_number }}).*
+          files: |
+            release-artifacts/GiroCerto.apk
+            release-artifacts/${{ env.VERSIONED_NAME }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

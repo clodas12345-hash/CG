@@ -6,15 +6,18 @@ import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
@@ -23,6 +26,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.rotalucro.app.databinding.ActivityMainBinding
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -318,17 +324,126 @@ class MainActivity : AppCompatActivity() {
         settingsDialogStatusText?.text = buildPermissionStatusReport()
     }
 
+    private fun isLocatableAddress(address: String): Boolean {
+        val lower = address.trim().lowercase(Locale.ROOT)
+        if (lower.length < 5) return false
+        val placeholders = setOf(
+            "embarque detectado na tela",
+            "destino detectado na tela",
+            "endereço não capturado",
+            "destino não capturado",
+            "origem não informada",
+            "destino não informado",
+            "entrada manual",
+            "simulação rápida"
+        )
+        return lower !in placeholders
+    }
+
+    private fun openAddressInMaps(address: String) {
+        val encoded = Uri.encode(address)
+        try {
+            val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded"))
+            startActivity(geoIntent)
+        } catch (_: Exception) {
+            try {
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")
+                )
+                startActivity(webIntent)
+            } catch (_: Exception) {
+                Toast.makeText(this, "Não foi possível abrir o mapa", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun openRouteInMaps(origin: String, destination: String) {
+        val o = Uri.encode(origin)
+        val d = Uri.encode(destination)
+        try {
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://www.google.com/maps/dir/?api=1&origin=$o&destination=$d")
+            )
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível abrir a rota no mapa", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun refreshHistoryAndHeatmap() {
         val cards = RideStorage.loadCards(this)
+        val container = binding.llSavedCardsContainer
+        container.removeAllViews()
+
         if (cards.isEmpty()) {
-            binding.tvSavedCards.text = "Nenhum cartão salvo ainda. Quando aparecer corrida na 99, Uber ou InDrive, o cartão completo será salvo aqui."
+            binding.tvSavedCardsEmpty.visibility = View.VISIBLE
         } else {
-            val preview = cards.take(6).joinToString("\n\n") { c ->
-                "${c.offer.appName} · ${RideCalculator.formatBRL(c.offer.fareBRL)} (${RideCalculator.formatBRL(c.calc.grossPerKm)}/km · ${RideCalculator.formatBRL(c.calc.grossPerHour)}/h)\n" +
-                    "★ ${c.offer.passengerRating} · Busca: ${c.offer.pickupTimeMin}m · Viagem: ${c.offer.tripTimeMin}m\n" +
-                    "${c.offer.originAddress} → ${c.offer.destinationAddress}"
+            binding.tvSavedCardsEmpty.visibility = View.GONE
+            val dateFmt = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
+            cards.take(30).forEach { c ->
+                val itemView = layoutInflater.inflate(R.layout.item_saved_ride_card, container, false)
+                val verdictBar = itemView.findViewById<View>(R.id.viewCardVerdictBar)
+                val tvHeader = itemView.findViewById<TextView>(R.id.tvCardHeader)
+                val tvRating = itemView.findViewById<TextView>(R.id.tvCardRating)
+                val tvMetrics = itemView.findViewById<TextView>(R.id.tvCardMetrics)
+                val tvOriginLabel = itemView.findViewById<TextView>(R.id.tvCardOriginLabel)
+                val tvOrigin = itemView.findViewById<TextView>(R.id.tvCardOrigin)
+                val tvDestLabel = itemView.findViewById<TextView>(R.id.tvCardDestLabel)
+                val tvDest = itemView.findViewById<TextView>(R.id.tvCardDest)
+                val btnMapOrigin = itemView.findViewById<ImageButton>(R.id.btnMapOrigin)
+                val btnMapDest = itemView.findViewById<ImageButton>(R.id.btnMapDest)
+                val btnMapRoute = itemView.findViewById<Button>(R.id.btnMapRoute)
+
+                val barColor = when (c.calc.verdict) {
+                    RideVerdict.GREEN -> Color.parseColor("#16A34A")
+                    RideVerdict.YELLOW -> Color.parseColor("#D97706")
+                    RideVerdict.RED -> Color.parseColor("#DC2626")
+                }
+                verdictBar.setBackgroundColor(barColor)
+
+                val whenStr = dateFmt.format(Date(c.offer.timestamp))
+                tvHeader.text = "${c.offer.appName} · ${c.offer.category} · $whenStr"
+                tvRating.text = "★ ${c.offer.passengerRating}"
+                tvMetrics.text =
+                    "${RideCalculator.formatBRL(c.offer.fareBRL)} · " +
+                        "${RideCalculator.formatBRL(c.calc.grossPerKm)}/km · " +
+                        "${RideCalculator.formatBRL(c.calc.grossPerHour)}/h · " +
+                        "Líq. ${RideCalculator.formatBRL(c.calc.netProfitBRL)}"
+
+                tvOriginLabel.text = String.format(
+                    Locale("pt", "BR"),
+                    "Partida (Busca: %d min · %.1f km)",
+                    c.offer.pickupTimeMin,
+                    c.offer.pickupDistanceKm
+                )
+                tvOrigin.text = c.offer.originAddress
+
+                tvDestLabel.text = String.format(
+                    Locale("pt", "BR"),
+                    "Destino (Viagem: %d min · %.1f km)",
+                    c.offer.tripTimeMin,
+                    c.offer.tripDistanceKm
+                )
+                tvDest.text = c.offer.destinationAddress
+
+                val originOk = isLocatableAddress(c.offer.originAddress)
+                val destOk = isLocatableAddress(c.offer.destinationAddress)
+
+                btnMapOrigin.visibility = if (originOk) View.VISIBLE else View.GONE
+                btnMapOrigin.setOnClickListener { openAddressInMaps(c.offer.originAddress) }
+
+                btnMapDest.visibility = if (destOk) View.VISIBLE else View.GONE
+                btnMapDest.setOnClickListener { openAddressInMaps(c.offer.destinationAddress) }
+
+                btnMapRoute.visibility = if (originOk && destOk) View.VISIBLE else View.GONE
+                btnMapRoute.setOnClickListener {
+                    openRouteInMaps(c.offer.originAddress, c.offer.destinationAddress)
+                }
+
+                container.addView(itemView)
             }
-            binding.tvSavedCards.text = preview
         }
 
         val heatmap = RideStorage.buildHeatmapSummary(this)

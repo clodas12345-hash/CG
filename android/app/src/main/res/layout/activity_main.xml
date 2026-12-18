@@ -263,12 +263,20 @@
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/tvSavedCards"
+            android:id="@+id/tvSavedCardsEmpty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:text="Nenhum cartão salvo ainda. Quando aparecer corrida na 99, Uber ou InDrive, endereço, nota, categoria e botões do mapa serão salvos aqui."
             android:textColor="#CBD5E1"
             android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/llSavedCardsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical" />
 
     </LinearLayout>
 </ScrollView>
