@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RotaLucro</string>
+    <string name="accessibility_service_label">RotaLucro Leitor Multi-Tela e Clicador</string>
+    <string name="accessibility_service_desc">Lê corridas da Uber, 99 e InDrive em tela dividida no tablet, calcula R$/km e R$/h no card flutuante e automatiza cliques ou arraste de atualização em apenas uma janela com pausa de 10 segundos.</string>
+</resources>
