@@ -138,8 +138,10 @@ jobs:
           gradle assembleRelease --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log
           EXIT_CODE=${PIPESTATUS[0]}
           if [ "$EXIT_CODE" -ne 0 ]; then
-            echo "=== RESUMO DO ERRO GRADLE ==="
-            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed|BUILD FAILED)|What went wrong:|file:///' /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
+            echo "=== CAUSA EXATA DO ERRO ==="
+            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed)|file:///' /tmp/gradle.log \
+              | grep -vE 'Run with --|Get more help|help\.gradle\.org' \
+              | tail -n 10 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit "$EXIT_CODE"
@@ -159,8 +161,10 @@ jobs:
           gradle assembleDebug --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log
           EXIT_CODE=${PIPESTATUS[0]}
           if [ "$EXIT_CODE" -ne 0 ]; then
-            echo "=== RESUMO DO ERRO GRADLE ==="
-            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed|BUILD FAILED)|What went wrong:|file:///' /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
+            echo "=== CAUSA EXATA DO ERRO ==="
+            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed)|file:///' /tmp/gradle.log \
+              | grep -vE 'Run with --|Get more help|help\.gradle\.org' \
+              | tail -n 10 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit "$EXIT_CODE"
@@ -174,8 +178,10 @@ jobs:
           gradle assembleDebug --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log
           EXIT_CODE=${PIPESTATUS[0]}
           if [ "$EXIT_CODE" -ne 0 ]; then
-            echo "=== RESUMO DO ERRO GRADLE ==="
-            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed|BUILD FAILED)|What went wrong:|file:///' /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
+            echo "=== CAUSA EXATA DO ERRO ==="
+            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed)|file:///' /tmp/gradle.log \
+              | grep -vE 'Run with --|Get more help|help\.gradle\.org' \
+              | tail -n 10 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit "$EXIT_CODE"
