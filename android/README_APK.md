@@ -4,7 +4,7 @@ Este projeto preserva permanentemente:
 - **Package Name (`applicationId`)**: `com.rotalucro.app` (nunca alterar).
 - **Dados e histórico local**: `SharedPreferences` (`rotalucro_prefs`), cartões salvos com endereços, nota do passageiro, categoria, mapa de calor e metas do motorista.
 - **Versionamento automático**: `versionCode` e `versionName` aumentam automaticamente a cada nova compilação no GitHub (`android/version.properties` + `GITHUB_RUN_NUMBER`).
-- **Release automático no GitHub**: a cada `push` em `main`/`master` (ou execução manual com `create_release` marcado), o GitHub Actions publica `GiroCerto.apk` e a versão numerada `GiroCerto-vX.Y.Z-cNN.apk` com os hashes **SHA-256 / SHA-1** da assinatura na página **Releases** para download direto no celular.
+- **Release automático no GitHub**: a cada `push` em `main`/`master` (ou execução manual com `create_release` marcado), o GitHub Actions publica apenas o **`GiroCerto.apk`** oficial com a versão, `versionCode` e hashes **SHA-256 / SHA-1** da assinatura na página **Releases** para download direto no celular.
 
 ## Opção 1 (Mais simples): 1 único secret `DEBUG_KEYSTORE_BASE64`
 

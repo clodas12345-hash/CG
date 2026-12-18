@@ -187,7 +187,7 @@ jobs:
             exit "$EXIT_CODE"
           fi
 
-      - name: Verificar fingerprint da assinatura e preparar APKs
+      - name: Verificar fingerprint da assinatura e preparar APK
         env:
           SIGN_MODE: ${{ steps.check_signing.outputs.mode }}
         run: |
@@ -213,13 +213,7 @@ jobs:
             exit 1
           fi
 
-          VERSIONED_NAME="GiroCerto-v${FINAL_NAME}-c${FINAL_CODE}.apk"
-          if [ "$SIGN_MODE" = "debug_temp" ]; then
-            VERSIONED_NAME="GiroCerto-v${FINAL_NAME}-c${FINAL_CODE}-debug.apk"
-          fi
-
           cp "$APK_SRC" "release-artifacts/GiroCerto.apk"
-          cp "$APK_SRC" "release-artifacts/${VERSIONED_NAME}"
 
           CERT_SHA256="indisponível"
           CERT_SHA1="indisponível"
@@ -234,7 +228,6 @@ jobs:
 
           echo "FINAL_NAME=${FINAL_NAME}" >> "$GITHUB_ENV"
           echo "FINAL_CODE=${FINAL_CODE}" >> "$GITHUB_ENV"
-          echo "VERSIONED_NAME=${VERSIONED_NAME}" >> "$GITHUB_ENV"
           echo "ARTIFACT_NAME=${ARTIFACT_NAME}" >> "$GITHUB_ENV"
           echo "CERT_SHA256=${CERT_SHA256}" >> "$GITHUB_ENV"
           echo "CERT_SHA1=${CERT_SHA1}" >> "$GITHUB_ENV"
@@ -245,9 +238,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT_NAME }}
-          path: |
-            release-artifacts/GiroCerto.apk
-            release-artifacts/${{ env.VERSIONED_NAME }}
+          path: release-artifacts/GiroCerto.apk
           retention-days: 30
           if-no-files-found: error
 
@@ -261,7 +252,7 @@ jobs:
             ## 📱 Giro Certo · GKD Mobility — Versão Android
 
             ### 🚀 Como instalar / atualizar no celular
-            1. Baixe o arquivo **`GiroCerto.apk`** (ou `${{ env.VERSIONED_NAME }}`) abaixo pelo navegador do celular.
+            1. Baixe o arquivo **`GiroCerto.apk`** abaixo pelo navegador do celular.
             2. Toque no arquivo baixado para abrir.
             3. Mantendo a mesma keystore fixa (`${{ env.SIGN_MODE }}`) e `applicationId = com.rotalucro.app`, a nova versão **atualiza por cima sem perder endereços, histórico ou configurações**.
 
@@ -274,9 +265,7 @@ jobs:
 
             ---
             *Build gerado automaticamente pelo GitHub Actions (Execução #${{ github.run_number }}).*
-          files: |
-            release-artifacts/GiroCerto.apk
-            release-artifacts/${{ env.VERSIONED_NAME }}
+          files: release-artifacts/GiroCerto.apk
           draft: false
           prerelease: false
         env:
