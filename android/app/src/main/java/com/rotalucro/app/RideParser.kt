@@ -196,28 +196,6 @@ object RideParser {
         }
     }
 
-    private fun extractCategory(packageName: String, lines: List<String>): String {
-        val joined = lines.joinToString(" ").lowercase()
-        // Ordem importa: checar nomes compostos antes dos simples ("Pop Express" antes de "Pop")
-        return when {
-            joined.contains("electric-pro") ||
-                joined.contains("electric pro") ||
-                joined.contains("eletric pro") ||
-                joined.contains("eletric-pro") ||
-                joined.contains("99 eletric") -> "99 Eletric Pro"
-            joined.contains("pop express") || joined.contains("99pop express") -> "Pop Express"
-            joined.contains("uber x") || joined.contains("uberx") -> "Uber X"
-            joined.contains("comfort") -> "Comfort"
-            joined.contains("black") -> "Black"
-            joined.contains("green") -> "Green"
-            joined.contains("plus") || joined.contains("99plus") -> "Plus"
-            joined.contains("99pop") || Regex("\\bpop\\b").containsMatchIn(joined) -> "Pop"
-            packageName == DriverSettings.PACKAGE_UBER -> "Uber X"
-            packageName == DriverSettings.PACKAGE_99 -> "Pop"
-            else -> "Padrão"
-        }
-    }
-
     private fun looksLikeStreetAddress(text: String): Boolean {
         val lower = text.lowercase()
         val prefixes = listOf(
