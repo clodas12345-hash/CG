@@ -55,6 +55,17 @@ class MainActivity : AppCompatActivity() {
         updatePermissionStatus()
     }
 
+    private val batteryOptLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        updatePermissionStatus()
+        if (!isBatteryUnrestricted()) {
+            openAppInfoForBattery()
+        } else {
+            Toast.makeText(this, "Segundo plano liberado (Sem restrição)", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         RideNotificationHelper.ensureChannels(this)
@@ -147,7 +158,35 @@ class MainActivity : AppCompatActivity() {
 
         view.findViewById<Button>(R.id.btnDialogTestNotification).setOnClickListener {
             RideNotificationHelper.showTestPushNotification(this)
-            Toast.makeText(this, "Notificação flutuante enviada", Toast.LENGTH_SHORT).show()
+            val dm = resources.displayMetrics
+            val sampleOffer = RideOffer(
+                id = "test_overlay",
+                packageName = DriverSettings.PACKAGE_99,
+                appName = "99",
+                fareBRL = 24.50,
+                pickupDistanceKm = 1.4,
+                pickupTimeMin = 5,
+                tripDistanceKm = 7.2,
+                tripTimeMin = 17,
+                originAddress = "Teste de pop-up flutuante",
+                destinationAddress = "Toque no cartão para fechar",
+                originRegion = "Centro",
+                passengerRating = "4.95",
+                timestamp = System.currentTimeMillis(),
+                category = "Pop"
+            )
+            val sampleSettings = RideStorage.loadSettings(this)
+            val sampleCalc = RideCalculator.calculate(sampleOffer, sampleSettings)
+            FloatingOverlayManager(this).showSemaphorePopup(
+                "test_overlay",
+                android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels),
+                sampleOffer,
+                sampleCalc,
+                sampleSettings
+            ) { err ->
+                Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+            }
+            Toast.makeText(this, "Teste de pop-up e notificação enviado", Toast.LENGTH_SHORT).show()
         }
 
         val dialog = AlertDialog.Builder(this)
@@ -187,14 +226,40 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("BatteryLife")
     private fun requestIgnoreBatteryOptimizations() {
+        if (isBatteryUnrestricted()) {
+            updatePermissionStatus()
+            Toast.makeText(this, "Segundo plano já está liberado (Sem restrição)", Toast.LENGTH_SHORT).show()
+            return
+        }
         try {
             val intent = Intent(
                 Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                 Uri.parse("package:$packageName")
             )
-            startActivity(intent)
+            batteryOptLauncher.launch(intent)
         } catch (_: Exception) {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            openAppInfoForBattery()
+        }
+    }
+
+    private fun openAppInfoForBattery() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+            Toast.makeText(
+                this,
+                "Toque em Bateria → selecione 'Não restrito'",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Abra Configurações → Aplicativos → Giro Certo → Bateria", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -295,7 +360,10 @@ class MainActivity : AppCompatActivity() {
             appendLine("Acessibilidade (Leitura + Clicador): ${tag(accessOk)}")
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
             appendLine("Localização (GPS + Segundo Plano): ${tag(locOk && bgLocOk)}")
-            append("Câmera: ${tag(cameraOk)} · Microfone: ${tag(micOk)} · Contatos: ${tag(contactsOk)}")
+            appendLine("Câmera: ${tag(cameraOk)} · Microfone: ${tag(micOk)} · Contatos: ${tag(contactsOk)}")
+            appendLine("Leitor conectado agora: ${if (TabletSplitAccessibilityService.isServiceRunning) "Sim" else "Não"}")
+            appendLine("Último app lido: ${TabletSplitAccessibilityService.lastSeenAppPackage}")
+            append("Status: ${TabletSplitAccessibilityService.lastScanStatus}")
         }
     }
 

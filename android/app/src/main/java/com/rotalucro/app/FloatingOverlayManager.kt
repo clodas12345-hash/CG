@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -15,6 +16,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.Locale
+import kotlin.math.abs
 
 class FloatingOverlayManager(private val context: Context) {
 
@@ -22,51 +25,132 @@ class FloatingOverlayManager(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeOverlays = mutableMapOf<String, View>()
 
+    private fun makeCardBackground(verdict: RideVerdict, density: Float): GradientDrawable {
+        val fillColor = when (verdict) {
+            RideVerdict.GREEN -> Color.parseColor("#EC07411F")
+            RideVerdict.YELLOW -> Color.parseColor("#EE0D1117")
+            RideVerdict.RED -> Color.parseColor("#EE140B0E")
+        }
+        val strokeColor = when (verdict) {
+            RideVerdict.GREEN -> Color.parseColor("#22C55E")
+            RideVerdict.YELLOW -> Color.parseColor("#FACC15")
+            RideVerdict.RED -> Color.parseColor("#EF4444")
+        }
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 12f * density
+            setColor(fillColor)
+            setStroke((3f * density).toInt().coerceAtLeast(4), strokeColor)
+        }
+    }
+
+    private fun makeBarDrawable(colorHex: String, density: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 3f * density
+            setColor(Color.parseColor(colorHex))
+        }
+    }
+
+    private fun metricColor(value: Double, greenMin: Double, yellowMin: Double): String {
+        return when {
+            value >= greenMin -> "#22C55E"
+            value >= yellowMin -> "#FACC15"
+            else -> "#EF4444"
+        }
+    }
+
+    private fun ratingColor(ratingRaw: String): String {
+        val rating = ratingRaw.replace(",", ".").toDoubleOrNull() ?: return "#94A3B8"
+        return when {
+            rating >= 4.88 -> "#22C55E"
+            rating >= 4.65 -> "#FACC15"
+            else -> "#EF4444"
+        }
+    }
+
+    private fun formatDurationCompact(totalMin: Int): String {
+        val hours = totalMin / 60
+        val mins = totalMin % 60
+        return String.format(Locale("pt", "BR"), "%dh%02dm", hours, mins)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     fun showSemaphorePopup(
         packageName: String,
         windowBounds: Rect,
         offer: RideOffer,
-        calc: RideCalculation
+        calc: RideCalculation,
+        settings: DriverSettings = DriverSettings(),
+        onError: ((String) -> Unit)? = null
     ) {
-        if (!Settings.canDrawOverlays(context)) return
+        if (!Settings.canDrawOverlays(context)) {
+            onError?.invoke("Sem permissão de Sobrepor Tela")
+            return
+        }
 
         mainHandler.post {
-            dismissPopup(packageName)
+            dismissPopupImmediate(packageName)
 
             val view = LayoutInflater.from(context).inflate(R.layout.overlay_semaphore_card, null)
-            val headerLayout = view.findViewById<LinearLayout>(R.id.overlayHeader)
-            val tvVerdict = view.findViewById<TextView>(R.id.tvOverlayVerdict)
-            val tvApp = view.findViewById<TextView>(R.id.tvOverlayApp)
+            val density = context.resources.displayMetrics.density
+            val ptBr = Locale("pt", "BR")
+
+            val root = view.findViewById<LinearLayout>(R.id.overlayCardRoot)
+            root.background = makeCardBackground(calc.verdict, density)
+
+            val barPerKm = view.findViewById<View>(R.id.barPerKm)
+            val barPerHour = view.findViewById<View>(R.id.barPerHour)
+            val barPerMin = view.findViewById<View>(R.id.barPerMin)
+            val barRating = view.findViewById<View>(R.id.barRating)
+
             val tvPerKm = view.findViewById<TextView>(R.id.tvOverlayPerKm)
             val tvPerHour = view.findViewById<TextView>(R.id.tvOverlayPerHour)
+            val tvPerMin = view.findViewById<TextView>(R.id.tvOverlayPerMin)
             val tvNet = view.findViewById<TextView>(R.id.tvOverlayNet)
+            val tvRating = view.findViewById<TextView>(R.id.tvOverlayRating)
             val tvFare = view.findViewById<TextView>(R.id.tvOverlayFare)
+            val tvApp = view.findViewById<TextView>(R.id.tvOverlayApp)
+            val tvSummary = view.findViewById<TextView>(R.id.tvOverlaySummary)
 
-            tvVerdict.text = calc.verdictLabel
-            tvApp.text = "${offer.appName} · ${offer.category} · ★ ${offer.passengerRating}"
-            tvPerKm.text = "${RideCalculator.formatBRL(calc.grossPerKm)}/km"
-            tvPerHour.text = "${RideCalculator.formatBRL(calc.grossPerHour)}/h"
-            tvNet.text = "Líq: ${RideCalculator.formatBRL(calc.netProfitBRL)} · ${calc.totalDistanceKm.let { String.format("%.1f km", it) }} · ${calc.totalTimeMin}m"
+            barPerKm.background = makeBarDrawable(
+                metricColor(calc.grossPerKm, settings.minPerKmGreen, settings.minPerKmYellow),
+                density
+            )
+            barPerHour.background = makeBarDrawable(
+                metricColor(calc.grossPerHour, settings.minPerHourGreen, settings.minPerHourYellow),
+                density
+            )
+            barPerMin.background = makeBarDrawable(
+                metricColor(calc.grossPerMin, settings.minPerHourGreen / 60.0, settings.minPerHourYellow / 60.0),
+                density
+            )
+            barRating.background = makeBarDrawable(ratingColor(offer.passengerRating), density)
+
+            tvPerKm.text = String.format(ptBr, "%.2f", calc.grossPerKm)
+            tvPerHour.text = String.format(ptBr, "%.2f", calc.grossPerHour)
+            tvPerMin.text = String.format(ptBr, "%.2f", calc.grossPerMin)
+            tvNet.text = String.format(ptBr, "Líq %.0f", calc.netProfitBRL)
+            tvNet.setTextColor(
+                if (calc.netProfitBRL >= 0) Color.parseColor("#86EFAC") else Color.parseColor("#FCA5A5")
+            )
+
+            val ratingLabel = if (offer.passengerRating == "—" || offer.passengerRating.isBlank()) {
+                "— ★"
+            } else {
+                "${offer.passengerRating.replace(".", ",")} ★"
+            }
+            tvRating.text = ratingLabel
             tvFare.text = RideCalculator.formatBRL(offer.fareBRL)
 
-            val headerColor = when (calc.verdict) {
-                RideVerdict.GREEN -> Color.parseColor("#16A34A")
-                RideVerdict.YELLOW -> Color.parseColor("#D97706")
-                RideVerdict.RED -> Color.parseColor("#DC2626")
-            }
-            headerLayout.setBackgroundColor(headerColor)
+            val categoryShort = offer.category.take(12)
+            tvApp.text = if (categoryShort == "Padrão") offer.appName else "${offer.appName} $categoryShort"
+            tvSummary.text = "${formatDurationCompact(calc.totalTimeMin)} · ${String.format(ptBr, "%.2f", calc.totalDistanceKm)}km"
 
-            // Um único toque em qualquer parte do pop-up fecha imediatamente,
-            // liberando o clique direto no botão Aceitar/Recusar da corrida
-            view.setOnTouchListener { _, event ->
-                if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_UP) {
-                    dismissPopup(packageName)
-                }
-                true
-            }
+            val safeWidth = if (windowBounds.width() > 0) windowBounds.width() else context.resources.displayMetrics.widthPixels
+            val desiredWidth = (224 * density).toInt()
+            val popupWidth = desiredWidth.coerceAtMost((safeWidth * 0.68f).toInt()).coerceAtLeast((190 * density).toInt())
 
-            val popupWidth = (windowBounds.width() * 0.88f).toInt().coerceIn(420, 920)
             val params = WindowManager.LayoutParams(
                 popupWidth,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -75,38 +159,78 @@ class FloatingOverlayManager(private val context: Context) {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = windowBounds.left + ((windowBounds.width() - popupWidth) / 2)
-                y = windowBounds.top + 48
+                x = windowBounds.left + (12 * density).toInt()
+                y = windowBounds.top + (38 * density).toInt()
+            }
+
+            // Arrastar move o cartão livremente; um toque rápido fecha imediatamente
+            var initialX = 0
+            var initialY = 0
+            var touchStartX = 0f
+            var touchStartY = 0f
+            var moved = false
+
+            view.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        touchStartX = event.rawX
+                        touchStartY = event.rawY
+                        moved = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - touchStartX).toInt()
+                        val dy = (event.rawY - touchStartY).toInt()
+                        if (abs(dx) > 10 || abs(dy) > 10) {
+                            moved = true
+                            params.x = initialX + dx
+                            params.y = initialY + dy
+                            try {
+                                windowManager.updateViewLayout(view, params)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) {
+                            dismissPopup(packageName)
+                        }
+                        true
+                    }
+                    else -> false
+                }
             }
 
             try {
                 windowManager.addView(view, params)
                 activeOverlays[packageName] = view
-            } catch (_: Exception) {
-                // Ignora caso permissão seja revogada em tempo de execução
+            } catch (e: Exception) {
+                onError?.invoke("Falha ao abrir pop-up: ${e.javaClass.simpleName}")
             }
+        }
+    }
+
+    private fun dismissPopupImmediate(packageName: String) {
+        val view = activeOverlays.remove(packageName) ?: return
+        try {
+            windowManager.removeView(view)
+        } catch (_: Exception) {
         }
     }
 
     fun dismissPopup(packageName: String) {
         mainHandler.post {
-            val view = activeOverlays.remove(packageName) ?: return@post
-            try {
-                windowManager.removeView(view)
-            } catch (_: Exception) {
-            }
+            dismissPopupImmediate(packageName)
         }
     }
 
     fun dismissAll() {
         mainHandler.post {
             activeOverlays.keys.toList().forEach { pkg ->
-                activeOverlays.remove(pkg)?.let { view ->
-                    try {
-                        windowManager.removeView(view)
-                    } catch (_: Exception) {
-                    }
-                }
+                dismissPopupImmediate(pkg)
             }
         }
     }

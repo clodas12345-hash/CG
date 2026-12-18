@@ -74,6 +74,7 @@ data class RideCalculation(
     val totalTimeMin: Int,
     val grossPerKm: Double,
     val grossPerHour: Double,
+    val grossPerMin: Double,
     val netProfitBRL: Double,
     val verdict: RideVerdict,
     val verdictLabel: String
@@ -91,6 +92,7 @@ object RideCalculator {
         val totalMin = (offer.pickupTimeMin + offer.tripTimeMin).coerceAtLeast(1)
         val perKm = offer.fareBRL / totalDist
         val perHour = (offer.fareBRL / totalMin) * 60.0
+        val perMin = offer.fareBRL / totalMin
         val netProfit = offer.fareBRL - (totalDist * settings.costPerKm)
 
         val verdict = when {
@@ -110,6 +112,7 @@ object RideCalculator {
             totalTimeMin = totalMin,
             grossPerKm = perKm,
             grossPerHour = perHour,
+            grossPerMin = perMin,
             netProfitBRL = netProfit,
             verdict = verdict,
             verdictLabel = label
