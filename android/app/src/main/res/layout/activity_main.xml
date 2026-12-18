@@ -22,15 +22,24 @@
             android:id="@+id/tvOverlayStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Janela Flutuante: Pendente"
-            android:textColor="#94A3B8"
-            android:textSize="13sp" />
+            android:layout_marginTop="8dp"
+            android:background="#111827"
+            android:padding="12dp"
+            android:text="Verificando permissões..."
+            android:textColor="#CBD5E1"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnGrantAllPermissions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Liberar Push, Câmera, Mic, Contatos e Local" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
             <Button
@@ -39,7 +48,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:text="Ativar Flutuante" />
+                android:text="Sobrepor Tela" />
 
             <Button
                 android:id="@+id/btnGrantAccessibility"
@@ -47,7 +56,30 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:text="Ativar Acessibilidade" />
+                android:text="Acessibilidade" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnGrantBackground"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:text="Segundo Plano" />
+
+            <Button
+                android:id="@+id/btnTestNotification"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Testar Flutuante" />
         </LinearLayout>
 
         <TextView

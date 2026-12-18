@@ -177,15 +177,28 @@ export default function App() {
     []
   );
 
+  const notifyRideOffer = useCallback((offer: RideOffer, calc: RideCalculation) => {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(`${offer.app}: ${calc.verdictLabel} (${formatBRL(offer.fareBRL)})`, {
+          body: `${formatBRL(calc.grossPerKm)}/km · ${formatBRL(calc.grossPerHour)}/h · ${offer.originAddress}`,
+        });
+      } catch {
+        // ignore notification errors in restricted iframes
+      }
+    }
+  }, []);
+
   const triggerRideOffer = useCallback(
     (preferredApp?: Exclude<RideApp, 'Outro'>) => {
       const offer = createSimulatedRide(preferredApp ?? selectedApp);
       const calc = calculateRideMetrics(offer, settings);
       setActiveOffer(offer);
       appendToHistory(offer, calc);
+      notifyRideOffer(offer, calc);
       setPauseRemainingMs(automation.pauseOnRideSec * 1000);
     },
-    [appendToHistory, automation.pauseOnRideSec, selectedApp, settings]
+    [appendToHistory, automation.pauseOnRideSec, notifyRideOffer, selectedApp, settings]
   );
 
   const triggerSplitZoneRide = useCallback(
@@ -198,6 +211,7 @@ export default function App() {
       const calc = calculateRideMetrics(offer, settings);
       setSplitOffers((prev) => ({ ...prev, [zoneId]: offer }));
       appendToHistory(offer, calc);
+      notifyRideOffer(offer, calc);
 
       const shouldPause =
         automation.pauseTriggerScope === 'any_zone' ||
@@ -212,6 +226,7 @@ export default function App() {
       automation.pauseOnRideSec,
       automation.pauseTriggerScope,
       automation.splitZones,
+      notifyRideOffer,
       settings,
     ]
   );
@@ -234,11 +249,15 @@ export default function App() {
       center: centerOffer,
       right: rightOffer,
     });
-    appendToHistory(leftOffer, calculateRideMetrics(leftOffer, settings));
-    appendToHistory(centerOffer, calculateRideMetrics(centerOffer, settings));
-    appendToHistory(rightOffer, calculateRideMetrics(rightOffer, settings));
+    const leftCalc = calculateRideMetrics(leftOffer, settings);
+    const centerCalc = calculateRideMetrics(centerOffer, settings);
+    const rightCalc = calculateRideMetrics(rightOffer, settings);
+    appendToHistory(leftOffer, leftCalc);
+    appendToHistory(centerOffer, centerCalc);
+    appendToHistory(rightOffer, rightCalc);
+    notifyRideOffer(rightOffer, rightCalc);
     setPauseRemainingMs(automation.pauseOnRideSec * 1000);
-  }, [appendToHistory, automation.pauseOnRideSec, automation.splitZones, settings]);
+  }, [appendToHistory, automation.pauseOnRideSec, automation.splitZones, notifyRideOffer, settings]);
 
   const dispatchGesture = useCallback(
     (type: 'tap' | 'swipe_down') => {

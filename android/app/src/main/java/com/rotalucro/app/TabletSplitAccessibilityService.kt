@@ -54,6 +54,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        RideNotificationHelper.ensureChannels(this)
         overlayManager = FloatingOverlayManager(this)
         serviceInfo = serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -90,6 +91,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
             // Exibe o pop-up flutuante dentro da janela correspondente (fecha com 1 toque)
             overlayManager.showSemaphorePopup(pkg, bounds, offer, calc)
+
+            // Dispara notificação flutuante (heads-up) com os cálculos da corrida
+            RideNotificationHelper.showFloatingRideNotification(this, offer, calc)
 
             // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
             pausedUntilMs = System.currentTimeMillis() + (settings.pauseOnRideSec * 1000L)

@@ -1,6 +1,6 @@
 {
   "name": "RotaLucro — Calculadora de Ganhos e Automação 99, Uber e InDrive",
   "description": "Calculadora inteligente de ganhos por hora e por km para motoristas 99, Uber e InDrive, com leitor de tela por IA, semáforo de rentabilidade, clicador automático com arraste para atualizar e pausa de 10 segundos.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

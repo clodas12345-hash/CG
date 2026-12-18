@@ -1,26 +1,59 @@
 package com.rotalucro.app
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import com.rotalucro.app.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
 
+    private val requestPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        // Em Android 10+, ACCESS_BACKGROUND_LOCATION deve ser solicitada após localização em primeiro plano
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !hasPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        ) {
+            requestBgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+        updatePermissionStatus()
+        Toast.makeText(this, "Status das permissões atualizado", Toast.LENGTH_SHORT).show()
+    }
+
+    private val requestBgLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        updatePermissionStatus()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RideNotificationHelper.ensureChannels(this)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         setupSpinners()
         loadCurrentSettings()
         refreshHistoryAndHeatmap()
+
+        binding.btnGrantAllPermissions.setOnClickListener {
+            requestAllStandardPermissions()
+        }
 
         binding.btnGrantOverlay.setOnClickListener {
             val intent = Intent(
@@ -34,6 +67,15 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
+        binding.btnGrantBackground.setOnClickListener {
+            requestIgnoreBatteryOptimizations()
+        }
+
+        binding.btnTestNotification.setOnClickListener {
+            RideNotificationHelper.showTestPushNotification(this)
+            Toast.makeText(this, "Notificação flutuante enviada", Toast.LENGTH_SHORT).show()
+        }
+
         binding.btnSaveConfig.setOnClickListener {
             saveSettingsFromUi()
         }
@@ -43,6 +85,50 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updatePermissionStatus()
         refreshHistoryAndHeatmap()
+    }
+
+    private fun hasPermission(permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestAllStandardPermissions() {
+        val list = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            list.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        requestPermissionsLauncher.launch(list.toTypedArray())
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimizations() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    private fun isAccessibilityEnabled(): Boolean {
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabledServices.contains(packageName, ignoreCase = true)
+    }
+
+    private fun isBatteryUnrestricted(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(packageName)
     }
 
     private fun setupSpinners() {
@@ -107,9 +193,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updatePermissionStatus() {
+        val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+        } else true
         val overlayOk = Settings.canDrawOverlays(this)
-        binding.tvOverlayStatus.text =
-            if (overlayOk) "Janela Flutuante: Ativa" else "Janela Flutuante: Pendente"
+        val accessOk = isAccessibilityEnabled()
+        val cameraOk = hasPermission(Manifest.permission.CAMERA)
+        val micOk = hasPermission(Manifest.permission.RECORD_AUDIO)
+        val contactsOk = hasPermission(Manifest.permission.READ_CONTACTS)
+        val locOk = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+        val bgLocOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            hasPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        } else true
+        val batteryOk = isBatteryUnrestricted()
+
+        fun tag(ok: Boolean) = if (ok) "Liberado" else "Pendente"
+
+        binding.tvOverlayStatus.text = buildString {
+            appendLine("Notificações Push e Flutuantes: ${tag(notifOk)}")
+            appendLine("Sobrepor na Tela (Pop-up): ${tag(overlayOk)}")
+            appendLine("Acessibilidade (Leitura + Clicador): ${tag(accessOk)}")
+            appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
+            appendLine("Localização (GPS + Segundo Plano): ${tag(locOk && bgLocOk)}")
+            append("Câmera: ${tag(cameraOk)} · Microfone: ${tag(micOk)} · Contatos: ${tag(contactsOk)}")
+        }
     }
 
     private fun refreshHistoryAndHeatmap() {
