@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private var settingsDialogStatusText: TextView? = null
+    private var voiceSpeaker: RideVoiceSpeaker? = null
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -75,6 +76,7 @@ class MainActivity : AppCompatActivity() {
         setupSpinners()
         loadCurrentSettings()
         refreshHistoryAndHeatmap()
+        voiceSpeaker = RideVoiceSpeaker(this)
 
         binding.ivHeaderLogo.setOnClickListener {
             showLargeLogoDialog()
@@ -175,7 +177,7 @@ class MainActivity : AppCompatActivity() {
                 timestamp = System.currentTimeMillis(),
                 category = "Pop"
             )
-            val sampleSettings = RideStorage.loadSettings(this)
+            val sampleSettings = collectSettingsFromUi()
             val sampleCalc = RideCalculator.calculate(sampleOffer, sampleSettings)
             FloatingOverlayManager(this).showSemaphorePopup(
                 "test_overlay",
@@ -185,6 +187,9 @@ class MainActivity : AppCompatActivity() {
                 sampleSettings
             ) { err ->
                 Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+            }
+            if (sampleSettings.voiceReadEnabled) {
+                voiceSpeaker?.speakRideVerdict(sampleOffer.fareBRL, sampleCalc.verdict)
             }
             Toast.makeText(this, "Teste de pop-up e notificação enviado", Toast.LENGTH_SHORT).show()
         }
@@ -284,16 +289,23 @@ class MainActivity : AppCompatActivity() {
         val modes = listOf("Alternado (Clique + Arraste ↓)", "Somente Clique Fixo", "Somente Arraste ↓")
         binding.spinnerClickerMode.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modes)
+
+        val positions = listOf("Lado esquerdo", "Centro", "Lado direito")
+        binding.spinnerPopupPosition.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, positions)
     }
 
     private fun loadCurrentSettings() {
         val s = RideStorage.loadSettings(this)
         binding.etMinPerKm.setText(s.minPerKmGreen.toString())
+        binding.etMinPerKmYellow.setText(s.minPerKmYellow.toString())
         binding.etMinPerHour.setText(s.minPerHourGreen.toString())
+        binding.etMinPerHourYellow.setText(s.minPerHourYellow.toString())
         binding.etCostPerKm.setText(s.costPerKm.toString())
         binding.etIntervalSec.setText(s.intervalSec.toString())
         binding.etPauseSec.setText(s.pauseOnRideSec.toString())
         binding.switchClickerEnabled.isChecked = s.clickerEnabled
+        binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
 
         val appIdx = when {
             s.clickerTargetPackage == DriverSettings.PACKAGE_INDRIVE -> 0
@@ -308,9 +320,16 @@ class MainActivity : AppCompatActivity() {
             ClickerMode.SWIPE_DOWN -> 2
         }
         binding.spinnerClickerMode.setSelection(modeIdx)
+
+        val posIdx = when (s.popupPosition) {
+            PopupPosition.LEFT -> 0
+            PopupPosition.CENTER -> 1
+            PopupPosition.RIGHT -> 2
+        }
+        binding.spinnerPopupPosition.setSelection(posIdx)
     }
 
-    private fun saveSettingsFromUi() {
+    private fun collectSettingsFromUi(): DriverSettings {
         val current = RideStorage.loadSettings(this)
         val pkg = when (binding.spinnerTargetApp.selectedItemPosition) {
             0 -> DriverSettings.PACKAGE_INDRIVE
@@ -322,19 +341,42 @@ class MainActivity : AppCompatActivity() {
             2 -> ClickerMode.SWIPE_DOWN
             else -> ClickerMode.ALTERNATE
         }
+        val pos = when (binding.spinnerPopupPosition.selectedItemPosition) {
+            1 -> PopupPosition.CENTER
+            2 -> PopupPosition.RIGHT
+            else -> PopupPosition.LEFT
+        }
+        val minKmGreen = binding.etMinPerKm.text.toString().replace(",", ".").toDoubleOrNull() ?: 2.0
+        val minKmYellowRaw = binding.etMinPerKmYellow.text.toString().replace(",", ".").toDoubleOrNull() ?: 1.5
+        val minHourGreen = binding.etMinPerHour.text.toString().replace(",", ".").toDoubleOrNull() ?: 45.0
+        val minHourYellowRaw = binding.etMinPerHourYellow.text.toString().replace(",", ".").toDoubleOrNull() ?: 32.0
 
-        val updated = current.copy(
-            minPerKmGreen = binding.etMinPerKm.text.toString().toDoubleOrNull() ?: 2.0,
-            minPerHourGreen = binding.etMinPerHour.text.toString().toDoubleOrNull() ?: 45.0,
-            costPerKm = binding.etCostPerKm.text.toString().toDoubleOrNull() ?: 0.65,
+        return current.copy(
+            minPerKmGreen = minKmGreen,
+            minPerKmYellow = minOf(minKmYellowRaw, minKmGreen),
+            minPerHourGreen = minHourGreen,
+            minPerHourYellow = minOf(minHourYellowRaw, minHourGreen),
+            costPerKm = binding.etCostPerKm.text.toString().replace(",", ".").toDoubleOrNull() ?: 0.65,
             intervalSec = (binding.etIntervalSec.text.toString().toIntOrNull() ?: 3).coerceIn(1, 20),
             pauseOnRideSec = (binding.etPauseSec.text.toString().toIntOrNull() ?: 10).coerceIn(5, 30),
             clickerEnabled = binding.switchClickerEnabled.isChecked,
             clickerTargetPackage = pkg,
-            clickerMode = mode
+            clickerMode = mode,
+            popupPosition = pos,
+            voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked
         )
+    }
+
+    private fun saveSettingsFromUi() {
+        val updated = collectSettingsFromUi()
         RideStorage.saveSettings(this, updated)
         Toast.makeText(this, "Configurações do Giro Certo salvas", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onDestroy() {
+        voiceSpeaker?.shutdown()
+        voiceSpeaker = null
+        super.onDestroy()
     }
 
     private fun buildPermissionStatusReport(): String {

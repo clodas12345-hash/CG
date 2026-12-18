@@ -1,0 +1,82 @@
+package com.rotalucro.app
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.speech.tts.TextToSpeech
+import java.util.Locale
+import kotlin.math.roundToInt
+
+class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
+
+    private val appContext = context.applicationContext
+    private var tts: TextToSpeech? = TextToSpeech(appContext, this)
+    private var isReady = false
+    private var pendingText: String? = null
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val ptBr = Locale("pt", "BR")
+            val result = tts?.setLanguage(ptBr)
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts?.setLanguage(Locale.getDefault())
+            }
+            tts?.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            tts?.setSpeechRate(1.08f)
+            isReady = true
+            pendingText?.let { text ->
+                pendingText = null
+                speakRaw(text)
+            }
+        }
+    }
+
+    fun speakRideVerdict(fareBRL: Double, verdict: RideVerdict) {
+        val valueSpeech = formatFareForSpeech(fareBRL)
+        val message = when (verdict) {
+            RideVerdict.GREEN -> "Aceitar corrida no valor de $valueSpeech"
+            RideVerdict.YELLOW -> "Analisar corrida no valor de $valueSpeech"
+            RideVerdict.RED -> "Recusar corrida no valor de $valueSpeech"
+        }
+        speakRaw(message)
+    }
+
+    private fun speakRaw(message: String) {
+        if (!isReady || tts == null) {
+            pendingText = message
+            return
+        }
+        try {
+            tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "ride_${System.currentTimeMillis()}")
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun formatFareForSpeech(value: Double): String {
+        val totalCents = (value.coerceAtLeast(0.0) * 100.0).roundToInt()
+        val reais = totalCents / 100
+        val centavos = totalCents % 100
+        val reaisLabel = if (reais == 1) "1 real" else "$reais reais"
+        return if (centavos == 0) {
+            reaisLabel
+        } else {
+            val centLabel = if (centavos == 1) "1 centavo" else "$centavos centavos"
+            "$reaisLabel e $centLabel"
+        }
+    }
+
+    fun shutdown() {
+        pendingText = null
+        isReady = false
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        tts = null
+    }
+}

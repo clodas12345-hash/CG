@@ -27,20 +27,20 @@ class FloatingOverlayManager(private val context: Context) {
 
     private fun makeCardBackground(verdict: RideVerdict, density: Float): GradientDrawable {
         val fillColor = when (verdict) {
-            RideVerdict.GREEN -> Color.parseColor("#EC07411F")
-            RideVerdict.YELLOW -> Color.parseColor("#EE0D1117")
-            RideVerdict.RED -> Color.parseColor("#EE140B0E")
+            RideVerdict.GREEN -> Color.parseColor("#F2098A3D")
+            RideVerdict.YELLOW -> Color.parseColor("#F2A16207")
+            RideVerdict.RED -> Color.parseColor("#F2991B1B")
         }
         val strokeColor = when (verdict) {
-            RideVerdict.GREEN -> Color.parseColor("#22C55E")
+            RideVerdict.GREEN -> Color.parseColor("#4ADE80")
             RideVerdict.YELLOW -> Color.parseColor("#FACC15")
-            RideVerdict.RED -> Color.parseColor("#EF4444")
+            RideVerdict.RED -> Color.parseColor("#F87171")
         }
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 12f * density
             setColor(fillColor)
-            setStroke((3f * density).toInt().coerceAtLeast(4), strokeColor)
+            setStroke((3.5f * density).toInt().coerceAtLeast(5), strokeColor)
         }
     }
 
@@ -113,16 +113,19 @@ class FloatingOverlayManager(private val context: Context) {
             val tvApp = view.findViewById<TextView>(R.id.tvOverlayApp)
             val tvSummary = view.findViewById<TextView>(R.id.tvOverlaySummary)
 
+            val yellowKm = minOf(settings.minPerKmYellow, settings.minPerKmGreen)
+            val yellowHour = minOf(settings.minPerHourYellow, settings.minPerHourGreen)
+
             barPerKm.background = makeBarDrawable(
-                metricColor(calc.grossPerKm, settings.minPerKmGreen, settings.minPerKmYellow),
+                metricColor(calc.grossPerKm, settings.minPerKmGreen, yellowKm),
                 density
             )
             barPerHour.background = makeBarDrawable(
-                metricColor(calc.grossPerHour, settings.minPerHourGreen, settings.minPerHourYellow),
+                metricColor(calc.grossPerHour, settings.minPerHourGreen, yellowHour),
                 density
             )
             barPerMin.background = makeBarDrawable(
-                metricColor(calc.grossPerMin, settings.minPerHourGreen / 60.0, settings.minPerHourYellow / 60.0),
+                metricColor(calc.grossPerMin, settings.minPerHourGreen / 60.0, yellowHour / 60.0),
                 density
             )
             barRating.background = makeBarDrawable(ratingColor(offer.passengerRating), density)
@@ -132,7 +135,7 @@ class FloatingOverlayManager(private val context: Context) {
             tvPerMin.text = String.format(ptBr, "%.2f", calc.grossPerMin)
             tvNet.text = String.format(ptBr, "Líq %.0f", calc.netProfitBRL)
             tvNet.setTextColor(
-                if (calc.netProfitBRL >= 0) Color.parseColor("#86EFAC") else Color.parseColor("#FCA5A5")
+                if (calc.netProfitBRL >= 0) Color.parseColor("#DCFCE7") else Color.parseColor("#FEE2E2")
             )
 
             val ratingLabel = if (offer.passengerRating == "—" || offer.passengerRating.isBlank()) {
@@ -150,6 +153,12 @@ class FloatingOverlayManager(private val context: Context) {
             val safeWidth = if (windowBounds.width() > 0) windowBounds.width() else context.resources.displayMetrics.widthPixels
             val desiredWidth = (224 * density).toInt()
             val popupWidth = desiredWidth.coerceAtMost((safeWidth * 0.68f).toInt()).coerceAtLeast((190 * density).toInt())
+            val sideMargin = (12 * density).toInt()
+            val targetX = when (settings.popupPosition) {
+                PopupPosition.LEFT -> windowBounds.left + sideMargin
+                PopupPosition.CENTER -> windowBounds.left + ((safeWidth - popupWidth) / 2)
+                PopupPosition.RIGHT -> windowBounds.left + (safeWidth - popupWidth - sideMargin).coerceAtLeast(0)
+            }
 
             val params = WindowManager.LayoutParams(
                 popupWidth,
@@ -159,7 +168,7 @@ class FloatingOverlayManager(private val context: Context) {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = windowBounds.left + (12 * density).toInt()
+                x = targetX
                 y = windowBounds.top + (38 * density).toInt()
             }
 

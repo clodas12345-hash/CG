@@ -24,6 +24,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var overlayManager: FloatingOverlayManager
+    private lateinit var voiceSpeaker: RideVoiceSpeaker
 
     private var pausedUntilMs: Long = 0L
     private var lastOfferSignatures = mutableMapOf<String, String>()
@@ -82,6 +83,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         lastScanStatus = "Leitor conectado e pronto"
         RideNotificationHelper.ensureChannels(this)
         overlayManager = FloatingOverlayManager(this)
+        voiceSpeaker = RideVoiceSpeaker(this)
         serviceInfo = serviceInfo.apply {
             flags = flags or
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
@@ -150,6 +152,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         // Dispara notificação flutuante (heads-up) com os cálculos da corrida
         RideNotificationHelper.showFloatingRideNotification(this, offer, calc)
 
+        // Leitura em voz alta: "Aceitar / Analisar / Recusar corrida no valor de ..."
+        if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized) {
+            voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict)
+        }
+
         // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
         pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
         return true
@@ -190,7 +197,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (eventPkg != null && isMonitoredPackage(eventPkg) && eventPkg !in foundOfferPackages) {
             val src = try { event?.source } catch (_: Exception) { null }
             if (src != null) {
-                var rootNode = src
+                var rootNode: android.view.accessibility.AccessibilityNodeInfo = src
                 var steps = 0
                 while (steps < 12) {
                     val parent = try { rootNode.parent } catch (_: Exception) { null } ?: break
@@ -247,6 +254,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
         }
+        if (::voiceSpeaker.isInitialized) {
+            voiceSpeaker.shutdown()
+        }
     }
 
     override fun onDestroy() {
@@ -255,6 +265,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
+        }
+        if (::voiceSpeaker.isInitialized) {
+            voiceSpeaker.shutdown()
         }
     }
 }

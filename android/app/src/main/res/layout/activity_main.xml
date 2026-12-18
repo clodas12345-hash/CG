@@ -115,12 +115,35 @@
             android:layout_marginTop="4dp"
             android:background="#1E293B" />
 
+        <CheckBox
+            android:id="@+id/switchVoiceReadEnabled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Ler corrida por voz (Aceitar / Analisar / Recusar no valor de...)"
+            android:textColor="#E2E8F0" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Posição do pop-up flutuante na tela"
+            android:textColor="#94A3B8"
+            android:textSize="12sp" />
+
+        <Spinner
+            android:id="@+id/spinnerPopupPosition"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="4dp"
+            android:background="#1E293B" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="Meta mínima por km (R$/km) — ex: 2.0 = R$ 2,00/km"
-            android:textColor="#E2E8F0"
+            android:text="Meta Verde por km (Aceitar — R$/km) — ex: 2.0"
+            android:textColor="#4ADE80"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -136,9 +159,27 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Intermediário Amarelo por km (abaixo disso fica Vermelho) — ex: 1.5"
+            android:textColor="#FACC15"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/etMinPerKmYellow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Ex: 1.5"
+            android:inputType="numberDecimal"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Meta mínima por hora (R$/hora) — ex: 45.0 = R$ 45,00/h"
-            android:textColor="#E2E8F0"
+            android:text="Meta Verde por hora (Aceitar — R$/hora) — ex: 45.0"
+            android:textColor="#4ADE80"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -147,6 +188,24 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="Ex: 45.0"
+            android:inputType="numberDecimal"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Intermediário Amarelo por hora (abaixo disso fica Vermelho) — ex: 32.0"
+            android:textColor="#FACC15"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/etMinPerHourYellow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Ex: 32.0"
             android:inputType="numberDecimal"
             android:textColor="#FFFFFF"
             android:textColorHint="#64748B" />

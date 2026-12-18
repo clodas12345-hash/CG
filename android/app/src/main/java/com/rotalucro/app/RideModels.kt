@@ -18,6 +18,12 @@ enum class ClickerMode {
     ALTERNATE
 }
 
+enum class PopupPosition {
+    LEFT,
+    CENTER,
+    RIGHT
+}
+
 data class DriverSettings(
     val minPerKmGreen: Double = 2.0,
     val minPerKmYellow: Double = 1.5,
@@ -30,7 +36,9 @@ data class DriverSettings(
     val intervalSec: Int = 3,
     val pauseOnRideSec: Int = 10,
     val tapXRatio: Float = 0.50f,
-    val tapYRatio: Float = 0.58f
+    val tapYRatio: Float = 0.58f,
+    val popupPosition: PopupPosition = PopupPosition.LEFT,
+    val voiceReadEnabled: Boolean = true
 ) {
     companion object {
         const val PACKAGE_UBER = "com.ubercab.driver"
@@ -95,9 +103,12 @@ object RideCalculator {
         val perMin = offer.fareBRL / totalMin
         val netProfit = offer.fareBRL - (totalDist * settings.costPerKm)
 
+        val yellowKm = minOf(settings.minPerKmYellow, settings.minPerKmGreen)
+        val yellowHour = minOf(settings.minPerHourYellow, settings.minPerHourGreen)
+
         val verdict = when {
             perKm >= settings.minPerKmGreen && perHour >= settings.minPerHourGreen -> RideVerdict.GREEN
-            perKm < settings.minPerKmYellow || perHour < settings.minPerHourYellow -> RideVerdict.RED
+            perKm < yellowKm || perHour < yellowHour -> RideVerdict.RED
             else -> RideVerdict.YELLOW
         }
 
@@ -144,6 +155,16 @@ object RideStorage {
         val raw = prefs.getString(KEY_SETTINGS, null) ?: return DriverSettings()
         return try {
             val json = JSONObject(raw)
+            val clickerMode = try {
+                ClickerMode.valueOf(json.optString("clickerMode", ClickerMode.ALTERNATE.name))
+            } catch (_: Exception) {
+                ClickerMode.ALTERNATE
+            }
+            val popupPos = try {
+                PopupPosition.valueOf(json.optString("popupPosition", PopupPosition.LEFT.name))
+            } catch (_: Exception) {
+                PopupPosition.LEFT
+            }
             DriverSettings(
                 minPerKmGreen = json.optDouble("minPerKmGreen", 2.0),
                 minPerKmYellow = json.optDouble("minPerKmYellow", 1.5),
@@ -152,11 +173,13 @@ object RideStorage {
                 costPerKm = json.optDouble("costPerKm", 0.65),
                 clickerEnabled = json.optBoolean("clickerEnabled", false),
                 clickerTargetPackage = json.optString("clickerTargetPackage", DriverSettings.PACKAGE_INDRIVE),
-                clickerMode = ClickerMode.valueOf(json.optString("clickerMode", ClickerMode.ALTERNATE.name)),
+                clickerMode = clickerMode,
                 intervalSec = json.optInt("intervalSec", 3),
                 pauseOnRideSec = json.optInt("pauseOnRideSec", 10),
                 tapXRatio = json.optDouble("tapXRatio", 0.50).toFloat(),
-                tapYRatio = json.optDouble("tapYRatio", 0.58).toFloat()
+                tapYRatio = json.optDouble("tapYRatio", 0.58).toFloat(),
+                popupPosition = popupPos,
+                voiceReadEnabled = json.optBoolean("voiceReadEnabled", true)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -177,6 +200,8 @@ object RideStorage {
             put("pauseOnRideSec", settings.pauseOnRideSec)
             put("tapXRatio", settings.tapXRatio.toDouble())
             put("tapYRatio", settings.tapYRatio.toDouble())
+            put("popupPosition", settings.popupPosition.name)
+            put("voiceReadEnabled", settings.voiceReadEnabled)
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
