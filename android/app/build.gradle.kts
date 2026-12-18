@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -45,7 +46,7 @@ val hasReleaseSigning = !envKeystorePath.isNullOrBlank() &&
     rootProject.file(envKeystorePath).exists()
 
 val fixedDebugProjectFile = rootProject.file("keystore/fixed-debug.jks")
-val userHomeDebugFile = java.io.File(System.getProperty("user.home"), ".android/debug.keystore")
+val userHomeDebugFile = File(System.getProperty("user.home"), ".android/debug.keystore")
 val resolvedDebugKeystoreFile = when {
     fixedDebugProjectFile.exists() && fixedDebugProjectFile.length() > 0L -> fixedDebugProjectFile
     userHomeDebugFile.exists() && userHomeDebugFile.length() > 0L -> userHomeDebugFile
