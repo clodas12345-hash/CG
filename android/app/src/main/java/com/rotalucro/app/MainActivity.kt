@@ -2,6 +2,7 @@ package com.rotalucro.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,9 +11,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.Window
+import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.ImageView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.rotalucro.app.databinding.ActivityMainBinding
@@ -20,6 +27,7 @@ import com.rotalucro.app.databinding.ActivityMainBinding
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private var settingsDialogStatusText: TextView? = null
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -47,33 +55,27 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        binding.tvVersionInfo.text =
+            "Versão ${BuildConfig.VERSION_NAME} (código ${BuildConfig.VERSION_CODE}) · ${BuildConfig.APPLICATION_ID}"
+
         setupSpinners()
         loadCurrentSettings()
         refreshHistoryAndHeatmap()
 
-        binding.btnGrantAllPermissions.setOnClickListener {
-            requestAllStandardPermissions()
+        binding.ivHeaderLogo.setOnClickListener {
+            showLargeLogoDialog()
         }
 
-        binding.btnGrantOverlay.setOnClickListener {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
+        binding.layoutAppTitleTrigger.setOnClickListener {
+            showAboutDialog()
         }
 
-        binding.btnGrantAccessibility.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        binding.btnSettingsGear.setOnClickListener {
+            showDeviceSettingsDialog()
         }
 
-        binding.btnGrantBackground.setOnClickListener {
-            requestIgnoreBatteryOptimizations()
-        }
-
-        binding.btnTestNotification.setOnClickListener {
-            RideNotificationHelper.showTestPushNotification(this)
-            Toast.makeText(this, "Notificação flutuante enviada", Toast.LENGTH_SHORT).show()
+        binding.tvQuickPermissionSummary.setOnClickListener {
+            showDeviceSettingsDialog()
         }
 
         binding.btnSaveConfig.setOnClickListener {
@@ -85,6 +87,85 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updatePermissionStatus()
         refreshHistoryAndHeatmap()
+    }
+
+    private fun showAboutDialog() {
+        val view = layoutInflater.inflate(R.layout.dialog_about_giro_certo, null)
+        val ivLogo = view.findViewById<ImageView>(R.id.ivAboutLogo)
+        ivLogo.setOnClickListener {
+            showLargeLogoDialog()
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Sobre o Giro Certo")
+            .setView(view)
+            .setPositiveButton("Fechar", null)
+            .show()
+    }
+
+    private fun showLargeLogoDialog() {
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(R.layout.dialog_logo_zoom)
+        dialog.window?.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT
+        )
+        dialog.findViewById<android.view.View>(R.id.zoomRoot).setOnClickListener {
+            dialog.dismiss()
+        }
+        dialog.findViewById<android.view.View>(R.id.tvCloseLargeLogo).setOnClickListener {
+            dialog.dismiss()
+        }
+        dialog.show()
+    }
+
+    private fun showDeviceSettingsDialog() {
+        val view = layoutInflater.inflate(R.layout.dialog_device_settings, null)
+        val tvStatus = view.findViewById<TextView>(R.id.tvDialogPermissionStatus)
+        settingsDialogStatusText = tvStatus
+        tvStatus.text = buildPermissionStatusReport()
+
+        view.findViewById<Button>(R.id.btnDialogGrantAllPermissions).setOnClickListener {
+            requestAllStandardPermissions()
+        }
+
+        view.findViewById<Button>(R.id.btnDialogGrantOverlay).setOnClickListener {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        }
+
+        view.findViewById<Button>(R.id.btnDialogGrantAccessibility).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        view.findViewById<Button>(R.id.btnDialogGrantBackground).setOnClickListener {
+            requestIgnoreBatteryOptimizations()
+        }
+
+        view.findViewById<Button>(R.id.btnDialogTestNotification).setOnClickListener {
+            RideNotificationHelper.showTestPushNotification(this)
+            Toast.makeText(this, "Notificação flutuante enviada", Toast.LENGTH_SHORT).show()
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(view)
+            .setPositiveButton("Fechar", null)
+            .create()
+
+        view.findViewById<Button>(R.id.btnDialogAboutApp).setOnClickListener {
+            dialog.dismiss()
+            showAboutDialog()
+        }
+
+        dialog.setOnDismissListener {
+            settingsDialogStatusText = null
+        }
+
+        dialog.show()
     }
 
     private fun hasPermission(permission: String): Boolean {
@@ -189,10 +270,10 @@ class MainActivity : AppCompatActivity() {
             clickerMode = mode
         )
         RideStorage.saveSettings(this, updated)
-        Toast.makeText(this, "Configurações do RotaLucro salvas", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Configurações do Giro Certo salvas", Toast.LENGTH_SHORT).show()
     }
 
-    private fun updatePermissionStatus() {
+    private fun buildPermissionStatusReport(): String {
         val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             hasPermission(Manifest.permission.POST_NOTIFICATIONS)
         } else true
@@ -209,7 +290,7 @@ class MainActivity : AppCompatActivity() {
 
         fun tag(ok: Boolean) = if (ok) "Liberado" else "Pendente"
 
-        binding.tvOverlayStatus.text = buildString {
+        return buildString {
             appendLine("Notificações Push e Flutuantes: ${tag(notifOk)}")
             appendLine("Sobrepor na Tela (Pop-up): ${tag(overlayOk)}")
             appendLine("Acessibilidade (Leitura + Clicador): ${tag(accessOk)}")
@@ -217,6 +298,24 @@ class MainActivity : AppCompatActivity() {
             appendLine("Localização (GPS + Segundo Plano): ${tag(locOk && bgLocOk)}")
             append("Câmera: ${tag(cameraOk)} · Microfone: ${tag(micOk)} · Contatos: ${tag(contactsOk)}")
         }
+    }
+
+    private fun updatePermissionStatus() {
+        val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+        } else true
+        val overlayOk = Settings.canDrawOverlays(this)
+        val accessOk = isAccessibilityEnabled()
+        val batteryOk = isBatteryUnrestricted()
+
+        val readyCount = listOf(notifOk, overlayOk, accessOk, batteryOk).count { it }
+        binding.tvQuickPermissionSummary.text = if (readyCount == 4) {
+            "Aparelho pronto · Toque na engrenagem para notificações, permissões e manual"
+        } else {
+            "Permissões essenciais: $readyCount/4 liberadas · Toque na engrenagem para configurar"
+        }
+
+        settingsDialogStatusText?.text = buildPermissionStatusReport()
     }
 
     private fun refreshHistoryAndHeatmap() {

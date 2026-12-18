@@ -103,7 +103,7 @@ object RideNotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_HEADS_UP)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("RotaLucro · Notificação Flutuante Ativa")
+            .setContentTitle("Giro Certo · Notificação Flutuante Ativa")
             .setContentText("Push e alertas flutuantes (heads-up) liberados para Uber, 99 e InDrive.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)

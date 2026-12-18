@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "RotaLucro"
+rootProject.name = "Giro Certo"
 include(":app")

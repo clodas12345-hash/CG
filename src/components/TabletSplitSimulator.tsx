@@ -6,7 +6,6 @@ import {
   Navigation,
   PauseCircle,
   Play,
-  RefreshCw,
   Star,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -33,7 +32,6 @@ interface TabletSplitSimulatorProps {
   nextActionInMs: number;
   actionCount: number;
   lastGesture: GestureEffect | null;
-  isRefreshingList: boolean;
   onTriggerZoneRide: (zoneId: SplitZoneId) => void;
   onTriggerAllRides: () => void;
   onAcceptZoneRide: (zoneId: SplitZoneId) => void;
@@ -79,7 +77,6 @@ export function TabletSplitSimulator({
   nextActionInMs,
   actionCount,
   lastGesture,
-  isRefreshingList,
   onTriggerZoneRide,
   onTriggerAllRides,
   onAcceptZoneRide,
@@ -315,14 +312,6 @@ export function TabletSplitSimulator({
                     />
                     <circle cx="180" cy="245" r="6" fill="#38BDF8" />
                   </svg>
-
-                  {/* Pull-to-refresh feedback strictly in clicker pane */}
-                  {isClickerPane && isRefreshingList && (
-                    <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/95 border border-slate-700 text-[11px] text-slate-200">
-                      <RefreshCw className="w-3 h-3 animate-spin text-sky-400" />
-                      <span>Atualizando</span>
-                    </div>
-                  )}
 
                   {/* Idle State for this Split Pane */}
                   {!offer && (

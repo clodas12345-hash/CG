@@ -6,7 +6,6 @@ import {
   Navigation,
   PauseCircle,
   Play,
-  RefreshCw,
   Star,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -38,7 +37,6 @@ interface DriverPhoneSimulatorProps {
   nextActionInMs: number;
   actionCount: number;
   lastGesture: GestureEffect | null;
-  isRefreshingList: boolean;
   onTriggerRide: (app?: Exclude<RideApp, 'Outro'>) => void;
   onAcceptRide: () => void;
   onRejectRide: () => void;
@@ -56,7 +54,6 @@ export function DriverPhoneSimulator({
   nextActionInMs,
   actionCount,
   lastGesture,
-  isRefreshingList,
   onTriggerRide,
   onAcceptRide,
   onRejectRide,
@@ -219,14 +216,6 @@ export function DriverPhoneSimulator({
             <circle cx="192" cy="285" r="7" fill="#38BDF8" />
           </svg>
 
-          {/* Pull-to-Refresh Feedback Banner */}
-          {isRefreshingList && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/95 border border-slate-700 text-xs text-slate-200 shadow-lg">
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />
-              <span>Atualizando lista de corridas</span>
-            </div>
-          )}
-
           {/* 10s Ride Detection Pause Banner */}
           {isPausedByRide && (
             <div className="absolute top-3 left-3 right-3 z-30 rounded-xl bg-amber-950/95 border border-amber-500/60 px-3 py-2 shadow-lg">
@@ -256,7 +245,7 @@ export function DriverPhoneSimulator({
                     <div className="flex items-center justify-between text-xs text-slate-300 px-1">
                       <span>Pedidos próximos</span>
                       <span className="font-mono tabular-nums">
-                        Arraste ↓ p/ atualizar
+                        Corridas disponíveis
                       </span>
                     </div>
                     {[

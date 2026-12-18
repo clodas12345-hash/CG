@@ -4,13 +4,16 @@ import {
   History,
   Moon,
   ScanText,
+  Settings,
   Smartphone,
   Sun,
   Tablet,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AboutGiroCertoModal } from './components/AboutGiroCertoModal';
 import { AndroidBlueprintPanel } from './components/AndroidBlueprintPanel';
 import { AutomationSettingsPanel } from './components/AutomationSettingsPanel';
+import { DeviceSettingsModal } from './components/DeviceSettingsModal';
 import {
   DriverPhoneSimulator,
   type GestureEffect,
@@ -112,10 +115,18 @@ export default function App() {
   );
   const [actionCount, setActionCount] = useState(0);
   const [lastGesture, setLastGesture] = useState<GestureEffect | null>(null);
-  const [isRefreshingList, setIsRefreshingList] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [isLogoZoomOpen, setIsLogoZoomOpen] = useState(false);
+  const [isDeviceSettingsOpen, setIsDeviceSettingsOpen] = useState(false);
 
   const cycleCounterRef = useRef(0);
   const gestureToggleRef = useRef<'tap' | 'swipe_down'>('tap');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShowSplash(false), 850);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -268,10 +279,6 @@ export default function App() {
         yPercent: automation.tapYPercent,
       });
       setActionCount((c) => c + 1);
-      if (type === 'swipe_down') {
-        setIsRefreshingList(true);
-        window.setTimeout(() => setIsRefreshingList(false), 750);
-      }
     },
     [automation.tapXPercent, automation.tapYPercent]
   );
@@ -509,19 +516,54 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100 pb-20 md:pb-8">
+      {showSplash && (
+        <div
+          className="fixed inset-0 z-[70] flex flex-col items-center justify-center bg-white p-6 cursor-pointer"
+          onClick={() => setShowSplash(false)}
+          role="presentation"
+        >
+          <img
+            src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
+            alt="Giro Certo — GKD Mobility"
+            className="w-60 h-60 sm:w-72 sm:h-72 object-contain"
+          />
+          <p className="mt-4 text-xs font-medium text-slate-500 tracking-wide">
+            Toque para entrar
+          </p>
+        </div>
+      )}
+
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-40 h-14 bg-white/90 dark:bg-[#0B0F17]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-8">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveTab('simulator');
-            }}
-            className="text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
-          >
-            RotaLucro
-          </a>
+        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-4 sm:gap-8">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsLogoZoomOpen(true)}
+              className="w-10 h-10 p-0.5 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white shrink-0 hover:scale-105 transition-transform focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
+              title="Ampliar logotipo Giro Certo"
+              aria-label="Abrir logotipo Giro Certo em tamanho grande"
+            >
+              <img
+                src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
+                alt="Logotipo Giro Certo — GKD Mobility"
+                className="w-full h-full object-contain"
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsAboutOpen(true)}
+              className="text-left group focus:outline-none"
+              title="Clique para saber para que serve o Giro Certo"
+            >
+              <span className="block text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors whitespace-nowrap leading-tight">
+                Giro Certo
+              </span>
+              <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                GKD Mobility
+              </span>
+            </button>
+          </div>
 
           <nav
             className="hidden md:flex items-center gap-6 text-sm font-medium"
@@ -543,7 +585,16 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsDeviceSettingsOpen(true)}
+              className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+              title="Configurações do aparelho (Notificações, permissões e manual)"
+              aria-label="Configurações do aparelho"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -673,7 +724,6 @@ export default function App() {
                     nextActionInMs={nextActionInMs}
                     actionCount={actionCount}
                     lastGesture={lastGesture}
-                    isRefreshingList={isRefreshingList}
                     onTriggerZoneRide={triggerSplitZoneRide}
                     onTriggerAllRides={triggerAllSplitRides}
                     onAcceptZoneRide={handleAcceptSplitRide}
@@ -713,7 +763,6 @@ export default function App() {
                     nextActionInMs={nextActionInMs}
                     actionCount={actionCount}
                     lastGesture={lastGesture}
-                    isRefreshingList={isRefreshingList}
                     onTriggerRide={triggerRideOffer}
                     onAcceptRide={handleAcceptRide}
                     onRejectRide={handleRejectRide}
@@ -873,6 +922,21 @@ export default function App() {
           <span>Android</span>
         </button>
       </nav>
+
+      <DeviceSettingsModal
+        isOpen={isDeviceSettingsOpen}
+        onClose={() => setIsDeviceSettingsOpen(false)}
+        onOpenAbout={() => setIsAboutOpen(true)}
+        onOpenLogoZoom={() => setIsLogoZoomOpen(true)}
+      />
+
+      <AboutGiroCertoModal
+        isAboutOpen={isAboutOpen}
+        isLogoZoomOpen={isLogoZoomOpen}
+        onCloseAbout={() => setIsAboutOpen(false)}
+        onOpenLogoZoom={() => setIsLogoZoomOpen(true)}
+        onCloseLogoZoom={() => setIsLogoZoomOpen(false)}
+      />
     </div>
   );
 }

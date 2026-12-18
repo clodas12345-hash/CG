@@ -1,5 +1,4 @@
-import { Bell, Camera, MapPin, Mic, RotateCcw, Users } from 'lucide-react';
-import { useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import type {
   AutomationConfig,
   AutomationMode,
@@ -26,68 +25,6 @@ export function AutomationSettingsPanel({
   onChangeAutomation,
   onManualAction,
 }: AutomationSettingsPanelProps) {
-  const [notifStatus, setNotifStatus] = useState<string>(() =>
-    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
-  );
-  const [mediaStatus, setMediaStatus] = useState<'idle' | 'granted' | 'denied'>('idle');
-  const [geoStatus, setGeoStatus] = useState<'idle' | 'granted' | 'denied'>('idle');
-  const [contactsNote, setContactsNote] = useState<string | null>(null);
-
-  const requestNotifications = async () => {
-    if (typeof Notification === 'undefined') {
-      setNotifStatus('unsupported');
-      return;
-    }
-    const res = await Notification.requestPermission();
-    setNotifStatus(res);
-    if (res === 'granted') {
-      new Notification('RotaLucro · Notificações Ativas', {
-        body: 'Alertas flutuantes e push liberados para novas corridas.',
-      });
-    }
-  };
-
-  const requestCameraAndMic = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setMediaStatus('denied');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      stream.getTracks().forEach((t) => t.stop());
-      setMediaStatus('granted');
-    } catch {
-      setMediaStatus('denied');
-    }
-  };
-
-  const requestGeolocation = () => {
-    if (!navigator.geolocation) {
-      setGeoStatus('denied');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      () => setGeoStatus('granted'),
-      () => setGeoStatus('denied'),
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
-  };
-
-  const requestContacts = async () => {
-    const nav = navigator as Navigator & {
-      contacts?: { select: (props: string[], opts?: { multiple?: boolean }) => Promise<unknown[]> };
-    };
-    if (nav.contacts?.select) {
-      try {
-        await nav.contacts.select(['name', 'tel'], { multiple: false });
-        setContactsNote('Acesso a contatos liberado no navegador.');
-      } catch {
-        setContactsNote('Seleção de contatos cancelada.');
-      }
-    } else {
-      setContactsNote('Permissão READ_CONTACTS declarada no APK Android para acesso nativo.');
-    }
-  };
 
   const updateFuelCost = (fuelPrice: number, kmPerL: number, maint: number) => {
     const fuelPerKm = kmPerL > 0 ? fuelPrice / kmPerL : 0;
@@ -532,83 +469,6 @@ export function AutomationSettingsPanel({
             </div>
           </div>
         </div>
-      </section>
-
-      {/* Permissions & Push/Floating Notifications Section */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Notificações Push, Flutuantes e Permissões do Sistema
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Todas as permissões também estão habilitadas no AndroidManifest.xml do APK (sobreposição, acessibilidade, segundo plano, câmera, microfone, contatos e GPS).
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={requestNotifications}
-            className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Bell className="w-4 h-4 text-emerald-500" />
-              Notificações Push e Flutuantes
-            </span>
-            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {notifStatus === 'granted' ? 'Liberado' : notifStatus === 'denied' ? 'Bloqueado' : 'Ativar'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={requestCameraAndMic}
-            className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Camera className="w-4 h-4 text-sky-500" />
-              <Mic className="w-4 h-4 text-sky-500 -ml-1" />
-              Câmera e Microfone
-            </span>
-            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {mediaStatus === 'granted' ? 'Liberado' : mediaStatus === 'denied' ? 'Negado' : 'Ativar'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={requestGeolocation}
-            className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors"
-          >
-            <span className="inline-flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-amber-500" />
-              Localização (Mapa de Calor)
-            </span>
-            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {geoStatus === 'granted' ? 'Liberado' : geoStatus === 'denied' ? 'Negado' : 'Ativar'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={requestContacts}
-            className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 transition-colors"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Users className="w-4 h-4 text-emerald-500" />
-              Contatos
-            </span>
-            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {contactsNote ? 'Verificado' : 'Ativar'}
-            </span>
-          </button>
-        </div>
-
-        {contactsNote && (
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {contactsNote}
-          </p>
-        )}
       </section>
     </div>
   );
