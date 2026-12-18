@@ -61,9 +61,6 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.tvVersionInfo.text =
-            "Versão ${BuildConfig.VERSION_NAME} (código ${BuildConfig.VERSION_CODE}) · ${BuildConfig.APPLICATION_ID}"
-
         setupSpinners()
         loadCurrentSettings()
         refreshHistoryAndHeatmap()
@@ -77,10 +74,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnSettingsGear.setOnClickListener {
-            showDeviceSettingsDialog()
-        }
-
-        binding.tvQuickPermissionSummary.setOnClickListener {
             showDeviceSettingsDialog()
         }
 
@@ -237,9 +230,9 @@ class MainActivity : AppCompatActivity() {
         binding.etPauseSec.setText(s.pauseOnRideSec.toString())
         binding.switchClickerEnabled.isChecked = s.clickerEnabled
 
-        val appIdx = when (s.clickerTargetPackage) {
-            DriverSettings.PACKAGE_INDRIVE -> 0
-            DriverSettings.PACKAGE_99 -> 1
+        val appIdx = when {
+            s.clickerTargetPackage == DriverSettings.PACKAGE_INDRIVE -> 0
+            DriverSettings.is99Package(s.clickerTargetPackage) -> 1
             else -> 2
         }
         binding.spinnerTargetApp.setSelection(appIdx)
@@ -307,20 +300,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updatePermissionStatus() {
-        val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            hasPermission(Manifest.permission.POST_NOTIFICATIONS)
-        } else true
-        val overlayOk = Settings.canDrawOverlays(this)
-        val accessOk = isAccessibilityEnabled()
-        val batteryOk = isBatteryUnrestricted()
-
-        val readyCount = listOf(notifOk, overlayOk, accessOk, batteryOk).count { it }
-        binding.tvQuickPermissionSummary.text = if (readyCount == 4) {
-            "Aparelho pronto · Toque na engrenagem para notificações, permissões e manual"
-        } else {
-            "Permissões essenciais: $readyCount/4 liberadas · Toque na engrenagem para configurar"
-        }
-
         settingsDialogStatusText?.text = buildPermissionStatusReport()
     }
 

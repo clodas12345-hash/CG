@@ -16,11 +16,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private var pausedUntilMs: Long = 0L
     private var lastOfferSignatures = mutableMapOf<String, String>()
+    private var lastOfferTimestamps = mutableMapOf<String, Long>()
     private var alternateSwipe = false
 
     private val monitoredPackages = setOf(
         DriverSettings.PACKAGE_UBER,
         DriverSettings.PACKAGE_99,
+        DriverSettings.PACKAGE_99_LEGACY,
+        DriverSettings.PACKAGE_99_DIDI,
         DriverSettings.PACKAGE_INDRIVE
     )
 
@@ -57,53 +60,87 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         RideNotificationHelper.ensureChannels(this)
         overlayManager = FloatingOverlayManager(this)
         serviceInfo = serviceInfo.apply {
-            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            flags = flags or
+                AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
         handler.postDelayed(clickerRunnable, 2000L)
     }
 
+    private fun processRootNode(pkg: String, root: android.view.accessibility.AccessibilityNodeInfo, bounds: Rect, settings: DriverSettings) {
+        if (pkg !in monitoredPackages) return
+
+        val lines = mutableListOf<String>()
+        RideParser.collectNodes(root, lines)
+        val offer = RideParser.parseRideOffer(pkg, lines) ?: return
+
+        val now = System.currentTimeMillis()
+        val signature = "${offer.fareBRL}_${offer.originAddress}_${offer.destinationAddress}"
+        val lastSig = lastOfferSignatures[pkg]
+        val lastTime = lastOfferTimestamps[pkg] ?: 0L
+        if (lastSig == signature && (now - lastTime) < 12_000L) return
+        lastOfferSignatures[pkg] = signature
+        lastOfferTimestamps[pkg] = now
+
+        val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
+            bounds
+        } else {
+            val dm = resources.displayMetrics
+            Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        }
+
+        val calc = RideCalculator.calculate(offer, settings)
+
+        // Salva o cartão completo no histórico local do app
+        RideStorage.saveCard(
+            this,
+            SavedRideCard(offer = offer, calc = calc, decision = "ACCEPTED")
+        )
+
+        // Exibe o pop-up flutuante dentro da janela correspondente (fecha com 1 toque)
+        overlayManager.showSemaphorePopup(pkg, effectiveBounds, offer, calc)
+
+        // Dispara notificação flutuante (heads-up) com os cálculos da corrida
+        RideNotificationHelper.showFloatingRideNotification(this, offer, calc)
+
+        // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
+        pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val settings = RideStorage.loadSettings(this)
+        val seenPackages = mutableSetOf<String>()
 
         // Inspeciona todas as janelas da tela dividida (Uber, 99 e InDrive) de forma independente
-        for (window in windows) {
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        for (window in windowList) {
             val root = window.root ?: continue
             val pkg = root.packageName?.toString() ?: continue
             if (pkg !in monitoredPackages) continue
-
-            val lines = mutableListOf<String>()
-            RideParser.collectNodes(root, lines)
-            val offer = RideParser.parseRideOffer(pkg, lines) ?: continue
-
-            val signature = "${offer.fareBRL}_${offer.originAddress}_${offer.destinationAddress}"
-            if (lastOfferSignatures[pkg] == signature) continue
-            lastOfferSignatures[pkg] = signature
+            seenPackages.add(pkg)
 
             val bounds = Rect()
             window.getBoundsInScreen(bounds)
-            val calc = RideCalculator.calculate(offer, settings)
+            processRootNode(pkg, root, bounds, settings)
+        }
 
-            // Salva o cartão completo no histórico local do app
-            RideStorage.saveCard(
-                this,
-                SavedRideCard(offer = offer, calc = calc, decision = "ACCEPTED")
-            )
-
-            // Exibe o pop-up flutuante dentro da janela correspondente (fecha com 1 toque)
-            overlayManager.showSemaphorePopup(pkg, bounds, offer, calc)
-
-            // Dispara notificação flutuante (heads-up) com os cálculos da corrida
-            RideNotificationHelper.showFloatingRideNotification(this, offer, calc)
-
-            // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
-            pausedUntilMs = System.currentTimeMillis() + (settings.pauseOnRideSec * 1000L)
+        // Fallback essencial para quando a 99/Uber exibe pop-up fora da lista `windows`
+        val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
+        val activePkg = activeRoot?.packageName?.toString()
+        if (activeRoot != null && activePkg != null && activePkg in monitoredPackages && activePkg !in seenPackages) {
+            val bounds = Rect()
+            activeRoot.getBoundsInScreen(bounds)
+            processRootNode(activePkg, activeRoot, bounds, settings)
         }
     }
 
     private fun findWindowBounds(packageName: String): Rect? {
-        for (window in windows) {
+        val match99 = DriverSettings.is99Package(packageName)
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        for (window in windowList) {
             val root = window.root ?: continue
-            if (root.packageName?.toString() == packageName) {
+            val pkg = root.packageName?.toString() ?: continue
+            if (pkg == packageName || (match99 && DriverSettings.is99Package(pkg))) {
                 return Rect().also { window.getBoundsInScreen(it) }
             }
         }

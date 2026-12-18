@@ -34,13 +34,19 @@ data class DriverSettings(
 ) {
     companion object {
         const val PACKAGE_UBER = "com.ubercab.driver"
-        const val PACKAGE_99 = "com.taxis99.driver"
+        const val PACKAGE_99 = "com.app99.driver"
+        const val PACKAGE_99_LEGACY = "com.taxis99.driver"
+        const val PACKAGE_99_DIDI = "com.didiglobal.driver"
         const val PACKAGE_INDRIVE = "sinet.startup.inDriver"
 
-        fun appNameFromPackage(pkg: String): String = when (pkg) {
-            PACKAGE_UBER -> "Uber"
-            PACKAGE_99 -> "99"
-            PACKAGE_INDRIVE -> "InDrive"
+        val PACKAGES_99 = setOf(PACKAGE_99, PACKAGE_99_LEGACY, PACKAGE_99_DIDI)
+
+        fun is99Package(pkg: String): Boolean = pkg in PACKAGES_99
+
+        fun appNameFromPackage(pkg: String): String = when {
+            pkg == PACKAGE_UBER -> "Uber"
+            is99Package(pkg) -> "99"
+            pkg == PACKAGE_INDRIVE -> "InDrive"
             else -> "Outro"
         }
     }

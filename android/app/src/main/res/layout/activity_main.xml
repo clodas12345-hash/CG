@@ -69,28 +69,6 @@
         </LinearLayout>
 
         <TextView
-            android:id="@+id/tvVersionInfo"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Versão 1.1.1 · com.rotalucro.app"
-            android:textColor="#34D399"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvQuickPermissionSummary"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="#111827"
-            android:clickable="true"
-            android:focusable="true"
-            android:padding="10dp"
-            android:text="Toque na engrenagem (⚙) para notificações, permissões e manual"
-            android:textColor="#CBD5E1"
-            android:textSize="12sp" />
-
-        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"

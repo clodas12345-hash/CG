@@ -71,8 +71,12 @@ object RideParser {
     fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>) {
         if (node == null) return
         val txt = node.text?.toString()?.trim()
+        val desc = node.contentDescription?.toString()?.trim()
         if (!txt.isNullOrEmpty()) {
-            out.add(txt)
+            txt.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { out.add(it) }
+        }
+        if (!desc.isNullOrEmpty() && desc != txt) {
+            desc.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { out.add(it) }
         }
         for (i in 0 until node.childCount) {
             collectNodes(node.getChild(i), out)
@@ -191,7 +195,7 @@ object RideParser {
             joined.contains("plus") || joined.contains("99plus") -> "Plus"
             joined.contains("99pop") || Regex("\\bpop\\b").containsMatchIn(joined) -> "Pop"
             packageName == DriverSettings.PACKAGE_UBER -> "Uber X"
-            packageName == DriverSettings.PACKAGE_99 -> "Pop"
+            DriverSettings.is99Package(packageName) -> "Pop"
             else -> "Padrão"
         }
     }
