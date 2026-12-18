@@ -52,6 +52,8 @@ export function DeviceSettingsModal({
     if (res === 'granted') {
       new Notification('Giro Certo · Notificações Ativas', {
         body: 'Alertas flutuantes e push liberados para novas corridas.',
+        icon: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
+        badge: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
       });
     }
   };

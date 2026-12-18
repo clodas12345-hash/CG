@@ -107,62 +107,122 @@
             android:text="Ativar clicador automático em 1 janela"
             android:textColor="#E2E8F0" />
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Aplicativo alvo do clicador isolado"
+            android:textColor="#94A3B8"
+            android:textSize="12sp" />
+
         <Spinner
             android:id="@+id/spinnerTargetApp"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="4dp"
             android:background="#1E293B" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Modo de ação do clicador"
+            android:textColor="#94A3B8"
+            android:textSize="12sp" />
 
         <Spinner
             android:id="@+id/spinnerClickerMode"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="4dp"
             android:background="#1E293B" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Meta mínima por km (R$/km) — ex: 2.0 = R$ 2,00/km"
+            android:textColor="#E2E8F0"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
         <EditText
             android:id="@+id/etMinPerKm"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="Meta R$/km (ex: 2.0)"
+            android:hint="Ex: 2.0"
             android:inputType="numberDecimal"
             android:textColor="#FFFFFF"
             android:textColorHint="#64748B" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Meta mínima por hora (R$/hora) — ex: 45.0 = R$ 45,00/h"
+            android:textColor="#E2E8F0"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
         <EditText
             android:id="@+id/etMinPerHour"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Meta R$/hora (ex: 45.0)"
+            android:hint="Ex: 45.0"
             android:inputType="numberDecimal"
             android:textColor="#FFFFFF"
             android:textColorHint="#64748B" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Custo do carro por km (R$/km) — ex: 0.65 = R$ 0,65/km"
+            android:textColor="#E2E8F0"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
         <EditText
             android:id="@+id/etCostPerKm"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Custo do carro R$/km (ex: 0.65)"
+            android:hint="Ex: 0.65"
             android:inputType="numberDecimal"
             android:textColor="#FFFFFF"
             android:textColorHint="#64748B" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Intervalo entre cliques automáticos (segundos)"
+            android:textColor="#E2E8F0"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
         <EditText
             android:id="@+id/etIntervalSec"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Intervalo do clicador em segundos (ex: 3)"
+            android:hint="Ex: 3"
             android:inputType="number"
             android:textColor="#FFFFFF"
             android:textColorHint="#64748B" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Pausa ao aparecer corrida (segundos)"
+            android:textColor="#E2E8F0"
+            android:textSize="12sp"
+            android:textStyle="bold" />
 
         <EditText
             android:id="@+id/etPauseSec"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Pausa ao aparecer corrida em segundos (ex: 10)"
+            android:hint="Ex: 10"
             android:inputType="number"
             android:textColor="#FFFFFF"
             android:textColorHint="#64748B" />
@@ -171,8 +231,10 @@
             android:id="@+id/btnSaveConfig"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="Salvar Configurações" />
+            android:layout_marginTop="14dp"
+            android:text="Salvar Configurações"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
 
         <TextView
             android:layout_width="match_parent"

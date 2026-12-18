@@ -193,6 +193,8 @@ export default function App() {
       try {
         new Notification(`${offer.app}: ${calc.verdictLabel} (${formatBRL(offer.fareBRL)})`, {
           body: `${formatBRL(calc.grossPerKm)}/km · ${formatBRL(calc.grossPerHour)}/h · ${offer.originAddress}`,
+          icon: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
+          badge: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
         });
       } catch {
         // ignore notification errors in restricted iframes
