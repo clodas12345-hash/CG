@@ -63,10 +63,12 @@ jobs:
             echo "DEBUG_KEYSTORE_BASE64 decodificado: ${FILE_BYTES} bytes."
 
             OPEN_OK="false"
+            USED_ST=""
             if [ -n "$DETECT_PASS" ]; then
               for ST in "" "-storetype JKS" "-storetype PKCS12"; do
                 if keytool -list $ST -keystore android/keystore/fixed-debug.jks -storepass "$DETECT_PASS" >/dev/null 2>&1; then
                   OPEN_OK="true"
+                  USED_ST="$ST"
                   break
                 fi
               done
@@ -76,6 +78,7 @@ jobs:
                   if keytool -list $ST -keystore android/keystore/fixed-debug.jks -storepass "$TRY_PASS" >/dev/null 2>&1; then
                     DETECT_PASS="$TRY_PASS"
                     OPEN_OK="true"
+                    USED_ST="$ST"
                     break 2
                   fi
                 done
@@ -84,7 +87,7 @@ jobs:
 
             if [ "$OPEN_OK" = "true" ]; then
               if [ -z "$DETECT_ALIAS" ]; then
-                DETECT_ALIAS="$(keytool -list -keystore android/keystore/fixed-debug.jks -storepass "$DETECT_PASS" 2>/dev/null | grep 'PrivateKeyEntry' | head -n 1 | cut -d',' -f1 | tr -d ' ')"
+                DETECT_ALIAS="$(keytool -list $USED_ST -keystore android/keystore/fixed-debug.jks -storepass "$DETECT_PASS" 2>/dev/null | grep -i 'PrivateKeyEntry' | head -n 1 | cut -d',' -f1 | tr -d '[:space:]')"
               fi
               DETECT_ALIAS="${DETECT_ALIAS:-androiddebugkey}"
               echo "mode=debug_fixed" >> "$GITHUB_OUTPUT"
@@ -93,7 +96,7 @@ jobs:
               if [ -z "$REL_PASS" ]; then
                 echo "keystore_pass=$DETECT_PASS" >> "$GITHUB_OUTPUT"
               fi
-              echo "Usando Keystore fixa DEBUG_KEYSTORE_BASE64 (alias: $DETECT_ALIAS)."
+              echo "Usando Keystore fixa DEBUG_KEYSTORE_BASE64 (alias: $DETECT_ALIAS, tipo: ${USED_ST:-padrao}, bytes: ${FILE_BYTES})."
             else
               KEYTOOL_ERR="$(keytool -list -keystore android/keystore/fixed-debug.jks -storepass "${DETECT_PASS:-android}" 2>&1 | head -n 3 || true)"
               echo "::error::Não foi possível abrir DEBUG_KEYSTORE_BASE64 (${FILE_BYTES} bytes). Motivo: $KEYTOOL_ERR"
@@ -131,7 +134,16 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle assembleRelease --no-daemon --stacktrace
+          set +e
+          gradle assembleRelease --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "=== RESUMO DO ERRO GRADLE ==="
+            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed|BUILD FAILED)|What went wrong:|file:///' /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$EXIT_CODE"
+          fi
 
       - name: Compilar APK Assinado com Keystore Fixa (DEBUG_KEYSTORE_BASE64)
         if: steps.check_signing.outputs.mode == 'debug_fixed'
@@ -142,13 +154,32 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ steps.check_signing.outputs.keystore_alias }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || steps.check_signing.outputs.keystore_pass }}
         run: |
-          gradle assembleDebug --no-daemon --stacktrace
+          echo "Assinatura ativa -> arquivo: $ANDROID_KEYSTORE_PATH (existe: $( [ -f "$ANDROID_KEYSTORE_PATH" ] && echo sim || echo nao )), alias: $ANDROID_KEY_ALIAS"
+          set +e
+          gradle assembleDebug --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "=== RESUMO DO ERRO GRADLE ==="
+            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed|BUILD FAILED)|What went wrong:|file:///' /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$EXIT_CODE"
+          fi
 
       - name: Compilar APK Debug (sem Keystore fixa)
         if: steps.check_signing.outputs.mode == 'debug_temp'
         working-directory: android
         run: |
-          gradle assembleDebug --no-daemon --stacktrace
+          set +e
+          gradle assembleDebug --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "=== RESUMO DO ERRO GRADLE ==="
+            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed|BUILD FAILED)|What went wrong:|file:///' /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$EXIT_CODE"
+          fi
 
       - name: Verificar fingerprint da assinatura e preparar APKs
         env:
