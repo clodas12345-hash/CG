@@ -54,6 +54,17 @@
         android:textSize="12sp"
         android:textStyle="bold" />
 
+    <!-- Decision Status Badge -->
+    <TextView
+        android:id="@+id/tvCardStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="RECEBIDA · não entra no mapa de calor"
+        android:textColor="#94A3B8"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
     <!-- Pickup Row with Map Button -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -150,6 +161,25 @@
         android:orientation="horizontal">
 
         <Button
+            android:id="@+id/btnToggleAccepted"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:backgroundTint="#14532D"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="40dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="Aceitei"
+            android:textAllCaps="false"
+            android:textColor="#86EFAC"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            app:cornerRadius="10dp" />
+
+        <Button
             android:id="@+id/btnMapRoute"
             android:layout_width="0dp"
             android:layout_height="40dp"
@@ -159,9 +189,9 @@
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minHeight="40dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="Ver rota no mapa"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="Ver rota"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
@@ -172,14 +202,13 @@
             android:id="@+id/btnDeleteCard"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:layout_marginStart="6dp"
             android:backgroundTint="#7F1D1D"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="92dp"
+            android:minWidth="0dp"
             android:minHeight="40dp"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="Excluir"
             android:textAllCaps="false"
             android:textColor="#FCA5A5"

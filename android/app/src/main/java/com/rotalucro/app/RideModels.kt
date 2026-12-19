@@ -264,14 +264,9 @@ object RideStorage {
             .apply()
     }
 
-    fun saveCard(context: Context, card: SavedRideCard) {
-        val existing = loadCards(context).toMutableList()
-        existing.removeAll { it.offer.id == card.offer.id }
-        existing.add(0, card)
-        val trimmed = existing.take(150)
-
+    private fun persistCards(context: Context, cards: List<SavedRideCard>) {
         val arr = JSONArray()
-        for (item in trimmed) {
+        for (item in cards) {
             val obj = JSONObject().apply {
                 put("id", item.offer.id)
                 put("packageName", item.offer.packageName)
@@ -297,35 +292,28 @@ object RideStorage {
             .apply()
     }
 
+    fun saveCard(context: Context, card: SavedRideCard) {
+        val existing = loadCards(context).toMutableList()
+        existing.removeAll { it.offer.id == card.offer.id }
+        existing.add(0, card)
+        persistCards(context, existing.take(150))
+    }
+
+    fun updateCardDecision(context: Context, cardId: String, newDecision: String): Boolean {
+        val existing = loadCards(context).toMutableList()
+        val idx = existing.indexOfFirst { it.offer.id == cardId }
+        if (idx < 0) return false
+        val current = existing[idx]
+        if (current.decision == newDecision) return true
+        existing[idx] = current.copy(decision = newDecision)
+        persistCards(context, existing)
+        return true
+    }
+
     fun deleteCard(context: Context, cardId: String) {
         val existing = loadCards(context).toMutableList()
         existing.removeAll { it.offer.id == cardId }
-
-        val arr = JSONArray()
-        for (item in existing) {
-            val obj = JSONObject().apply {
-                put("id", item.offer.id)
-                put("packageName", item.offer.packageName)
-                put("appName", item.offer.appName)
-                put("fareBRL", item.offer.fareBRL)
-                put("pickupDistanceKm", item.offer.pickupDistanceKm)
-                put("pickupTimeMin", item.offer.pickupTimeMin)
-                put("tripDistanceKm", item.offer.tripDistanceKm)
-                put("tripTimeMin", item.offer.tripTimeMin)
-                put("originAddress", item.offer.originAddress)
-                put("destinationAddress", item.offer.destinationAddress)
-                put("originRegion", item.offer.originRegion)
-                put("passengerRating", item.offer.passengerRating)
-                put("category", item.offer.category)
-                put("timestamp", item.offer.timestamp)
-                put("decision", item.decision)
-            }
-            arr.put(obj)
-        }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_CARDS, arr.toString())
-            .apply()
+        persistCards(context, existing)
     }
 
     fun loadCards(context: Context): List<SavedRideCard> {
@@ -377,24 +365,46 @@ object RideStorage {
             "amanha",
             "ontem"
         )
-        val cards = loadCards(context).filter { card ->
-            val validDecision = card.decision == "ACCEPTED" || card.decision == "DETECTED"
-            val rLower = card.offer.originRegion.trim().lowercase(Locale.ROOT)
-            val validRegion = rLower.length >= 3 && invalidRegions.none { rLower.startsWith(it) }
-            validDecision && validRegion
+
+        // Somente corridas efetivamente ACEITAS entram no mapa de calor
+        val acceptedCards = loadCards(context).filter { it.decision == "ACCEPTED" }
+        if (acceptedCards.isEmpty()) return emptyList()
+
+        // Agrupa de hora em hora (00h–01h, 01h–02h, ..., 23h–00h)
+        val byHour = acceptedCards.groupBy { card ->
+            Calendar.getInstance().apply { timeInMillis = card.offer.timestamp }.get(Calendar.HOUR_OF_DAY)
         }
-        if (cards.isEmpty()) return emptyList()
-        val grouped = cards.groupBy { card ->
-            val cal = Calendar.getInstance().apply { timeInMillis = card.offer.timestamp }
-            val slot = (cal.get(Calendar.HOUR_OF_DAY) / 3) * 3
-            "${card.offer.originRegion} (${String.format("%02dh–%02dh", slot, slot + 3)})"
-        }
-        return grouped.entries
-            .sortedByDescending { it.value.size }
-            .take(5)
-            .map { (key, list) ->
-                val avgHour = list.map { it.calc.grossPerHour }.average()
-                "$key: ${list.size} corridas · média ${RideCalculator.formatBRL(avgHour)}/h"
+
+        return byHour.entries
+            .sortedBy { it.key }
+            .map { (hour, list) ->
+                val nextHour = (hour + 1) % 24
+                val slotLabel = String.format(Locale("pt", "BR"), "%02dh–%02dh", hour, nextHour)
+                val countLabel = if (list.size == 1) "1 aceita" else "${list.size} aceitas"
+                val avgPerHour = list.map { it.calc.grossPerHour }.average()
+                val avgPerKm = list.map { it.calc.grossPerKm }.average()
+                val totalNet = list.sumOf { it.calc.netProfitBRL }
+
+                val topRegions = list
+                    .map { it.offer.originRegion.trim() }
+                    .filter { r ->
+                        val rl = r.lowercase(Locale.ROOT)
+                        rl.length >= 3 && invalidRegions.none { rl.startsWith(it) }
+                    }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .take(3)
+                    .joinToString(", ") { (name, cnt) -> "$name ($cnt)" }
+
+                val baseLine = "$slotLabel · $countLabel · ${RideCalculator.formatBRL(avgPerHour)}/h · " +
+                    "${RideCalculator.formatBRL(avgPerKm)}/km · Líq. ${RideCalculator.formatBRL(totalNet)}"
+                if (topRegions.isNotEmpty()) {
+                    "$baseLine\n  Regiões: $topRegions"
+                } else {
+                    baseLine
+                }
             }
     }
 }

@@ -537,7 +537,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Mapa de Calor (Região e Horário)"
+                    android:text="Mapa de Calor (Hora a Hora · Aceitas)"
                     android:textColor="#FFFFFF"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -547,6 +547,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
+                    android:lineSpacingExtra="4dp"
                     android:textColor="#34D399"
                     android:textSize="13sp" />
 

@@ -8,32 +8,19 @@
     <!-- Notificações Push, Flutuantes (Heads-up) e Vibração -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- Sobreposição na Tela (Pop-up flutuante em cima da Uber, 99 e InDrive) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Execução Contínua em Segundo Plano e Otimização de Bateria -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Segundo Plano e Otimização de Bateria -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Câmera, Microfone e Contatos -->
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
-
-    <!-- Localização (Primeiro e Segundo Plano para Mapa de Calor por Região) -->
+    <!-- Localização (para rotas e mapa) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
-    <!-- Garante instalação em tablets sem câmera traseira ou módulo telefônico -->
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Garante instalação em tablets sem módulo GPS dedicado -->
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <!-- Permite localizar o motor de voz (Google/Samsung TTS) no Android 11+ -->

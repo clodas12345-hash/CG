@@ -41,21 +41,8 @@ class MainActivity : AppCompatActivity() {
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        // Em Android 10+, ACCESS_BACKGROUND_LOCATION deve ser solicitada após localização em primeiro plano
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) &&
-            !hasPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        ) {
-            requestBgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        }
         updatePermissionStatus()
         Toast.makeText(this, "Status das permissões atualizado", Toast.LENGTH_SHORT).show()
-    }
-
-    private val requestBgLocationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        updatePermissionStatus()
     }
 
     private val batteryOptLauncher = registerForActivityResult(
@@ -446,9 +433,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestAllStandardPermissions() {
         val list = mutableListOf(
-            Manifest.permission.CAMERA,
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.READ_CONTACTS,
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION
         )
@@ -657,13 +641,7 @@ class MainActivity : AppCompatActivity() {
         } else true
         val overlayOk = Settings.canDrawOverlays(this)
         val accessOk = isAccessibilityEnabled()
-        val cameraOk = hasPermission(Manifest.permission.CAMERA)
-        val micOk = hasPermission(Manifest.permission.RECORD_AUDIO)
-        val contactsOk = hasPermission(Manifest.permission.READ_CONTACTS)
         val locOk = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-        val bgLocOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            hasPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        } else true
         val batteryOk = isBatteryUnrestricted()
 
         fun tag(ok: Boolean) = if (ok) "Liberado" else "Pendente"
@@ -672,9 +650,9 @@ class MainActivity : AppCompatActivity() {
             appendLine("Notificações Push e Flutuantes: ${tag(notifOk)}")
             appendLine("Sobrepor na Tela (Pop-up): ${tag(overlayOk)}")
             appendLine("Acessibilidade (Leitura + Clicador): ${tag(accessOk)}")
+            appendLine("Escopo protegido: somente Uber, 99 e InDrive")
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
-            appendLine("Localização (GPS + Segundo Plano): ${tag(locOk && bgLocOk)}")
-            appendLine("Câmera: ${tag(cameraOk)} · Microfone: ${tag(micOk)} · Contatos: ${tag(contactsOk)}")
+            appendLine("Localização (GPS): ${tag(locOk)}")
             appendLine("Leitor conectado agora: ${if (TabletSplitAccessibilityService.isServiceRunning) "Sim" else "Não"}")
             appendLine("Último app lido: ${TabletSplitAccessibilityService.lastSeenAppPackage}")
             append("Status: ${TabletSplitAccessibilityService.lastScanStatus}")
@@ -754,12 +732,14 @@ class MainActivity : AppCompatActivity() {
                 val tvHeader = itemView.findViewById<TextView>(R.id.tvCardHeader)
                 val tvRating = itemView.findViewById<TextView>(R.id.tvCardRating)
                 val tvMetrics = itemView.findViewById<TextView>(R.id.tvCardMetrics)
+                val tvStatus = itemView.findViewById<TextView>(R.id.tvCardStatus)
                 val tvOriginLabel = itemView.findViewById<TextView>(R.id.tvCardOriginLabel)
                 val tvOrigin = itemView.findViewById<TextView>(R.id.tvCardOrigin)
                 val tvDestLabel = itemView.findViewById<TextView>(R.id.tvCardDestLabel)
                 val tvDest = itemView.findViewById<TextView>(R.id.tvCardDest)
                 val btnMapOrigin = itemView.findViewById<ImageButton>(R.id.btnMapOrigin)
                 val btnMapDest = itemView.findViewById<ImageButton>(R.id.btnMapDest)
+                val btnToggleAccepted = itemView.findViewById<Button>(R.id.btnToggleAccepted)
                 val btnMapRoute = itemView.findViewById<Button>(R.id.btnMapRoute)
                 val btnDeleteCard = itemView.findViewById<Button>(R.id.btnDeleteCard)
 
@@ -778,6 +758,43 @@ class MainActivity : AppCompatActivity() {
                         "${RideCalculator.formatBRL(c.calc.grossPerKm)}/km · " +
                         "${RideCalculator.formatBRL(c.calc.grossPerHour)}/h · " +
                         "Líq. ${RideCalculator.formatBRL(c.calc.netProfitBRL)}"
+
+                val isAccepted = c.decision == "ACCEPTED"
+                when (c.decision) {
+                    "ACCEPTED" -> {
+                        tvStatus.text = "● ACEITA · contabilizada no mapa de calor"
+                        tvStatus.setTextColor(Color.parseColor("#4ADE80"))
+                        btnToggleAccepted.text = "Aceita ✓"
+                        btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#166534"))
+                        btnToggleAccepted.setTextColor(Color.parseColor("#DCFCE7"))
+                    }
+                    "REJECTED" -> {
+                        tvStatus.text = "● RECUSADA · fora do mapa de calor"
+                        tvStatus.setTextColor(Color.parseColor("#F87171"))
+                        btnToggleAccepted.text = "Aceitei"
+                        btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+                        btnToggleAccepted.setTextColor(Color.parseColor("#86EFAC"))
+                    }
+                    else -> {
+                        tvStatus.text = "● RECEBIDA · fora do mapa de calor"
+                        tvStatus.setTextColor(Color.parseColor("#94A3B8"))
+                        btnToggleAccepted.text = "Aceitei"
+                        btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#14532D"))
+                        btnToggleAccepted.setTextColor(Color.parseColor("#86EFAC"))
+                    }
+                }
+
+                btnToggleAccepted.setOnClickListener {
+                    val nextDecision = if (isAccepted) "DETECTED" else "ACCEPTED"
+                    RideStorage.updateCardDecision(this, c.offer.id, nextDecision)
+                    refreshHistoryAndHeatmap()
+                    val msg = if (nextDecision == "ACCEPTED") {
+                        "Corrida marcada como aceita no Mapa de Calor"
+                    } else {
+                        "Corrida removida do Mapa de Calor"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
 
                 tvOriginLabel.text = String.format(
                     Locale("pt", "BR"),
@@ -828,9 +845,9 @@ class MainActivity : AppCompatActivity() {
 
         val heatmap = RideStorage.buildHeatmapSummary(this)
         binding.tvHeatmapSummary.text = if (heatmap.isEmpty()) {
-            "Sem dados suficientes para o mapa de calor ainda."
+            "Nenhuma corrida aceita ainda. O mapa de calor é atualizado de hora em hora somente com corridas aceitas."
         } else {
-            heatmap.joinToString("\n")
+            heatmap.joinToString("\n\n")
         }
     }
 }

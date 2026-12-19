@@ -33,13 +33,52 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var cachedSettings: DriverSettings = DriverSettings()
     private var lastSettingsLoadMs: Long = 0L
 
+    private data class PendingOffer(
+        val id: String,
+        val timestampMs: Long
+    )
+
     private var pausedUntilMs: Long = 0L
     private val lastOfferSignatures = mutableMapOf<String, String>()
     private val lastOfferTimestamps = mutableMapOf<String, Long>()
+    private val pendingOffers = mutableMapOf<String, PendingOffer>()
+    private val lastInTripCheckMs = mutableMapOf<String, Long>()
     private val lastScanByPackageMs = mutableMapOf<String, Long>()
     private val dismissRunnables = mutableMapOf<String, Runnable>()
     private var alternateSwipe = false
     private var lastFullWindowScanMs: Long = 0L
+
+    private val acceptClickRegex = Regex(
+        "^\\s*(?:aceitar|corresponder|selecionar|confirmar|tenho interesse)" +
+            "(?:\\s+(?:corrida|viagem|agora|oferta|pedido|\\(?\\d+\\s*s?\\)?))?\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val rejectClickRegex = Regex(
+        "^\\s*(?:recusar|ignorar|rejeitar|dispensar)" +
+            "(?:\\s+(?:corrida|viagem|oferta|pedido))?\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val inTripConfirmKeywords = listOf(
+        "cancelar viagem",
+        "cancelar corrida",
+        "iniciar viagem",
+        "iniciar corrida",
+        "buscar passageiro",
+        "embarcar passageiro",
+        "indo até",
+        "indo ate",
+        "a caminho",
+        "aguardando passageiro",
+        "tempo de espera",
+        "corrida aceita",
+        "viagem aceita",
+        "ir para o embarque",
+        "contatar passageiro",
+        "cheguei no local",
+        "cheguei ao local"
+    )
 
     private val burstScan250 = Runnable { scanAllMonitoredWindows(force = true) }
     private val burstScan650 = Runnable { scanAllMonitoredWindows(force = true) }
@@ -123,9 +162,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         lastSettingsLoadMs = SystemClock.elapsedRealtime()
         serviceInfo = serviceInfo.apply {
             notificationTimeout = 0
-            flags = flags or
-                AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
-                AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            packageNames = arrayOf(
+                DriverSettings.PACKAGE_UBER,
+                DriverSettings.PACKAGE_99,
+                DriverSettings.PACKAGE_99_LEGACY,
+                DriverSettings.PACKAGE_99_DIDI,
+                DriverSettings.PACKAGE_INDRIVE
+            )
+            flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
         handler.postDelayed(clickerRunnable, 2000L)
     }
@@ -143,6 +187,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val cardLines = RideParser.extractOfferCardLines(root, pkg)
         if (cardLines.isEmpty()) {
             scannedReadablePackages.add(pkg)
+            checkInTripTransition(pkg, root)
             lastScanStatus = "Monitorando ${DriverSettings.appNameFromPackage(pkg)} (aguardando cartaz de corrida)"
             return false
         }
@@ -191,8 +236,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict)
         }
 
-        // 3) Histórico e push heads-up em background (zero travamento da UI)
-        val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "ACCEPTED")
+        // 3) Histórico (salva como DETECTED até o motorista aceitar!) e push heads-up em background
+        pendingOffers[pkg] = PendingOffer(id = offer.id, timestampMs = now)
+        val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
         val pushEnabled = settings.pushHeadsUpEnabled
         ioExecutor.execute {
             try {
@@ -207,6 +253,78 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
         }
         return true
+    }
+
+    private fun markPendingOfferDecision(pkg: String, decision: String, statusLabel: String) {
+        val pending = pendingOffers.remove(pkg) ?: return
+        val ageMs = System.currentTimeMillis() - pending.timestampMs
+        if (ageMs > 30_000L) return
+
+        dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
+        overlayManager.dismissPopup(pkg)
+        lastScanStatus = statusLabel
+
+        ioExecutor.execute {
+            try {
+                RideStorage.updateCardDecision(applicationContext, pending.id, decision)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun collectClickLabels(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0) {
+        if (node == null || depth > 2 || out.size >= 12) return
+        node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        for (i in 0 until count) {
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            collectClickLabels(child, out, depth + 1)
+        }
+    }
+
+    private fun handleViewClicked(pkg: String, event: AccessibilityEvent) {
+        val pending = pendingOffers[pkg] ?: return
+        if ((System.currentTimeMillis() - pending.timestampMs) > 30_000L) {
+            pendingOffers.remove(pkg)
+            return
+        }
+
+        val labels = mutableListOf<String>()
+        event.text?.forEach { t ->
+            t?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
+        }
+        event.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
+        val src = try { event.source } catch (_: Exception) { null }
+        collectClickLabels(src, labels)
+
+        if (labels.any { acceptClickRegex.matches(it) }) {
+            markPendingOfferDecision(pkg, "ACCEPTED", "Corrida aceita salva no Mapa de Calor")
+        } else if (labels.any { rejectClickRegex.matches(it) }) {
+            markPendingOfferDecision(pkg, "REJECTED", "Corrida recusada")
+        }
+    }
+
+    private fun checkInTripTransition(pkg: String, root: AccessibilityNodeInfo) {
+        val pending = pendingOffers[pkg] ?: return
+        val ageMs = System.currentTimeMillis() - pending.timestampMs
+        if (ageMs < 1_200L) return
+        if (ageMs > 25_000L) {
+            pendingOffers.remove(pkg)
+            return
+        }
+        val nowMono = SystemClock.elapsedRealtime()
+        val lastCheck = lastInTripCheckMs[pkg] ?: 0L
+        if ((nowMono - lastCheck) < 500L) return
+        lastInTripCheckMs[pkg] = nowMono
+
+        val lines = ArrayList<String>(48)
+        RideParser.collectNodes(root, lines)
+        if (lines.isEmpty()) return
+        val joined = lines.joinToString(" ").lowercase()
+        if (inTripConfirmKeywords.any { joined.contains(it) }) {
+            markPendingOfferDecision(pkg, "ACCEPTED", "Corrida aceita detectada (em rota)")
+        }
     }
 
     private fun scanAllMonitoredWindows(force: Boolean) {
@@ -251,10 +369,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (event == null) return
 
         val eventType = event.eventType
-        val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-            eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         val eventPkg = event.packageName?.toString()
         val isEventMonitored = eventPkg != null && isMonitoredPackage(eventPkg)
+
+        // Detecta imediatamente quando o motorista clica em "Aceitar" ou "Recusar"
+        if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            if (isEventMonitored && eventPkg != null) {
+                handleViewClicked(eventPkg, event)
+            }
+            return
+        }
+
+        val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
 
         // Ignora imediatamente eventos de apps não monitorados (teclado, relógio, launcher, sistema)
         if (!isEventMonitored && !isWindowChange) return
