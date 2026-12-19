@@ -450,12 +450,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openRouteInMaps(origin: String, destination: String) {
-        val o = Uri.encode(origin)
         val d = Uri.encode(destination)
         try {
             val intent = Intent(
                 Intent.ACTION_VIEW,
-                Uri.parse("https://www.google.com/maps/dir/?api=1&origin=$o&destination=$d")
+                Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$d&travelmode=driving")
             )
             startActivity(intent)
         } catch (_: Exception) {

@@ -199,13 +199,13 @@ jobs:
 
           if [ "$SIGN_MODE" = "release" ]; then
             APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
-            ARTIFACT_NAME="GiroCerto-APK-Assinado"
+            ARTIFACT_NAME="GiroCerto"
           elif [ "$SIGN_MODE" = "debug_fixed" ]; then
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-            ARTIFACT_NAME="GiroCerto-APK-Assinado"
+            ARTIFACT_NAME="GiroCerto"
           else
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-            ARTIFACT_NAME="GiroCerto-APK-Debug"
+            ARTIFACT_NAME="GiroCerto"
           fi
 
           if [ ! -f "$APK_SRC" ]; then
