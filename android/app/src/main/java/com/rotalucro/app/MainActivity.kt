@@ -123,8 +123,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        binding.hexHeatmapView.onResume()
         updatePermissionStatus()
         refreshHistoryAndHeatmap()
+    }
+
+    override fun onPause() {
+        binding.hexHeatmapView.onPause()
+        super.onPause()
     }
 
     private fun showAboutDialog() {
@@ -540,6 +546,10 @@ class MainActivity : AppCompatActivity() {
             btnHistorico.backgroundTintList = if (tab == 3) activeBg else inactiveBg
             btnHistorico.setTextColor(if (tab == 3) activeText else inactiveText)
             scrollHistorico.visibility = if (tab == 3) View.VISIBLE else View.GONE
+            if (tab == 3) {
+                binding.hexHeatmapView.onResume()
+                binding.hexHeatmapView.post { binding.hexHeatmapView.centerOnDriverOrZones() }
+            }
         }
 
         btnGanhos.setOnClickListener { selectTab(1) }

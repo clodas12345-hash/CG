@@ -534,6 +534,17 @@ object RideStorage {
         return q to r
     }
 
+    fun hexCenterLatLng500m(q: Int, r: Int, refLat: Double, refLng: Double): Pair<Double, Double> {
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLng = 111_320.0 * cos(Math.toRadians(refLat)).coerceAtLeast(0.1)
+        val size = HEX_SPACING_METERS / sqrt(3.0)
+        val x = size * (sqrt(3.0) * q + sqrt(3.0) / 2.0 * r)
+        val y = size * (1.5 * r)
+        val lat = refLat + (y / metersPerDegLat)
+        val lng = refLng + (x / metersPerDegLng)
+        return lat to lng
+    }
+
     fun buildSummaryKpis(context: Context): RideSummaryKpis {
         val cards = loadCards(context)
         if (cards.isEmpty()) {
@@ -621,6 +632,7 @@ object RideStorage {
                         val rateNorm = ints[2] / 100f
                         val volNorm = ints[0] / maxAccepted
                         val heatScore = (rateNorm * 0.52f + volNorm * 0.48f).coerceIn(0.08f, 1.0f)
+                        val (cLat, cLng) = hexCenterLatLng500m(meta.first, meta.second, refLat, refLng)
                         HeatmapHexZone(
                             region = meta.third,
                             acceptedCount = ints[0],
@@ -633,7 +645,9 @@ object RideStorage {
                             heatScore = heatScore,
                             hexQ = meta.first,
                             hexR = meta.second,
-                            hasGps = true
+                            hasGps = true,
+                            centerLat = cLat,
+                            centerLng = cLng
                         )
                     }
                     .sortedWith(
@@ -641,7 +655,7 @@ object RideStorage {
                             .thenByDescending { it.acceptedCount }
                             .thenByDescending { it.acceptRatePct }
                     )
-                    .take(19)
+                    .take(40)
             }
         }
 
@@ -734,5 +748,7 @@ data class HeatmapHexZone(
     val heatScore: Float,
     val hexQ: Int = 0,
     val hexR: Int = 0,
-    val hasGps: Boolean = false
+    val hasGps: Boolean = false,
+    val centerLat: Double? = null,
+    val centerLng: Double? = null
 )

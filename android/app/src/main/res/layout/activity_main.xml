@@ -944,10 +944,10 @@
                         android:orientation="horizontal" />
                 </HorizontalScrollView>
 
-                <com.rotalucro.app.HexHeatmapView
+                <com.rotalucro.app.RealHexMapView
                     android:id="@+id/hexHeatmapView"
                     android:layout_width="match_parent"
-                    android:layout_height="290dp"
+                    android:layout_height="340dp"
                     android:layout_marginTop="10dp" />
 
                 <LinearLayout
