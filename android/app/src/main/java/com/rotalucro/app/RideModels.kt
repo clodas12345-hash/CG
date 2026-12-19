@@ -411,7 +411,10 @@ object RideStorage {
         return result
     }
 
-    fun buildHeatmapSummary(context: Context): List<String> {
+    fun buildHeatmapSummary(context: Context): List<String> =
+        buildHeatmapSummaryFromCards(loadCards(context))
+
+    fun buildHeatmapSummaryFromCards(cards: List<SavedRideCard>): List<String> {
         val invalidRegions = listOf(
             "embarque detectado",
             "destino detectado",
@@ -427,7 +430,7 @@ object RideStorage {
         )
 
         // Somente corridas efetivamente ACEITAS entram no mapa de calor
-        val acceptedCards = loadCards(context).filter { it.decision == "ACCEPTED" }
+        val acceptedCards = cards.filter { it.decision == "ACCEPTED" }
         if (acceptedCards.isEmpty()) return emptyList()
 
         // Agrupa de hora em hora (00h–01h, 01h–02h, ..., 23h–00h)
@@ -498,8 +501,11 @@ object RideStorage {
         return candidate
     }
 
-    fun getAcceptedHours(context: Context): List<Int> {
-        return loadCards(context)
+    fun getAcceptedHours(context: Context): List<Int> =
+        getAcceptedHoursFromCards(loadCards(context))
+
+    fun getAcceptedHoursFromCards(cards: List<SavedRideCard>): List<Int> {
+        return cards
             .filter { it.decision == "ACCEPTED" }
             .map { Calendar.getInstance().apply { timeInMillis = it.offer.timestamp }.get(Calendar.HOUR_OF_DAY) }
             .distinct()
@@ -545,8 +551,10 @@ object RideStorage {
         return lat to lng
     }
 
-    fun buildSummaryKpis(context: Context): RideSummaryKpis {
-        val cards = loadCards(context)
+    fun buildSummaryKpis(context: Context): RideSummaryKpis =
+        buildSummaryKpisFromCards(loadCards(context))
+
+    fun buildSummaryKpisFromCards(cards: List<SavedRideCard>): RideSummaryKpis {
         if (cards.isEmpty()) {
             return RideSummaryKpis(
                 totalAnalyzed = 0,
@@ -567,8 +575,11 @@ object RideStorage {
         )
     }
 
-    fun buildHeatmapHexZones(context: Context, filterHour: Int? = null): List<HeatmapHexZone> {
-        val allCards = loadCards(context).filter { card ->
+    fun buildHeatmapHexZones(context: Context, filterHour: Int? = null): List<HeatmapHexZone> =
+        buildHeatmapHexZonesFromCards(loadCards(context), filterHour)
+
+    fun buildHeatmapHexZonesFromCards(cardsInput: List<SavedRideCard>, filterHour: Int? = null): List<HeatmapHexZone> {
+        val allCards = cardsInput.filter { card ->
             if (filterHour == null) true
             else Calendar.getInstance().apply { timeInMillis = card.offer.timestamp }.get(Calendar.HOUR_OF_DAY) == filterHour
         }

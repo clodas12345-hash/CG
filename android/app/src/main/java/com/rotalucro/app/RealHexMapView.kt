@@ -13,6 +13,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.location.LocationManager
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.MotionEvent
@@ -44,13 +45,22 @@ class RealHexMapView @JvmOverloads constructor(
     var onZoneSelected: ((HeatmapHexZone) -> Unit)? = null
 
     private val density = context.resources.displayMetrics.density
-    private val mapView: MapView
-    private val badgeView: TextView
-    private val centerButton: Button
+    private var mapView: MapView? = null
+    private var badgeView: TextView? = null
+    private var centerButton: Button? = null
+    private var placeholderView: TextView? = null
+    private var initialized = false
+    private var initFailed = false
 
     private var zones: List<HeatmapHexZone> = emptyList()
     private var selectedRegion: String? = null
     private var hasAutoCentered = false
+    private var lastRenderSignature: String = ""
+
+    private val labelCache = mutableMapOf<String, BitmapDrawable>()
+    private var driverDotCache: BitmapDrawable? = null
+    private var cachedDriverPoint: GeoPoint? = null
+    private var cachedDriverPointMs: Long = 0L
 
     private val spiralCoords = listOf(
         0 to 0,
@@ -59,121 +69,145 @@ class RealHexMapView @JvmOverloads constructor(
         -2 to 0, -2 to 1, -2 to 2, -1 to 2, 0 to 2, 1 to 1
     )
 
-    // Padrão São Paulo caso GPS ainda não esteja disponível
     private val defaultCityCenter = GeoPoint(-23.5505, -46.6333)
 
     init {
-        configureOsmdroid(context)
-
-        mapView = MapView(context).apply {
-            setTileSource(createCartoDarkTileSource())
-            setMultiTouchControls(true)
-            minZoomLevel = 10.0
-            maxZoomLevel = 19.0
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
-            controller.setZoom(14.5)
-            controller.setCenter(getDriverLocationGeoPoint() ?: defaultCityCenter)
-        }
-
-        // Impede que o ScrollView pai roube o gesto de arrastar/pinça dentro do mapa
-        @SuppressLint("ClickableViewAccessibility")
-        val touchListener = OnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_DOWN -> {
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.parent?.requestDisallowInterceptTouchEvent(false)
-                }
-            }
-            false
-        }
-        mapView.setOnTouchListener(touchListener)
-
-        addView(
-            mapView,
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-        )
-
-        // Badge superior esquerdo indicando a grade de 500 m
-        badgeView = TextView(context).apply {
-            text = "Mapa real · Grade 500 m"
-            textSize = 10.5f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(Color.parseColor("#E2E8F0"))
-            setPadding((9 * density).toInt(), (5 * density).toInt(), (9 * density).toInt(), (5 * density).toInt())
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 8f * density
-                setColor(Color.parseColor("#CC0B1220"))
-                setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor("#334155"))
-            }
-        }
-        addView(
-            badgeView,
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.TOP or Gravity.START
-                setMargins((10 * density).toInt(), (10 * density).toInt(), 0, 0)
-            }
-        )
-
-        // Botão compacto superior direito para centralizar no motorista / hexágonos
-        centerButton = Button(context).apply {
-            text = "Centralizar"
-            isAllCaps = false
-            textSize = 11f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            minimumWidth = 0
-            minWidth = 0
-            minimumHeight = 0
-            minHeight = 0
-            setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 8f * density
-                setColor(Color.parseColor("#DD1E293B"))
-                setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor("#475569"))
-            }
-            setOnClickListener {
-                centerOnDriverOrZones()
-            }
-        }
-        addView(
-            centerButton,
-            LayoutParams(LayoutParams.WRAP_CONTENT, (32 * density).toInt()).apply {
-                gravity = Gravity.TOP or Gravity.END
-                setMargins(0, (10 * density).toInt(), (10 * density).toInt(), 0)
-            }
-        )
-
-        // Atribuição discreta OpenStreetMap / CARTO
-        val attribution = TextView(context).apply {
-            text = "© OpenStreetMap · CARTO"
-            textSize = 9f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = 4f * density
-                setColor(Color.parseColor("#AA0B1220"))
-            }
-        }
-        addView(
-            attribution,
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.BOTTOM or Gravity.START
-                setMargins((8 * density).toInt(), 0, 0, (6 * density).toInt())
-            }
-        )
-
-        // Moldura escura arredondada no container
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 12f * density
             setColor(Color.parseColor("#0C1322"))
             setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor("#1E293B"))
         }
-        clipToOutline = true
+
+        // Placeholder leve — evita inicializar o osmdroid antes de abrir a aba Histórico
+        placeholderView = TextView(context).apply {
+            text = "Carregando mapa real..."
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#94A3B8"))
+        }
+        addView(
+            placeholderView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
+    }
+
+    fun ensureInitialized() {
+        if (initialized || initFailed) return
+        try {
+            configureOsmdroid(context)
+
+            val mv = MapView(context).apply {
+                setTileSource(createCartoDarkTileSource())
+                setMultiTouchControls(true)
+                isTilesScaledToDpi = true
+                minZoomLevel = 10.0
+                maxZoomLevel = 19.0
+                zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
+                controller.setZoom(14.5)
+                controller.setCenter(getDriverLocationGeoPoint() ?: defaultCityCenter)
+            }
+
+            // Impede que o ScrollView pai roube o gesto de arrastar/pinça dentro do mapa
+            @SuppressLint("ClickableViewAccessibility")
+            val touchListener = OnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_DOWN -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                }
+                false
+            }
+            mv.setOnTouchListener(touchListener)
+
+            removeAllViews()
+            placeholderView = null
+            mapView = mv
+            addView(mv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+            badgeView = TextView(context).apply {
+                text = "Mapa real · Grade 500 m"
+                textSize = 10.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setPadding((9 * density).toInt(), (5 * density).toInt(), (9 * density).toInt(), (5 * density).toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 8f * density
+                    setColor(Color.parseColor("#CC0B1220"))
+                    setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor("#334155"))
+                }
+            }
+            addView(
+                badgeView,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    setMargins((10 * density).toInt(), (10 * density).toInt(), 0, 0)
+                }
+            )
+
+            centerButton = Button(context).apply {
+                text = "Centralizar"
+                isAllCaps = false
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                minimumWidth = 0
+                minWidth = 0
+                minimumHeight = 0
+                minHeight = 0
+                setPadding((10 * density).toInt(), (5 * density).toInt(), (10 * density).toInt(), (5 * density).toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 8f * density
+                    setColor(Color.parseColor("#DD1E293B"))
+                    setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor("#475569"))
+                }
+                setOnClickListener {
+                    centerOnDriverOrZones()
+                }
+            }
+            addView(
+                centerButton,
+                LayoutParams(LayoutParams.WRAP_CONTENT, (32 * density).toInt()).apply {
+                    gravity = Gravity.TOP or Gravity.END
+                    setMargins(0, (10 * density).toInt(), (10 * density).toInt(), 0)
+                }
+            )
+
+            val attribution = TextView(context).apply {
+                text = "© OpenStreetMap · CARTO"
+                textSize = 9f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 4f * density
+                    setColor(Color.parseColor("#AA0B1220"))
+                }
+            }
+            addView(
+                attribution,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.BOTTOM or Gravity.START
+                    setMargins((8 * density).toInt(), 0, 0, (6 * density).toInt())
+                }
+            )
+
+            initialized = true
+            mv.onResume()
+            lastRenderSignature = ""
+            redrawOverlays(force = true)
+            if (!hasAutoCentered) {
+                hasAutoCentered = true
+                post { centerOnDriverOrZones() }
+            }
+        } catch (_: Throwable) {
+            initFailed = true
+            placeholderView?.text = "Mapa indisponível neste aparelho. Confira a conexão."
+        }
     }
 
     private fun configureOsmdroid(ctx: Context) {
@@ -209,30 +243,43 @@ class RealHexMapView @JvmOverloads constructor(
     }
 
     private fun getDriverLocationGeoPoint(): GeoPoint? {
-        val hasFine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasFine && !hasCoarse) return null
-
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        var best: Location? = null
-        val providers = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER
-        )
-        for (p in providers) {
-            val loc = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
-            if (best == null || loc.time > best.time) {
-                best = loc
-            }
+        val nowMono = SystemClock.elapsedRealtime()
+        if (cachedDriverPointMs > 0L && (nowMono - cachedDriverPointMs) < 15_000L) {
+            return cachedDriverPoint
         }
-        return best?.let { GeoPoint(it.latitude, it.longitude) }
+        return try {
+            val hasFine = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasFine && !hasCoarse) {
+                cachedDriverPointMs = nowMono
+                return null
+            }
+
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+            var best: Location? = null
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            for (p in providers) {
+                val loc = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+                if (best == null || loc.time > best.time) {
+                    best = loc
+                }
+            }
+            cachedDriverPoint = best?.let { GeoPoint(it.latitude, it.longitude) }
+            cachedDriverPointMs = nowMono
+            cachedDriverPoint
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun fillColorForHeat(heat: Float): Int {
@@ -260,7 +307,6 @@ class RealHexMapView @JvmOverloads constructor(
     private fun buildHexGeoVertices(center: GeoPoint, spacingMeters: Double = RideStorage.HEX_SPACING_METERS): List<GeoPoint> {
         val metersPerDegLat = 111_320.0
         val metersPerDegLng = 111_320.0 * cos(Math.toRadians(center.latitude)).coerceAtLeast(0.1)
-        // Pointy-top hex com distância exata de 500 m entre centros vizinhos
         val radiusMeters = spacingMeters / sqrt(3.0) * 0.96
         val points = ArrayList<GeoPoint>(6)
         for (i in 0 until 6) {
@@ -277,7 +323,10 @@ class RealHexMapView @JvmOverloads constructor(
         return points
     }
 
-    private fun createHexLabelDrawable(zone: HeatmapHexZone): BitmapDrawable {
+    private fun getHexLabelDrawable(zone: HeatmapHexZone): BitmapDrawable {
+        val key = "${zone.region}_${zone.acceptRatePct}"
+        labelCache[key]?.let { return it }
+
         val title = "${zone.acceptRatePct}%"
         val rawRegion = zone.region.trim()
         val shortRegion = if (rawRegion.length > 10) rawRegion.take(9).trimEnd() + "…" else rawRegion
@@ -303,10 +352,14 @@ class RealHexMapView @JvmOverloads constructor(
         val canvas = Canvas(bmp)
         canvas.drawText(title, widthPx / 2f, 12.5f * density, titlePaint)
         canvas.drawText(shortRegion, widthPx / 2f, 24f * density, subPaint)
-        return BitmapDrawable(context.resources, bmp)
+        val drawable = BitmapDrawable(context.resources, bmp)
+        if (labelCache.size > 60) labelCache.clear()
+        labelCache[key] = drawable
+        return drawable
     }
 
-    private fun createDriverDotDrawable(): BitmapDrawable {
+    private fun getDriverDotDrawable(): BitmapDrawable {
+        driverDotCache?.let { return it }
         val sizePx = (20 * density).toInt().coerceAtLeast(18)
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -326,7 +379,9 @@ class RealHexMapView @JvmOverloads constructor(
         canvas.drawCircle(c, c, c, halo)
         canvas.drawCircle(c, c, c * 0.62f, border)
         canvas.drawCircle(c, c, c * 0.44f, dot)
-        return BitmapDrawable(context.resources, bmp)
+        val drawable = BitmapDrawable(context.resources, bmp)
+        driverDotCache = drawable
+        return drawable
     }
 
     fun setZones(newZones: List<HeatmapHexZone>, keepSelection: Boolean = true) {
@@ -334,10 +389,12 @@ class RealHexMapView @JvmOverloads constructor(
         if (!keepSelection || zones.none { it.region == selectedRegion }) {
             selectedRegion = zones.firstOrNull()?.region
         }
-        redrawOverlays()
-        if (!hasAutoCentered) {
-            hasAutoCentered = true
-            centerOnDriverOrZones()
+        if (initialized) {
+            redrawOverlays(force = false)
+            if (!hasAutoCentered) {
+                hasAutoCentered = true
+                post { centerOnDriverOrZones() }
+            }
         }
     }
 
@@ -350,117 +407,142 @@ class RealHexMapView @JvmOverloads constructor(
         if (zone.hasGps && zone.centerLat != null && zone.centerLng != null) {
             return GeoPoint(zone.centerLat, zone.centerLng)
         }
-        // Fallback para corridas antigas sem GPS salvo: projeta hexágonos de 500 m ao redor do motorista
         val (q, r) = spiralCoords[idx % spiralCoords.size]
         val (lat, lng) = RideStorage.hexCenterLatLng500m(q, r, anchor.latitude, anchor.longitude)
         return GeoPoint(lat, lng)
     }
 
-    private fun redrawOverlays() {
-        mapView.overlays.clear()
+    private fun selectZoneDeferred(zone: HeatmapHexZone) {
+        selectedRegion = zone.region
+        onZoneSelected?.invoke(zone)
+        // Adia o redraw para fora do evento de toque (evita ConcurrentModificationException no osmdroid)
+        mapView?.post { redrawOverlays(force = true) }
+    }
 
-        val driverPoint = getDriverLocationGeoPoint()
-        val usingGps = zones.any { it.hasGps }
-        badgeView.text = when {
-            zones.isEmpty() -> "Mapa real · Grade 500 m"
-            usingGps -> "Mapa real · GPS 500 m"
-            else -> "Mapa real · 500 m (sem GPS salvo)"
+    private fun redrawOverlays(force: Boolean) {
+        val mv = mapView ?: return
+        val signature = buildString {
+            append(selectedRegion.orEmpty())
+            append("|")
+            for (z in zones) {
+                append(z.region).append(":").append(z.acceptedCount).append(":").append(z.acceptRatePct).append(",")
+            }
         }
+        if (!force && signature == lastRenderSignature) return
+        lastRenderSignature = signature
 
-        val anchor = driverPoint ?: defaultCityCenter
-        val labelIconCache = mutableListOf<Marker>()
+        try {
+            mv.overlays.clear()
 
-        zones.forEachIndexed { idx, zone ->
-            val center = resolveZoneCenter(idx, zone, anchor)
-            val isSelected = zone.region == selectedRegion
+            val driverPoint = getDriverLocationGeoPoint()
+            val usingGps = zones.any { it.hasGps }
+            badgeView?.text = when {
+                zones.isEmpty() -> "Mapa real · Grade 500 m"
+                usingGps -> "Mapa real · GPS 500 m"
+                else -> "Mapa real · 500 m (sem GPS salvo)"
+            }
 
-            val hexPolygon = Polygon(mapView).apply {
-                points = buildHexGeoVertices(center, RideStorage.HEX_SPACING_METERS)
-                fillPaint.color = fillColorForHeat(zone.heatScore)
-                outlinePaint.color = if (isSelected) Color.WHITE else strokeColorForHeat(zone.heatScore)
-                outlinePaint.strokeWidth = (if (isSelected) 3.2f else 1.6f) * density
-                setOnClickListener { _, _, _ ->
-                    selectedRegion = zone.region
-                    onZoneSelected?.invoke(zone)
-                    redrawOverlays()
-                    true
+            val anchor = driverPoint ?: defaultCityCenter
+            val labelMarkers = ArrayList<Marker>(zones.size)
+
+            zones.forEachIndexed { idx, zone ->
+                val center = resolveZoneCenter(idx, zone, anchor)
+                val isSelected = zone.region == selectedRegion
+
+                val hexPolygon = Polygon(mv).apply {
+                    points = buildHexGeoVertices(center, RideStorage.HEX_SPACING_METERS)
+                    fillPaint.color = fillColorForHeat(zone.heatScore)
+                    outlinePaint.color = if (isSelected) Color.WHITE else strokeColorForHeat(zone.heatScore)
+                    outlinePaint.strokeWidth = (if (isSelected) 3.2f else 1.6f) * density
+                    setOnClickListener { _, _, _ ->
+                        selectZoneDeferred(zone)
+                        true
+                    }
                 }
-            }
-            mapView.overlays.add(hexPolygon)
+                mv.overlays.add(hexPolygon)
 
-            val labelMarker = Marker(mapView).apply {
-                position = center
-                icon = createHexLabelDrawable(zone)
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                infoWindow = null
-                setOnMarkerClickListener { _, _ ->
-                    selectedRegion = zone.region
-                    onZoneSelected?.invoke(zone)
-                    redrawOverlays()
-                    true
+                val labelMarker = Marker(mv).apply {
+                    position = center
+                    icon = getHexLabelDrawable(zone)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    infoWindow = null
+                    setOnMarkerClickListener { _, _ ->
+                        selectZoneDeferred(zone)
+                        true
+                    }
                 }
+                labelMarkers.add(labelMarker)
             }
-            labelIconCache.add(labelMarker)
-        }
 
-        // Adiciona os rótulos por cima de todos os polígonos
-        for (m in labelIconCache) {
-            mapView.overlays.add(m)
-        }
-
-        // Ponto azul da localização real do motorista
-        if (driverPoint != null) {
-            val driverMarker = Marker(mapView).apply {
-                position = driverPoint
-                icon = createDriverDotDrawable()
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                infoWindow = null
+            for (m in labelMarkers) {
+                mv.overlays.add(m)
             }
-            mapView.overlays.add(driverMarker)
-        }
 
-        mapView.invalidate()
+            if (driverPoint != null) {
+                val driverMarker = Marker(mv).apply {
+                    position = driverPoint
+                    icon = getDriverDotDrawable()
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    infoWindow = null
+                }
+                mv.overlays.add(driverMarker)
+            }
+
+            mv.invalidate()
+        } catch (_: Throwable) {
+        }
     }
 
     fun centerOnDriverOrZones() {
-        val driverPoint = getDriverLocationGeoPoint()
-        val anchor = driverPoint ?: defaultCityCenter
-        val pts = zones.mapIndexed { idx, z -> resolveZoneCenter(idx, z, anchor) }
-
-        if (pts.size >= 2) {
-            var minLat = Double.MAX_VALUE
-            var maxLat = -Double.MAX_VALUE
-            var minLng = Double.MAX_VALUE
-            var maxLng = -Double.MAX_VALUE
-            for (p in pts) {
-                if (p.latitude < minLat) minLat = p.latitude
-                if (p.latitude > maxLat) maxLat = p.latitude
-                if (p.longitude < minLng) minLng = p.longitude
-                if (p.longitude > maxLng) maxLng = p.longitude
-            }
-            val padLat = 0.006
-            val padLng = 0.006
-            val box = BoundingBox(maxLat + padLat, maxLng + padLng, minLat - padLat, minLng - padLng)
-            mapView.post {
-                try {
-                    mapView.zoomToBoundingBox(box, true, (36 * density).toInt())
-                } catch (_: Exception) {
-                    mapView.controller.setZoom(14.0)
-                    mapView.controller.setCenter(pts.first())
+        val mv = mapView ?: return
+        if (mv.width <= 0 || mv.height <= 0) {
+            mv.post {
+                if (mv.width > 0 && mv.height > 0) {
+                    centerOnDriverOrZones()
                 }
             }
-        } else {
-            val target = pts.firstOrNull() ?: anchor
-            mapView.controller.setZoom(if (pts.isNotEmpty()) 14.8 else 14.0)
-            mapView.controller.animateTo(target)
+            return
+        }
+        try {
+            val driverPoint = getDriverLocationGeoPoint()
+            val anchor = driverPoint ?: defaultCityCenter
+            val pts = zones.mapIndexed { idx, z -> resolveZoneCenter(idx, z, anchor) }
+
+            if (pts.size >= 2) {
+                var minLat = Double.MAX_VALUE
+                var maxLat = -Double.MAX_VALUE
+                var minLng = Double.MAX_VALUE
+                var maxLng = -Double.MAX_VALUE
+                for (p in pts) {
+                    if (p.latitude < minLat) minLat = p.latitude
+                    if (p.latitude > maxLat) maxLat = p.latitude
+                    if (p.longitude < minLng) minLng = p.longitude
+                    if (p.longitude > maxLng) maxLng = p.longitude
+                }
+                val padLat = 0.006
+                val padLng = 0.006
+                val box = BoundingBox(maxLat + padLat, maxLng + padLng, minLat - padLat, minLng - padLng)
+                mv.zoomToBoundingBox(box, false, (36 * density).toInt())
+            } else {
+                val target = pts.firstOrNull() ?: anchor
+                mv.controller.setZoom(if (pts.isNotEmpty()) 14.8 else 14.0)
+                mv.controller.setCenter(target)
+            }
+        } catch (_: Throwable) {
         }
     }
 
     fun onResume() {
-        mapView.onResume()
+        try {
+            mapView?.onResume()
+        } catch (_: Throwable) {
+        }
     }
 
     fun onPause() {
-        mapView.onPause()
+        try {
+            mapView?.onPause()
+        } catch (_: Throwable) {
+        }
     }
 }

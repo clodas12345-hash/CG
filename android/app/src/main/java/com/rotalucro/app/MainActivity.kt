@@ -41,6 +41,9 @@ class MainActivity : AppCompatActivity() {
     private var settingsDialogBankModeButton: Button? = null
     private var voiceSpeaker: RideVoiceSpeaker? = null
     private var selectedHeatmapHour: Int? = null
+    private var activeTab: Int = 1
+    private var tab3Dirty: Boolean = true
+    private var cachedCards: List<SavedRideCard> = emptyList()
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -530,6 +533,7 @@ class MainActivity : AppCompatActivity() {
         val scrollHistorico = binding.scrollTabHistorico
 
         fun selectTab(tab: Int) {
+            activeTab = tab
             val activeBg = ColorStateList.valueOf(Color.parseColor("#2563EB"))
             val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1F2937"))
             val activeText = Color.parseColor("#FFFFFF")
@@ -547,7 +551,11 @@ class MainActivity : AppCompatActivity() {
             btnHistorico.setTextColor(if (tab == 3) activeText else inactiveText)
             scrollHistorico.visibility = if (tab == 3) View.VISIBLE else View.GONE
             if (tab == 3) {
+                binding.hexHeatmapView.ensureInitialized()
                 binding.hexHeatmapView.onResume()
+                if (tab3Dirty) {
+                    renderHistoryCardsAndHeatmap(cachedCards)
+                }
                 binding.hexHeatmapView.post { binding.hexHeatmapView.centerOnDriverOrZones() }
             }
         }
@@ -839,6 +847,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshHistoryAndHeatmap() {
         val cards = RideStorage.loadCards(this)
+        cachedCards = cards
+        renderSummaryKpis(cards)
+        tab3Dirty = true
+        if (activeTab == 3) {
+            renderHistoryCardsAndHeatmap(cards)
+        }
+    }
+
+    private fun renderHistoryCardsAndHeatmap(cards: List<SavedRideCard>) {
+        tab3Dirty = false
         val container = binding.llSavedCardsContainer
         container.removeAllViews()
 
@@ -964,12 +982,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        renderSummaryKpis()
-        renderHeatmapSection()
+        renderHeatmapSection(cards)
     }
 
-    private fun renderSummaryKpis() {
-        val kpis = RideStorage.buildSummaryKpis(this)
+    private fun renderSummaryKpis(cards: List<SavedRideCard>) {
+        val kpis = RideStorage.buildSummaryKpisFromCards(cards)
         binding.tvKpiAnalyzed.text = kpis.totalAnalyzed.toString()
         binding.tvKpiGreenRate.text = "${kpis.greenRatePct}%"
         binding.tvKpiAvgHour.text = RideCalculator.formatBRL(kpis.avgPerHourBRL)
@@ -990,8 +1007,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderHeatmapSection() {
-        val hours = RideStorage.getAcceptedHours(this)
+    private fun renderHeatmapSection(cards: List<SavedRideCard> = cachedCards) {
+        val hours = RideStorage.getAcceptedHoursFromCards(cards)
         if (selectedHeatmapHour != null && selectedHeatmapHour !in hours) {
             selectedHeatmapHour = null
         }
@@ -1017,7 +1034,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
                 setOnClickListener {
                     selectedHeatmapHour = hourValue
-                    renderHeatmapSection()
+                    renderHeatmapSection(cachedCards)
                 }
             }
             val lp = android.widget.LinearLayout.LayoutParams(
@@ -1034,7 +1051,7 @@ class MainActivity : AppCompatActivity() {
             addChip(String.format(Locale("pt", "BR"), "%02dh", h), h)
         }
 
-        val zones = RideStorage.buildHeatmapHexZones(this, selectedHeatmapHour)
+        val zones = RideStorage.buildHeatmapHexZonesFromCards(cards, selectedHeatmapHour)
         binding.hexHeatmapView.setZones(zones, keepSelection = true)
         val selected = binding.hexHeatmapView.getSelectedZone()
         if (selected != null) {
@@ -1043,9 +1060,9 @@ class MainActivity : AppCompatActivity() {
             binding.tvHexZoneDetail.visibility = View.GONE
         }
 
-        val heatmap = RideStorage.buildHeatmapSummary(this)
+        val heatmap = RideStorage.buildHeatmapSummaryFromCards(cards)
         binding.tvHeatmapSummary.text = if (heatmap.isEmpty()) {
-            "Nenhuma corrida aceita ainda. Ao tocar em Aceitar na Uber, 99 ou InDrive, ela é salva automaticamente aqui e acende o mapa hexagonal."
+            "Nenhuma corrida aceita ainda. Ao tocar em Aceitar na Uber, 99 ou InDrive, ela é salva automaticamente aqui e acende o mapa real."
         } else {
             heatmap.joinToString("\n\n")
         }

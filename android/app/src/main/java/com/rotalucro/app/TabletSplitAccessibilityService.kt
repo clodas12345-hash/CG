@@ -77,6 +77,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val dismissRunnables = mutableMapOf<String, Runnable>()
     private var alternateSwipe = false
     private var lastFullWindowScanMs: Long = 0L
+    private var cachedLocation: Pair<Double, Double>? = null
+    private var cachedLocationMs: Long = 0L
 
     private val acceptClickRegex = Regex(
         "\\b(?:aceitar|corresponder|selecionar|confirmar|tenho\\s+interesse|ofertar|enviar\\s+oferta)\\b",
@@ -326,30 +328,43 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun getLastKnownLocationSafe(): Pair<Double, Double>? {
-        val hasFine = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasFine && !hasCoarse) return null
-
-        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        var best: Location? = null
-        val providers = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER
-        )
-        for (p in providers) {
-            val loc = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
-            if (best == null || loc.time > best.time) {
-                best = loc
-            }
+        val nowMono = SystemClock.elapsedRealtime()
+        if (cachedLocationMs > 0L && (nowMono - cachedLocationMs) < 15_000L) {
+            return cachedLocation
         }
-        return best?.let { it.latitude to it.longitude }
+        return try {
+            val hasFine = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasFine && !hasCoarse) {
+                cachedLocationMs = nowMono
+                return null
+            }
+
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+            var best: Location? = null
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            for (p in providers) {
+                val loc = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+                if (best == null || loc.time > best.time) {
+                    best = loc
+                }
+            }
+            cachedLocation = best?.let { it.latitude to it.longitude }
+            cachedLocationMs = nowMono
+            cachedLocation
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun markPendingOfferDecision(pkg: String, decision: String, statusLabel: String) {
