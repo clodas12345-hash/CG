@@ -6,25 +6,25 @@
     android:background="#0B0F17"
     android:orientation="vertical">
 
-    <!-- Top Header Bar -->
+    <!-- Top Header Bar (matches preview h-14 bg-[#0B0F17] border-b border-slate-800) -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#111827"
+        android:layout_height="58dp"
+        android:background="#0B0F17"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="14dp">
+        android:paddingHorizontal="16dp">
 
         <ImageView
             android:id="@+id/ivHeaderLogo"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:adjustViewBounds="true"
-            android:background="#FFFFFF"
+            android:background="@drawable/bg_logo_frame"
             android:clickable="true"
             android:contentDescription="@string/app_name"
             android:focusable="true"
-            android:padding="3dp"
+            android:padding="2dp"
             android:scaleType="fitCenter"
             android:src="@drawable/logo_giro_certo" />
 
@@ -32,7 +32,7 @@
             android:id="@+id/layoutAppTitleTrigger"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -41,9 +41,9 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Giro Certo · GKD Mobility"
+                android:text="Giro Certo"
                 android:textColor="#FFFFFF"
-                android:textSize="16sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -51,133 +51,49 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Painel do Motorista Profissional"
+                android:text="GKD Mobility"
                 android:textColor="#94A3B8"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
         </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnSettingsGear"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/bg_icon_button"
+            android:contentDescription="Configurações do aparelho"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_settings_gear" />
 
         <Button
             android:id="@+id/btnBankMode"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_marginStart="8dp"
-            android:layout_marginEnd="8dp"
-            android:backgroundTint="#D97706"
+            android:backgroundTint="#059669"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:maxLines="1"
             android:minWidth="0dp"
-            android:minHeight="40dp"
-            android:paddingStart="10dp"
+            android:minHeight="38dp"
+            android:paddingStart="14dp"
             android:paddingTop="0dp"
-            android:paddingEnd="10dp"
+            android:paddingEnd="14dp"
             android:paddingBottom="0dp"
             android:singleLine="true"
-            android:text="Banco"
+            android:text="Ativar"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold"
-            app:cornerRadius="10dp" />
-
-        <ImageButton
-            android:id="@+id/btnSettingsGear"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="#1F2937"
-            android:contentDescription="Configurações do aparelho"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_settings_gear" />
+            app:cornerRadius="12dp" />
     </LinearLayout>
 
-    <!-- Tabs Header -->
-    <LinearLayout
+    <View
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#111827"
-        android:orientation="horizontal"
-        android:paddingHorizontal="12dp"
-        android:paddingTop="2dp"
-        android:paddingBottom="12dp">
-
-        <Button
-            android:id="@+id/tabGanhos"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
-            android:backgroundTint="#2563EB"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:maxLines="1"
-            android:minWidth="0dp"
-            android:minHeight="46dp"
-            android:paddingStart="6dp"
-            android:paddingTop="0dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="0dp"
-            android:singleLine="true"
-            android:text="Ganhos"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            app:cornerRadius="12dp" />
-
-        <Button
-            android:id="@+id/tabClicador"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:backgroundTint="#1F2937"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:maxLines="1"
-            android:minWidth="0dp"
-            android:minHeight="46dp"
-            android:paddingStart="6dp"
-            android:paddingTop="0dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="0dp"
-            android:singleLine="true"
-            android:text="Clicador"
-            android:textAllCaps="false"
-            android:textColor="#94A3B8"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            app:cornerRadius="12dp" />
-
-        <Button
-            android:id="@+id/tabHistorico"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:backgroundTint="#1F2937"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:maxLines="1"
-            android:minWidth="0dp"
-            android:minHeight="46dp"
-            android:paddingStart="6dp"
-            android:paddingTop="0dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="0dp"
-            android:singleLine="true"
-            android:text="Histórico"
-            android:textAllCaps="false"
-            android:textColor="#94A3B8"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            app:cornerRadius="12dp" />
-    </LinearLayout>
+        android:layout_height="1dp"
+        android:background="#1E293B" />
 
     <!-- Content Area Container -->
     <FrameLayout
@@ -185,7 +101,7 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- TAB 1: GANHOS & METAS -->
+        <!-- TAB 1: GANHOS & METAS (matches preview AutomationSettingsPanel + KPI strip) -->
         <ScrollView
             android:id="@+id/scrollTabGanhos"
             android:layout_width="match_parent"
@@ -197,108 +113,132 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingBottom="16dp">
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Configuração de Ganhos e Metas (Semáforo)"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Defina os valores mínimos por km, hora e custos para classificar as corridas em Verde (Aceitar), Amarelo (Analisar) ou Vermelho (Recusar)."
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp" />
-
-                <Button
-                    android:id="@+id/btnHelpWithGoals"
-                    android:layout_width="match_parent"
-                    android:layout_height="46dp"
-                    android:layout_marginTop="14dp"
-                    android:backgroundTint="#EA580C"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:text="Me ajude com as metas"
-                    android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    app:cornerRadius="12dp" />
-
+                <!-- Main Thresholds & Vehicle Cost Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:background="#111827"
-                    android:orientation="vertical"
-                    android:padding="12dp">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="Aplicativos que serão lidos"
-                        android:textColor="#FFFFFF"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="O Giro Certo só lerá e mostrará o pop-up flutuante nos apps marcados."
-                        android:textColor="#94A3B8"
-                        android:textSize="11sp" />
-
-                    <CheckBox
-                        android:id="@+id/cbReadUber"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:checked="true"
-                        android:text="Uber Driver"
-                        android:textColor="#E2E8F0"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <CheckBox
-                        android:id="@+id/cbRead99"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:checked="true"
-                        android:text="99 Motorista"
-                        android:textColor="#E2E8F0"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <CheckBox
-                        android:id="@+id/cbReadInDrive"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:checked="true"
-                        android:text="InDrive"
-                        android:textColor="#E2E8F0"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Card principal fiel ao layout solicitado -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
                     android:background="@drawable/bg_dark_card"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="16dp">
 
-                    <!-- Linha 1: R$/km -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Metas do Semáforo e Custos por km"
+                                android:textColor="#FFFFFF"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Defina quando uma corrida fica Verde, Amarela ou Vermelha."
+                                android:textColor="#94A3B8"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/btnResetDefaults"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/bg_btn_outline_slate"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="10dp">
+
+                            <ImageView
+                                android:layout_width="13dp"
+                                android:layout_height="13dp"
+                                android:contentDescription="Padrão"
+                                android:src="@drawable/ic_reset" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="4dp"
+                                android:text="Padrão"
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Gross vs Net Segmented Toggle -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Base de avaliação"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_segmented_container"
+                            android:orientation="horizontal"
+                            android:padding="3dp">
+
+                            <TextView
+                                android:id="@+id/btnEvalGross"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_segmented_active"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:paddingHorizontal="12dp"
+                                android:text="Valor Bruto"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnEvalNet"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:paddingHorizontal="12dp"
+                                android:text="Lucro Líquido"
+                                android:textColor="#94A3B8"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Row 1: R$/km -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
                         android:orientation="horizontal">
 
                         <LinearLayout
@@ -312,16 +252,17 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="Verde mínimo (R$/km)"
-                                android:textColor="#4ADE80"
+                                android:textColor="#34D399"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
 
                             <EditText
                                 android:id="@+id/etMinPerKm"
                                 android:layout_width="match_parent"
-                                android:layout_height="46dp"
+                                android:layout_height="44dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
                                 android:hint="2"
                                 android:inputType="numberDecimal"
                                 android:paddingHorizontal="12dp"
@@ -342,16 +283,17 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="Amarelo piso (R$/km)"
-                                android:textColor="#FACC15"
+                                android:textColor="#FBBF24"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
 
                             <EditText
                                 android:id="@+id/etMinPerKmYellow"
                                 android:layout_width="match_parent"
-                                android:layout_height="46dp"
+                                android:layout_height="44dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
                                 android:hint="1,5"
                                 android:inputType="numberDecimal"
                                 android:paddingHorizontal="12dp"
@@ -362,7 +304,7 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Linha 2: R$/hora -->
+                    <!-- Row 2: R$/hora -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -380,16 +322,17 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="Verde mínimo (R$/hora)"
-                                android:textColor="#4ADE80"
+                                android:textColor="#34D399"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
 
                             <EditText
                                 android:id="@+id/etMinPerHour"
                                 android:layout_width="match_parent"
-                                android:layout_height="46dp"
+                                android:layout_height="44dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
                                 android:hint="45"
                                 android:inputType="numberDecimal"
                                 android:paddingHorizontal="12dp"
@@ -410,16 +353,17 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="Amarelo piso (R$/hora)"
-                                android:textColor="#FACC15"
+                                android:textColor="#FBBF24"
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
 
                             <EditText
                                 android:id="@+id/etMinPerHourYellow"
                                 android:layout_width="match_parent"
-                                android:layout_height="46dp"
+                                android:layout_height="44dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
                                 android:hint="32"
                                 android:inputType="numberDecimal"
                                 android:paddingHorizontal="12dp"
@@ -448,17 +392,18 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:text="Custo operacional do carro"
-                            android:textColor="#E2E8F0"
-                            android:textSize="13sp"
+                            android:textColor="#CBD5E1"
+                            android:textSize="12.5sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/tvComputedCostPerKm"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
                             android:text="R$ 0,65/km"
                             android:textColor="#FFFFFF"
-                            android:textSize="14sp"
+                            android:textSize="13sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
@@ -486,15 +431,16 @@
                             <EditText
                                 android:id="@+id/etFuelPrice"
                                 android:layout_width="match_parent"
-                                android:layout_height="44dp"
+                                android:layout_height="42dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
                                 android:hint="5,89"
                                 android:inputType="numberDecimal"
                                 android:paddingHorizontal="10dp"
                                 android:textColor="#FFFFFF"
                                 android:textColorHint="#64748B"
-                                android:textSize="14sp"
+                                android:textSize="13.5sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
 
@@ -515,15 +461,16 @@
                             <EditText
                                 android:id="@+id/etConsumptionKmL"
                                 android:layout_width="match_parent"
-                                android:layout_height="44dp"
+                                android:layout_height="42dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
                                 android:hint="11,5"
                                 android:inputType="numberDecimal"
                                 android:paddingHorizontal="10dp"
                                 android:textColor="#FFFFFF"
                                 android:textColorHint="#64748B"
-                                android:textSize="14sp"
+                                android:textSize="13.5sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
 
@@ -544,21 +491,22 @@
                             <EditText
                                 android:id="@+id/etMaintenancePerKm"
                                 android:layout_width="match_parent"
-                                android:layout_height="44dp"
+                                android:layout_height="42dp"
                                 android:layout_marginTop="5dp"
                                 android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
                                 android:hint="0,14"
                                 android:inputType="numberDecimal"
                                 android:paddingHorizontal="10dp"
                                 android:textColor="#FFFFFF"
                                 android:textColorHint="#64748B"
-                                android:textSize="14sp"
+                                android:textSize="13.5sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Grade 2x2 de KPIs ao vivo fiel à foto -->
+                <!-- 2x2 KPI Summary Grid (exact match to preview screenshot) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -586,6 +534,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
+                            android:fontFamily="monospace"
                             android:text="0"
                             android:textColor="#FFFFFF"
                             android:textSize="24sp"
@@ -613,6 +562,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
+                            android:fontFamily="monospace"
                             android:text="0%"
                             android:textColor="#34D399"
                             android:textSize="24sp"
@@ -623,7 +573,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="12dp"
                     android:orientation="horizontal">
 
                     <LinearLayout
@@ -653,6 +603,7 @@
                                 android:id="@+id/tvKpiAvgHour"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
                                 android:text="R$ 0,00"
                                 android:textColor="#FFFFFF"
                                 android:textSize="20sp"
@@ -695,6 +646,7 @@
                                 android:id="@+id/tvKpiAvgKm"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
                                 android:text="R$ 0,00"
                                 android:textColor="#FFFFFF"
                                 android:textSize="20sp"
@@ -711,20 +663,97 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- Assistente de Metas (styled cleanly in preview emerald palette) -->
+                <Button
+                    android:id="@+id/btnHelpWithGoals"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_chip_selected"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Me ajude com as metas"
+                    android:textAllCaps="false"
+                    android:textColor="#34D399"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@null" />
+
+                <!-- Aplicativos que serão lidos (inside Ganhos per user request) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:background="#111827"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_dark_card"
                     android:orientation="vertical"
-                    android:padding="12dp">
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Aplicativos que serão lidos"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="O Giro Certo só lerá e mostrará o pop-up flutuante nos apps marcados."
+                        android:textColor="#94A3B8"
+                        android:textSize="11.5sp" />
+
+                    <CheckBox
+                        android:id="@+id/cbReadUber"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:buttonTint="#10B981"
+                        android:checked="true"
+                        android:text="Uber Driver"
+                        android:textColor="#E2E8F0"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <CheckBox
+                        android:id="@+id/cbRead99"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:buttonTint="#10B981"
+                        android:checked="true"
+                        android:text="99 Motorista"
+                        android:textColor="#E2E8F0"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <CheckBox
+                        android:id="@+id/cbReadInDrive"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:buttonTint="#10B981"
+                        android:checked="true"
+                        android:text="InDrive"
+                        android:textColor="#E2E8F0"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Pop-up Flutuante e Alertas (inside Ganhos per user request) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="Pop-up Flutuante e Alertas"
                         android:textColor="#FFFFFF"
-                        android:textSize="13sp"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <CheckBox
@@ -732,16 +761,20 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="Ler corrida por voz (Aceitar / Analisar / Recusar no valor de...)"
-                        android:textColor="#E2E8F0" />
+                        android:buttonTint="#10B981"
+                        android:text="Ler corrida por voz (Aceitar / Analisar / Recusar)"
+                        android:textColor="#E2E8F0"
+                        android:textSize="12.5sp" />
 
                     <CheckBox
                         android:id="@+id/switchPushHeadsUpEnabled"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:buttonTint="#10B981"
                         android:text="Exibir notificação flutuante do sistema (Push Heads-up)"
-                        android:textColor="#E2E8F0" />
+                        android:textColor="#E2E8F0"
+                        android:textSize="12.5sp" />
 
                     <TextView
                         android:layout_width="match_parent"
@@ -754,17 +787,18 @@
                     <Spinner
                         android:id="@+id/spinnerPopupPosition"
                         android:layout_width="match_parent"
-                        android:layout_height="48dp"
-                        android:layout_marginTop="4dp"
-                        android:background="#1E293B" />
+                        android:layout_height="46dp"
+                        android:layout_marginTop="5dp"
+                        android:background="@drawable/bg_dark_input"
+                        android:paddingHorizontal="10dp" />
                 </LinearLayout>
 
                 <Button
                     android:id="@+id/btnSaveConfigGanhos"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="20dp"
-                    android:backgroundTint="#2563EB"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="16dp"
+                    android:backgroundTint="#059669"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:text="Salvar Ganhos e Pop-up"
@@ -777,7 +811,7 @@
             </LinearLayout>
         </ScrollView>
 
-        <!-- TAB 2: CLICADOR & POPUP -->
+        <!-- TAB 2: CLICADOR (matches preview AutomationSettingsPanel clicker card) -->
         <ScrollView
             android:id="@+id/scrollTabClicador"
             android:layout_width="match_parent"
@@ -789,105 +823,280 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
+                android:orientation="vertical"
+                android:paddingBottom="16dp">
 
-                <TextView
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Configurações do Clicador"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Configure o automatizador de cliques, aplicativo alvo, intervalo e pausa ao aparecer corrida."
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                <CheckBox
-                    android:id="@+id/switchClickerEnabled"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="Ativar clicador automático em 1 janela"
-                    android:textColor="#E2E8F0"
-                    android:textStyle="bold" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="Aplicativo alvo do clicador isolado"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Clicador Automático e Atualização de Tela"
+                                android:textColor="#FFFFFF"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
 
-                <Spinner
-                    android:id="@+id/spinnerTargetApp"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:layout_marginTop="4dp"
-                    android:background="#1E293B" />
+                            <TextView
+                                android:id="@+id/tvClickerSubtitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Pausa automática de 10s sempre que uma corrida aparecer."
+                                android:textColor="#94A3B8"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="Modo de ação do clicador"
-                    android:textColor="#94A3B8"
-                    android:textSize="12sp" />
+                        <Button
+                            android:id="@+id/btnToggleClicker"
+                            android:layout_width="wrap_content"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="10dp"
+                            android:backgroundTint="#1E293B"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="14dp"
+                            android:text="Desativado"
+                            android:textAllCaps="false"
+                            android:textColor="#E2E8F0"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:cornerRadius="10dp" />
+                    </LinearLayout>
 
-                <Spinner
-                    android:id="@+id/spinnerClickerMode"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:layout_marginTop="4dp"
-                    android:background="#1E293B" />
+                    <!-- Target App / Zone Selector -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_dark_card_inner"
+                        android:orientation="vertical"
+                        android:padding="12dp">
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:text="Intervalo entre cliques automáticos (segundos)"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Zona exclusiva do clicador (Tela Dividida)"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
 
-                <EditText
-                    android:id="@+id/etIntervalSec"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:hint="Ex: 3"
-                    android:inputType="number"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#64748B" />
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Escolha apenas um app para o clicador trabalhar; os outros ficam somente em leitura de ganhos."
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="Pausa ao aparecer corrida (segundos)"
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
 
-                <EditText
-                    android:id="@+id/etPauseSec"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:hint="Ex: 10"
-                    android:inputType="number"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#64748B" />
+                            <TextView
+                                android:id="@+id/btnTargetUber"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_unselected"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="Uber"
+                                android:textColor="#94A3B8"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnTarget99"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_marginHorizontal="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_unselected"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="99"
+                                android:textColor="#94A3B8"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnTargetInDrive"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_selected"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="InDrive"
+                                android:textColor="#6EE7B7"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Mode Selector -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="Modo de gesto automático"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnModeTap"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_chip_unselected"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Clique Fixo"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnModeSwipe"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_marginHorizontal="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_chip_unselected"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Arrastar ↓"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnModeAlternate"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_chip_selected"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Alternado"
+                            android:textColor="#6EE7B7"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- Interval Slider -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Intervalo entre ações"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvIntervalSecValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="3s"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekIntervalSec"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:max="19"
+                        android:progress="2"
+                        android:progressTint="#059669"
+                        android:thumbTint="#10B981" />
+
+                    <!-- Pause Slider -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Pausa ao detectar corrida"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvPauseSecValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="10s"
+                            android:textColor="#FBBF24"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekPauseSec"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:max="25"
+                        android:progress="5"
+                        android:progressTint="#F59E0B"
+                        android:thumbTint="#FBBF24" />
+                </LinearLayout>
 
                 <Button
                     android:id="@+id/btnSaveConfigClicador"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="20dp"
-                    android:backgroundTint="#2563EB"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="16dp"
+                    android:backgroundTint="#059669"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:text="Salvar Clicador"
@@ -900,7 +1109,7 @@
             </LinearLayout>
         </ScrollView>
 
-        <!-- TAB 3: HISTÓRICO & MAPA DE CALOR -->
+        <!-- TAB 3: HISTÓRICO (matches preview RideHistoryPanel) -->
         <ScrollView
             android:id="@+id/scrollTabHistorico"
             android:layout_width="match_parent"
@@ -912,158 +1121,486 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Mapa de Calor Hexagonal (500 m)"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="Hexágonos de 500 metros de distância. Toque para ver o índice de aceite."
-                    android:textColor="#94A3B8"
-                    android:textSize="11sp" />
-
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:overScrollMode="never"
-                    android:scrollbars="none">
-
-                    <LinearLayout
-                        android:id="@+id/llHeatmapHourChips"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
-
-                <com.rotalucro.app.RealHexMapView
-                    android:id="@+id/hexHeatmapView"
-                    android:layout_width="match_parent"
-                    android:layout_height="340dp"
-                    android:layout_marginTop="10dp" />
+                android:orientation="vertical"
+                android:paddingBottom="16dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
-                    <View
-                        android:layout_width="12dp"
-                        android:layout_height="12dp"
-                        android:background="#0F766E" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:text="Baixo"
-                        android:textColor="#94A3B8"
-                        android:textSize="10sp" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                    <View
-                        android:layout_width="12dp"
-                        android:layout_height="12dp"
-                        android:layout_marginStart="10dp"
-                        android:background="#CA8A04" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
-                    <View
-                        android:layout_width="12dp"
-                        android:layout_height="12dp"
-                        android:layout_marginStart="3dp"
-                        android:background="#EA580C" />
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Histórico e Cartões Salvos"
+                                android:textColor="#FFFFFF"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                            <TextView
+                                android:id="@+id/tvHistoryCountSubtitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="0 cartões registrados com endereço, nota e lucro líquido"
+                                android:textColor="#94A3B8"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btnClearHistory"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/bg_btn_outline_rose"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="12dp"
+                            android:text="Limpar"
+                            android:textAllCaps="false"
+                            android:textColor="#FB7185"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@null" />
+                    </LinearLayout>
+
+                    <!-- App Filter Segmented Bar -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:text="Médio"
-                        android:textColor="#94A3B8"
-                        android:textSize="10sp" />
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_segmented_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp">
 
-                    <View
-                        android:layout_width="12dp"
-                        android:layout_height="12dp"
-                        android:layout_marginStart="10dp"
-                        android:background="#DC2626" />
+                        <TextView
+                            android:id="@+id/btnFilterAppAll"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_segmented_active"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Todas"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                        <TextView
+                            android:id="@+id/btnFilterAppUber"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Uber"
+                            android:textColor="#94A3B8"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFilterApp99"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="99"
+                            android:textColor="#94A3B8"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFilterAppInDrive"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="InDrive"
+                            android:textColor="#94A3B8"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- Decision Filter Segmented Bar -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:text="Maior índice de aceite"
-                        android:textColor="#FCA5A5"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_segmented_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp">
+
+                        <TextView
+                            android:id="@+id/btnFilterDecAll"
+                            android:layout_width="0dp"
+                            android:layout_height="30dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_segmented_active"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Todas decisões"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFilterDecAccepted"
+                            android:layout_width="0dp"
+                            android:layout_height="30dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Aceitas"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFilterDecRejected"
+                            android:layout_width="0dp"
+                            android:layout_height="30dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Recusadas"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
-
-                <TextView
-                    android:id="@+id/tvHexZoneDetail"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:background="#111827"
-                    android:lineSpacingExtra="3dp"
-                    android:padding="12dp"
-                    android:text="Aceite corridas para visualizar o índice de aceite por região."
-                    android:textColor="#E2E8F0"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="Resumo Hora a Hora (Aceitas)"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvHeatmapSummary"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:lineSpacingExtra="4dp"
-                    android:textColor="#34D399"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="20dp"
-                    android:text="Histórico de Corridas Capturadas"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvSavedCardsEmpty"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="Nenhum cartão salvo ainda. Quando aparecer corrida na 99, Uber ou InDrive, endereço, nota, categoria e rotas do mapa serão salvos aqui."
-                    android:textColor="#CBD5E1"
-                    android:textSize="13sp" />
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_dark_card_inner"
+                    android:gravity="center"
+                    android:lineSpacingExtra="3dp"
+                    android:padding="20dp"
+                    android:text="Nenhuma corrida registrada para este filtro.\nQuando aparecer corrida na Uber, 99 ou InDrive, todos os dados do cartão ficam salvos aqui."
+                    android:textColor="#94A3B8"
+                    android:textSize="12.5sp" />
 
                 <LinearLayout
                     android:id="@+id/llSavedCardsContainer"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="12dp"
                     android:orientation="vertical" />
+            </LinearLayout>
+        </ScrollView>
 
+        <!-- TAB 4: CALOR (Real 500 m Hex Heatmap + Hourly Summary) -->
+        <ScrollView
+            android:id="@+id/scrollTabCalor"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:overScrollMode="never"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Mapa de Calor Hexagonal (500 m)"
+                        android:textColor="#FFFFFF"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Hexágonos de 500 metros de distância. Toque para ver o índice de aceite."
+                        android:textColor="#94A3B8"
+                        android:textSize="11.5sp" />
+
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:overScrollMode="never"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/llHeatmapHourChips"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
+
+                    <com.rotalucro.app.RealHexMapView
+                        android:id="@+id/hexHeatmapView"
+                        android:layout_width="match_parent"
+                        android:layout_height="340dp"
+                        android:layout_marginTop="10dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <View
+                            android:layout_width="12dp"
+                            android:layout_height="12dp"
+                            android:background="#0F766E" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:text="Baixo"
+                            android:textColor="#94A3B8"
+                            android:textSize="10.5sp" />
+
+                        <View
+                            android:layout_width="12dp"
+                            android:layout_height="12dp"
+                            android:layout_marginStart="10dp"
+                            android:background="#CA8A04" />
+
+                        <View
+                            android:layout_width="12dp"
+                            android:layout_height="12dp"
+                            android:layout_marginStart="3dp"
+                            android:background="#EA580C" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:text="Médio"
+                            android:textColor="#94A3B8"
+                            android:textSize="10.5sp" />
+
+                        <View
+                            android:layout_width="12dp"
+                            android:layout_height="12dp"
+                            android:layout_marginStart="10dp"
+                            android:background="#DC2626" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:text="Maior índice de aceite"
+                            android:textColor="#FCA5A5"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvHexZoneDetail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_dark_card_inner"
+                        android:fontFamily="monospace"
+                        android:lineSpacingExtra="3dp"
+                        android:padding="12dp"
+                        android:text="Aceite corridas para visualizar o índice de aceite por região."
+                        android:textColor="#E2E8F0"
+                        android:textSize="11.5sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Resumo Hora a Hora (Aceitas)"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvHeatmapSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:fontFamily="monospace"
+                        android:lineSpacingExtra="4dp"
+                        android:textColor="#34D399"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
             </LinearLayout>
         </ScrollView>
 
     </FrameLayout>
+
+    <!-- Bottom Navigation Bar (exact match to preview mobile nav) -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#1E293B" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="#0B0F17"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/navGanhos"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivNavGanhos"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="Ganhos"
+                android:src="@drawable/ic_nav_gains"
+                app:tint="#34D399" />
+
+            <TextView
+                android:id="@+id/tvNavGanhos"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Ganhos"
+                android:textColor="#34D399"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navClicador"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivNavClicador"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="Clicador"
+                android:src="@drawable/ic_nav_clicker"
+                app:tint="#94A3B8" />
+
+            <TextView
+                android:id="@+id/tvNavClicador"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Clicador"
+                android:textColor="#94A3B8"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navHistorico"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivNavHistorico"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="Histórico"
+                android:src="@drawable/ic_nav_history"
+                app:tint="#94A3B8" />
+
+            <TextView
+                android:id="@+id/tvNavHistorico"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Histórico"
+                android:textColor="#94A3B8"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navCalor"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivNavCalor"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="Calor"
+                android:src="@drawable/ic_nav_heatmap"
+                app:tint="#94A3B8" />
+
+            <TextView
+                android:id="@+id/tvNavCalor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Calor"
+                android:textColor="#94A3B8"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

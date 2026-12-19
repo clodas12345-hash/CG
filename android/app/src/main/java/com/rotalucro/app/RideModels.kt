@@ -48,7 +48,8 @@ data class DriverSettings(
     val pushHeadsUpEnabled: Boolean = true,
     val readUberEnabled: Boolean = true,
     val read99Enabled: Boolean = true,
-    val readInDriveEnabled: Boolean = true
+    val readInDriveEnabled: Boolean = true,
+    val evaluateOn: String = "gross" // "gross" | "net"
 ) {
     companion object {
         const val PACKAGE_UBER = "com.ubercab.driver"
@@ -97,7 +98,9 @@ data class RideCalculation(
     val grossPerMin: Double,
     val netProfitBRL: Double,
     val verdict: RideVerdict,
-    val verdictLabel: String
+    val verdictLabel: String,
+    val netPerKm: Double = 0.0,
+    val netPerHour: Double = 0.0
 )
 
 data class SavedRideCard(
@@ -124,13 +127,18 @@ object RideCalculator {
         val perHour = (offer.fareBRL / totalMin) * 60.0
         val perMin = offer.fareBRL / totalMin
         val netProfit = offer.fareBRL - (totalDist * settings.costPerKm)
+        val netPerKm = netProfit / totalDist
+        val netPerHour = (netProfit / totalMin) * 60.0
+
+        val refPerKm = if (settings.evaluateOn == "net") netPerKm else perKm
+        val refPerHour = if (settings.evaluateOn == "net") netPerHour else perHour
 
         val yellowKm = minOf(settings.minPerKmYellow, settings.minPerKmGreen)
         val yellowHour = minOf(settings.minPerHourYellow, settings.minPerHourGreen)
 
         val verdict = when {
-            perKm >= settings.minPerKmGreen && perHour >= settings.minPerHourGreen -> RideVerdict.GREEN
-            perKm < yellowKm || perHour < yellowHour -> RideVerdict.RED
+            refPerKm >= settings.minPerKmGreen && refPerHour >= settings.minPerHourGreen -> RideVerdict.GREEN
+            refPerKm < yellowKm || refPerHour < yellowHour -> RideVerdict.RED
             else -> RideVerdict.YELLOW
         }
 
@@ -148,40 +156,53 @@ object RideCalculator {
             grossPerMin = perMin,
             netProfitBRL = netProfit,
             verdict = verdict,
-            verdictLabel = label
+            verdictLabel = label,
+            netPerKm = netPerKm,
+            netPerHour = netPerHour
         )
     }
 
     fun formatBRL(value: Double): String {
-        return String.format(Locale("pt", "BR"), "R$ %.2f", value)
+        return String.format(Locale("pt", "BR"), "R$ %,.2f", value)
     }
 
     fun extractRegion(address: String): String {
         if (address.isBlank()) return "Centro"
         val cleaned = address
             .replace(Regex(",\\s*Brasil\\s*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*\\([^)]*\\)\\s*$"), " ")
+            .replace(Regex("\\s*-\\s*[A-Z]{2}\\s*$"), "")
+            .replace(Regex("[()]+"), " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
+        val stateCodes = setOf(
+            "ac", "al", "ap", "am", "ba", "ce", "df", "es", "go", "ma", "mt", "ms",
+            "mg", "pa", "pb", "pr", "pe", "pi", "rj", "rn", "rs", "ro", "rr", "sc",
+            "sp", "se", "to"
+        )
+        fun isValidRegionPart(part: String): Boolean {
+            val t = part.trim()
+            if (t.length < 3) return false
+            if (t.all { it.isDigit() || it == '-' || it == ' ' }) return false
+            return t.lowercase(Locale.ROOT) !in stateCodes
+        }
+
         val dotSplit = cleaned.split("·", " - ")
         if (dotSplit.size > 1) {
             val candidate = dotSplit.last().split(",").first().trim()
-            if (candidate.length >= 3 && !candidate.all { it.isDigit() }) return candidate
+            if (isValidRegionPart(candidate)) return candidate.take(24)
         }
-        val parts = cleaned.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = cleaned.split(",").map { it.trim() }.filter { isValidRegionPart(it) }
         // Ex.: "Rua Manuel Leiroz, Cangaiba, São Paulo" -> "Cangaiba"
         // Ex.: "Estrada de Mogi das Cruzes, 151, Ponte Rasa, São Paulo" -> "Ponte Rasa"
         if (parts.size >= 3) {
-            val bairro = parts[parts.size - 2]
-            if (bairro.length >= 3 && !bairro.all { it.isDigit() }) {
-                return bairro.take(24)
-            }
+            return parts[parts.size - 2].take(24)
         }
         if (parts.size == 2) {
             val p1 = parts[1]
-            if (p1.length >= 3 && !p1.all { it.isDigit() }) {
-                val lowerP1 = p1.lowercase(Locale.ROOT)
-                if (lowerP1 != "são paulo" && lowerP1 != "sao paulo" && lowerP1 != "rio de janeiro" && lowerP1 != "belo horizonte") {
-                    return p1.take(24)
-                }
+            val lowerP1 = p1.lowercase(Locale.ROOT)
+            if (lowerP1 != "são paulo" && lowerP1 != "sao paulo" && lowerP1 != "rio de janeiro" && lowerP1 != "belo horizonte") {
+                return p1.take(24)
             }
         }
         return parts.firstOrNull()?.take(24)?.ifBlank { "Centro" } ?: "Centro"
@@ -281,7 +302,10 @@ object RideStorage {
                 pushHeadsUpEnabled = json.optBoolean("pushHeadsUpEnabled", true),
                 readUberEnabled = json.optBoolean("readUberEnabled", true),
                 read99Enabled = json.optBoolean("read99Enabled", true),
-                readInDriveEnabled = json.optBoolean("readInDriveEnabled", true)
+                readInDriveEnabled = json.optBoolean("readInDriveEnabled", true),
+                evaluateOn = json.optString("evaluateOn", "gross").let {
+                    if (it == "net") "net" else "gross"
+                }
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -311,6 +335,7 @@ object RideStorage {
             put("readUberEnabled", settings.readUberEnabled)
             put("read99Enabled", settings.read99Enabled)
             put("readInDriveEnabled", settings.readInDriveEnabled)
+            put("evaluateOn", if (settings.evaluateOn == "net") "net" else "gross")
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -372,6 +397,13 @@ object RideStorage {
         val existing = loadCards(context).toMutableList()
         existing.removeAll { it.offer.id == cardId }
         persistCards(context, existing)
+    }
+
+    fun clearAllCards(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CARDS, "[]")
+            .apply()
     }
 
     fun loadCards(context: Context): List<SavedRideCard> {

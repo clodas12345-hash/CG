@@ -23,12 +23,15 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.widget.ImageViewCompat
 import com.rotalucro.app.databinding.ActivityMainBinding
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -42,8 +45,21 @@ class MainActivity : AppCompatActivity() {
     private var voiceSpeaker: RideVoiceSpeaker? = null
     private var selectedHeatmapHour: Int? = null
     private var activeTab: Int = 1
-    private var tab3Dirty: Boolean = true
+    private var historyDirty: Boolean = true
+    private var heatmapDirty: Boolean = true
     private var cachedCards: List<SavedRideCard> = emptyList()
+
+    // State mirrors for preview-matched interactive buttons
+    private var selectedEvaluateOn: String = "gross"
+    private var selectedClickerEnabled: Boolean = false
+    private var selectedClickerTargetPkg: String = DriverSettings.PACKAGE_INDRIVE
+    private var selectedClickerMode: ClickerMode = ClickerMode.ALTERNATE
+    private var selectedIntervalSec: Int = 3
+    private var selectedPauseSec: Int = 10
+
+    // History filters matching preview
+    private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
+    private var historyDecisionFilter: String = "ALL" // ALL | ACCEPTED | REJECTED
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -70,6 +86,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         setupSpinners()
+        setupInteractiveControls()
         loadCurrentSettings()
         setupCostBreakdownWatchers()
         binding.hexHeatmapView.onZoneSelected = { zone ->
@@ -100,6 +117,38 @@ class MainActivity : AppCompatActivity() {
             showGoalWizardDialog()
         }
 
+        binding.btnResetDefaults.setOnClickListener {
+            val defaults = DriverSettings()
+            selectedEvaluateOn = defaults.evaluateOn
+            binding.etMinPerKm.setText(formatCompactDecimal(defaults.minPerKmGreen))
+            binding.etMinPerKmYellow.setText(formatCompactDecimal(defaults.minPerKmYellow))
+            binding.etMinPerHour.setText(formatCompactDecimal(defaults.minPerHourGreen))
+            binding.etMinPerHourYellow.setText(formatCompactDecimal(defaults.minPerHourYellow))
+            binding.etFuelPrice.setText(formatCompactDecimal(defaults.fuelPricePerLiter))
+            binding.etConsumptionKmL.setText(formatCompactDecimal(defaults.consumptionKmPerLiter))
+            binding.etMaintenancePerKm.setText(formatCompactDecimal(defaults.maintenancePerKm))
+            updateEvalModeButtons()
+            updateComputedCostPerKmLabel()
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            refreshHistoryAndHeatmap()
+            Toast.makeText(this, "Metas restauradas para o padrão", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnClearHistory.setOnClickListener {
+            if (cachedCards.isEmpty()) return@setOnClickListener
+            AlertDialog.Builder(this)
+                .setTitle("Limpar histórico")
+                .setMessage("Deseja excluir todas as corridas salvas?")
+                .setPositiveButton("Limpar") { _, _ ->
+                    RideStorage.clearAllCards(this)
+                    refreshHistoryAndHeatmap()
+                    Toast.makeText(this, "Histórico limpo", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+
         binding.btnSaveConfigGanhos.setOnClickListener {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
@@ -126,7 +175,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        binding.hexHeatmapView.onResume()
+        if (activeTab == 4) {
+            binding.hexHeatmapView.onResume()
+        }
         updatePermissionStatus()
         refreshHistoryAndHeatmap()
     }
@@ -134,6 +185,156 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         binding.hexHeatmapView.onPause()
         super.onPause()
+    }
+
+    private fun setupInteractiveControls() {
+        // Base de avaliação (Valor Bruto vs Lucro Líquido)
+        binding.btnEvalGross.setOnClickListener {
+            selectedEvaluateOn = "gross"
+            updateEvalModeButtons()
+        }
+        binding.btnEvalNet.setOnClickListener {
+            selectedEvaluateOn = "net"
+            updateEvalModeButtons()
+        }
+
+        // Toggle Clicador Ativado/Desativado
+        binding.btnToggleClicker.setOnClickListener {
+            selectedClickerEnabled = !selectedClickerEnabled
+            updateClickerToggleButton()
+        }
+
+        // Zona / App alvo do clicador
+        binding.btnTargetUber.setOnClickListener {
+            selectedClickerTargetPkg = DriverSettings.PACKAGE_UBER
+            updateClickerTargetButtons()
+        }
+        binding.btnTarget99.setOnClickListener {
+            selectedClickerTargetPkg = DriverSettings.PACKAGE_99
+            updateClickerTargetButtons()
+        }
+        binding.btnTargetInDrive.setOnClickListener {
+            selectedClickerTargetPkg = DriverSettings.PACKAGE_INDRIVE
+            updateClickerTargetButtons()
+        }
+
+        // Modo de gesto do clicador
+        binding.btnModeTap.setOnClickListener {
+            selectedClickerMode = ClickerMode.TAP
+            updateClickerModeButtons()
+        }
+        binding.btnModeSwipe.setOnClickListener {
+            selectedClickerMode = ClickerMode.SWIPE_DOWN
+            updateClickerModeButtons()
+        }
+        binding.btnModeAlternate.setOnClickListener {
+            selectedClickerMode = ClickerMode.ALTERNATE
+            updateClickerModeButtons()
+        }
+
+        // Sliders de intervalo (1..20s) e pausa (5..30s)
+        binding.seekIntervalSec.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                selectedIntervalSec = (progress + 1).coerceIn(1, 20)
+                binding.tvIntervalSecValue.text = "${selectedIntervalSec}s"
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
+        binding.seekPauseSec.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                selectedPauseSec = (progress + 5).coerceIn(5, 30)
+                binding.tvPauseSecValue.text = "${selectedPauseSec}s"
+                binding.tvClickerSubtitle.text = "Pausa automática de ${selectedPauseSec}s sempre que uma corrida aparecer."
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
+        // Filtros do Histórico
+        binding.btnFilterAppAll.setOnClickListener { setHistoryAppFilter("ALL") }
+        binding.btnFilterAppUber.setOnClickListener { setHistoryAppFilter("Uber") }
+        binding.btnFilterApp99.setOnClickListener { setHistoryAppFilter("99") }
+        binding.btnFilterAppInDrive.setOnClickListener { setHistoryAppFilter("InDrive") }
+
+        binding.btnFilterDecAll.setOnClickListener { setHistoryDecisionFilter("ALL") }
+        binding.btnFilterDecAccepted.setOnClickListener { setHistoryDecisionFilter("ACCEPTED") }
+        binding.btnFilterDecRejected.setOnClickListener { setHistoryDecisionFilter("REJECTED") }
+    }
+
+    private fun setHistoryAppFilter(app: String) {
+        historyAppFilter = app
+        updateHistoryFilterButtons()
+        renderHistoryCards(cachedCards)
+    }
+
+    private fun setHistoryDecisionFilter(dec: String) {
+        historyDecisionFilter = dec
+        updateHistoryFilterButtons()
+        renderHistoryCards(cachedCards)
+    }
+
+    private fun styleSegmented(view: TextView, active: Boolean) {
+        if (active) {
+            view.setBackgroundResource(R.drawable.bg_segmented_active)
+            view.setTextColor(Color.WHITE)
+        } else {
+            view.background = null
+            view.setTextColor(Color.parseColor("#94A3B8"))
+        }
+    }
+
+    private fun styleChoiceChip(view: TextView, active: Boolean) {
+        if (active) {
+            view.setBackgroundResource(R.drawable.bg_chip_selected)
+            view.setTextColor(Color.parseColor("#6EE7B7"))
+        } else {
+            view.setBackgroundResource(R.drawable.bg_chip_unselected)
+            view.setTextColor(Color.parseColor("#94A3B8"))
+        }
+    }
+
+    private fun updateEvalModeButtons() {
+        styleSegmented(binding.btnEvalGross, selectedEvaluateOn != "net")
+        styleSegmented(binding.btnEvalNet, selectedEvaluateOn == "net")
+    }
+
+    private fun updateClickerToggleButton() {
+        if (selectedClickerEnabled) {
+            binding.btnToggleClicker.text = "Ativado"
+            binding.btnToggleClicker.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+            binding.btnToggleClicker.setTextColor(Color.WHITE)
+        } else {
+            binding.btnToggleClicker.text = "Desativado"
+            binding.btnToggleClicker.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            binding.btnToggleClicker.setTextColor(Color.parseColor("#E2E8F0"))
+        }
+    }
+
+    private fun updateClickerTargetButtons() {
+        styleChoiceChip(binding.btnTargetUber, selectedClickerTargetPkg == DriverSettings.PACKAGE_UBER)
+        styleChoiceChip(binding.btnTarget99, DriverSettings.is99Package(selectedClickerTargetPkg))
+        styleChoiceChip(binding.btnTargetInDrive, selectedClickerTargetPkg == DriverSettings.PACKAGE_INDRIVE)
+    }
+
+    private fun updateClickerModeButtons() {
+        styleChoiceChip(binding.btnModeTap, selectedClickerMode == ClickerMode.TAP)
+        styleChoiceChip(binding.btnModeSwipe, selectedClickerMode == ClickerMode.SWIPE_DOWN)
+        styleChoiceChip(binding.btnModeAlternate, selectedClickerMode == ClickerMode.ALTERNATE)
+    }
+
+    private fun updateHistoryFilterButtons() {
+        styleSegmented(binding.btnFilterAppAll, historyAppFilter == "ALL")
+        styleSegmented(binding.btnFilterAppUber, historyAppFilter == "Uber")
+        styleSegmented(binding.btnFilterApp99, historyAppFilter == "99")
+        styleSegmented(binding.btnFilterAppInDrive, historyAppFilter == "InDrive")
+
+        styleSegmented(binding.btnFilterDecAll, historyDecisionFilter == "ALL")
+        styleSegmented(binding.btnFilterDecAccepted, historyDecisionFilter == "ACCEPTED")
+        styleSegmented(binding.btnFilterDecRejected, historyDecisionFilter == "REJECTED")
     }
 
     private fun showAboutDialog() {
@@ -158,10 +359,10 @@ class MainActivity : AppCompatActivity() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT
         )
-        dialog.findViewById<android.view.View>(R.id.zoomRoot).setOnClickListener {
+        dialog.findViewById<View>(R.id.zoomRoot).setOnClickListener {
             dialog.dismiss()
         }
-        dialog.findViewById<android.view.View>(R.id.tvCloseLargeLogo).setOnClickListener {
+        dialog.findViewById<View>(R.id.tvCloseLargeLogo).setOnClickListener {
             dialog.dismiss()
         }
         dialog.show()
@@ -231,7 +432,7 @@ class MainActivity : AppCompatActivity() {
         val ptBr = Locale("pt", "BR")
 
         fun updateDayButtons() {
-            val activeBg = ColorStateList.valueOf(Color.parseColor("#EA580C"))
+            val activeBg = ColorStateList.valueOf(Color.parseColor("#059669"))
             val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1E293B"))
             val activeText = Color.parseColor("#FFFFFF")
             val inactiveText = Color.parseColor("#CBD5E1")
@@ -275,7 +476,7 @@ class MainActivity : AppCompatActivity() {
             step3.visibility = if (currentStep == 3) View.VISIBLE else View.GONE
 
             tvStepLabel.text = "Passo $currentStep de 3"
-            val activeBar = Color.parseColor("#EA580C")
+            val activeBar = Color.parseColor("#059669")
             val inactiveBar = Color.parseColor("#334155")
             bar1.setBackgroundColor(if (currentStep >= 1) activeBar else inactiveBar)
             bar2.setBackgroundColor(if (currentStep >= 2) activeBar else inactiveBar)
@@ -285,10 +486,10 @@ class MainActivity : AppCompatActivity() {
             if (currentStep == 3) {
                 updateSuggestionPreview()
                 btnNext.text = "Aplicar filtros"
-                btnNext.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#16A34A"))
+                btnNext.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
             } else {
                 btnNext.text = "Continuar"
-                btnNext.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#EA580C"))
+                btnNext.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
             }
         }
 
@@ -347,10 +548,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 3 -> {
                     val s = lastSuggested ?: return@setOnClickListener
-                    binding.etMinPerKm.setText(String.format(Locale.US, "%.2f", s.greenPerKm))
-                    binding.etMinPerKmYellow.setText(String.format(Locale.US, "%.2f", s.redPerKm))
-                    binding.etMinPerHour.setText(String.format(Locale.US, "%.0f", s.greenPerHour))
-                    binding.etMinPerHourYellow.setText(String.format(Locale.US, "%.0f", s.redPerHour))
+                    binding.etMinPerKm.setText(formatCompactDecimal(s.greenPerKm))
+                    binding.etMinPerKmYellow.setText(formatCompactDecimal(s.redPerKm))
+                    binding.etMinPerHour.setText(formatCompactDecimal(s.greenPerHour))
+                    binding.etMinPerHourYellow.setText(formatCompactDecimal(s.redPerHour))
                     val updated = collectSettingsFromUi()
                     RideStorage.saveSettings(this, updated)
                     refreshHistoryAndHeatmap()
@@ -524,58 +725,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupTabs() {
-        val btnGanhos = binding.tabGanhos
-        val btnClicador = binding.tabClicador
-        val btnHistorico = binding.tabHistorico
-
-        val scrollGanhos = binding.scrollTabGanhos
-        val scrollClicador = binding.scrollTabClicador
-        val scrollHistorico = binding.scrollTabHistorico
+        fun styleNavItem(icon: ImageView, label: TextView, active: Boolean) {
+            val color = Color.parseColor(if (active) "#34D399" else "#94A3B8")
+            ImageViewCompat.setImageTintList(icon, ColorStateList.valueOf(color))
+            label.setTextColor(color)
+        }
 
         fun selectTab(tab: Int) {
             activeTab = tab
-            val activeBg = ColorStateList.valueOf(Color.parseColor("#2563EB"))
-            val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1F2937"))
-            val activeText = Color.parseColor("#FFFFFF")
-            val inactiveText = Color.parseColor("#94A3B8")
 
-            btnGanhos.backgroundTintList = if (tab == 1) activeBg else inactiveBg
-            btnGanhos.setTextColor(if (tab == 1) activeText else inactiveText)
-            scrollGanhos.visibility = if (tab == 1) View.VISIBLE else View.GONE
+            binding.scrollTabGanhos.visibility = if (tab == 1) View.VISIBLE else View.GONE
+            binding.scrollTabClicador.visibility = if (tab == 2) View.VISIBLE else View.GONE
+            binding.scrollTabHistorico.visibility = if (tab == 3) View.VISIBLE else View.GONE
+            binding.scrollTabCalor.visibility = if (tab == 4) View.VISIBLE else View.GONE
 
-            btnClicador.backgroundTintList = if (tab == 2) activeBg else inactiveBg
-            btnClicador.setTextColor(if (tab == 2) activeText else inactiveText)
-            scrollClicador.visibility = if (tab == 2) View.VISIBLE else View.GONE
+            styleNavItem(binding.ivNavGanhos, binding.tvNavGanhos, tab == 1)
+            styleNavItem(binding.ivNavClicador, binding.tvNavClicador, tab == 2)
+            styleNavItem(binding.ivNavHistorico, binding.tvNavHistorico, tab == 3)
+            styleNavItem(binding.ivNavCalor, binding.tvNavCalor, tab == 4)
 
-            btnHistorico.backgroundTintList = if (tab == 3) activeBg else inactiveBg
-            btnHistorico.setTextColor(if (tab == 3) activeText else inactiveText)
-            scrollHistorico.visibility = if (tab == 3) View.VISIBLE else View.GONE
-            if (tab == 3) {
+            if (tab == 3 && historyDirty) {
+                renderHistoryCards(cachedCards)
+            }
+            if (tab == 4) {
                 binding.hexHeatmapView.ensureInitialized()
                 binding.hexHeatmapView.onResume()
-                if (tab3Dirty) {
-                    renderHistoryCardsAndHeatmap(cachedCards)
+                if (heatmapDirty) {
+                    renderHeatmapSection(cachedCards)
                 }
                 binding.hexHeatmapView.post { binding.hexHeatmapView.centerOnDriverOrZones() }
             }
         }
 
-        btnGanhos.setOnClickListener { selectTab(1) }
-        btnClicador.setOnClickListener { selectTab(2) }
-        btnHistorico.setOnClickListener { selectTab(3) }
+        binding.navGanhos.setOnClickListener { selectTab(1) }
+        binding.navClicador.setOnClickListener { selectTab(2) }
+        binding.navHistorico.setOnClickListener { selectTab(3) }
+        binding.navCalor.setOnClickListener { selectTab(4) }
 
         selectTab(1)
     }
 
     private fun setupSpinners() {
-        val targetApps = listOf("InDrive (Tela Direita)", "99 Motorista", "Uber Driver")
-        binding.spinnerTargetApp.adapter =
-            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, targetApps)
-
-        val modes = listOf("Alternado (Clique + Arraste ↓)", "Somente Clique Fixo", "Somente Arraste ↓")
-        binding.spinnerClickerMode.adapter =
-            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modes)
-
         val positions = listOf("Lado esquerdo", "Centro", "Lado direito")
         binding.spinnerPopupPosition.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, positions)
@@ -611,6 +801,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadCurrentSettings() {
         val s = RideStorage.loadSettings(this)
+        selectedEvaluateOn = if (s.evaluateOn == "net") "net" else "gross"
         binding.etMinPerKm.setText(formatCompactDecimal(s.minPerKmGreen))
         binding.etMinPerKmYellow.setText(formatCompactDecimal(s.minPerKmYellow))
         binding.etMinPerHour.setText(formatCompactDecimal(s.minPerHourGreen))
@@ -618,29 +809,31 @@ class MainActivity : AppCompatActivity() {
         binding.etFuelPrice.setText(formatCompactDecimal(s.fuelPricePerLiter))
         binding.etConsumptionKmL.setText(formatCompactDecimal(s.consumptionKmPerLiter))
         binding.etMaintenancePerKm.setText(formatCompactDecimal(s.maintenancePerKm))
+        updateEvalModeButtons()
         updateComputedCostPerKmLabel()
-        binding.etIntervalSec.setText(s.intervalSec.toString())
-        binding.etPauseSec.setText(s.pauseOnRideSec.toString())
-        binding.switchClickerEnabled.isChecked = s.clickerEnabled
+
+        selectedClickerEnabled = s.clickerEnabled
+        selectedClickerTargetPkg = s.clickerTargetPackage
+        selectedClickerMode = s.clickerMode
+        selectedIntervalSec = s.intervalSec.coerceIn(1, 20)
+        selectedPauseSec = s.pauseOnRideSec.coerceIn(5, 30)
+
+        binding.seekIntervalSec.progress = (selectedIntervalSec - 1).coerceIn(0, 19)
+        binding.tvIntervalSecValue.text = "${selectedIntervalSec}s"
+        binding.seekPauseSec.progress = (selectedPauseSec - 5).coerceIn(0, 25)
+        binding.tvPauseSecValue.text = "${selectedPauseSec}s"
+        binding.tvClickerSubtitle.text = "Pausa automática de ${selectedPauseSec}s sempre que uma corrida aparecer."
+
+        updateClickerToggleButton()
+        updateClickerTargetButtons()
+        updateClickerModeButtons()
+        updateHistoryFilterButtons()
+
         binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
         binding.switchPushHeadsUpEnabled.isChecked = s.pushHeadsUpEnabled
         binding.cbReadUber.isChecked = s.readUberEnabled
         binding.cbRead99.isChecked = s.read99Enabled
         binding.cbReadInDrive.isChecked = s.readInDriveEnabled
-
-        val appIdx = when {
-            s.clickerTargetPackage == DriverSettings.PACKAGE_INDRIVE -> 0
-            DriverSettings.is99Package(s.clickerTargetPackage) -> 1
-            else -> 2
-        }
-        binding.spinnerTargetApp.setSelection(appIdx)
-
-        val modeIdx = when (s.clickerMode) {
-            ClickerMode.ALTERNATE -> 0
-            ClickerMode.TAP -> 1
-            ClickerMode.SWIPE_DOWN -> 2
-        }
-        binding.spinnerClickerMode.setSelection(modeIdx)
 
         val posIdx = when (s.popupPosition) {
             PopupPosition.LEFT -> 0
@@ -652,16 +845,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun collectSettingsFromUi(): DriverSettings {
         val current = RideStorage.loadSettings(this)
-        val pkg = when (binding.spinnerTargetApp.selectedItemPosition) {
-            0 -> DriverSettings.PACKAGE_INDRIVE
-            1 -> DriverSettings.PACKAGE_99
-            else -> DriverSettings.PACKAGE_UBER
-        }
-        val mode = when (binding.spinnerClickerMode.selectedItemPosition) {
-            1 -> ClickerMode.TAP
-            2 -> ClickerMode.SWIPE_DOWN
-            else -> ClickerMode.ALTERNATE
-        }
         val pos = when (binding.spinnerPopupPosition.selectedItemPosition) {
             1 -> PopupPosition.CENTER
             2 -> PopupPosition.RIGHT
@@ -685,24 +868,19 @@ class MainActivity : AppCompatActivity() {
             fuelPricePerLiter = fuelPrice,
             consumptionKmPerLiter = consumption,
             maintenancePerKm = maintenance,
-            intervalSec = (binding.etIntervalSec.text.toString().toIntOrNull() ?: 3).coerceIn(1, 20),
-            pauseOnRideSec = (binding.etPauseSec.text.toString().toIntOrNull() ?: 10).coerceIn(5, 30),
-            clickerEnabled = binding.switchClickerEnabled.isChecked,
-            clickerTargetPackage = pkg,
-            clickerMode = mode,
+            intervalSec = selectedIntervalSec.coerceIn(1, 20),
+            pauseOnRideSec = selectedPauseSec.coerceIn(5, 30),
+            clickerEnabled = selectedClickerEnabled,
+            clickerTargetPackage = selectedClickerTargetPkg,
+            clickerMode = selectedClickerMode,
             popupPosition = pos,
             voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked,
             pushHeadsUpEnabled = binding.switchPushHeadsUpEnabled.isChecked,
             readUberEnabled = binding.cbReadUber.isChecked,
             read99Enabled = binding.cbRead99.isChecked,
-            readInDriveEnabled = binding.cbReadInDrive.isChecked
+            readInDriveEnabled = binding.cbReadInDrive.isChecked,
+            evaluateOn = if (selectedEvaluateOn == "net") "net" else "gross"
         )
-    }
-
-    private fun saveSettingsFromUi() {
-        val updated = collectSettingsFromUi()
-        RideStorage.saveSettings(this, updated)
-        Toast.makeText(this, "Configurações do Giro Certo salvas", Toast.LENGTH_SHORT).show()
     }
 
     override fun onDestroy() {
@@ -772,7 +950,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateBankModeButtons() {
         val active = isAccessibilityEnabled()
-        val headerBg = ColorStateList.valueOf(Color.parseColor(if (active) "#D97706" else "#059669"))
+        // Matches preview header button: Rose (#E11D48) when active/running, Emerald (#059669) to activate
+        val headerBg = ColorStateList.valueOf(Color.parseColor(if (active) "#E11D48" else "#059669"))
         binding.btnBankMode.backgroundTintList = headerBg
         binding.btnBankMode.text = if (active) "Banco" else "Ativar"
 
@@ -849,140 +1028,164 @@ class MainActivity : AppCompatActivity() {
         val cards = RideStorage.loadCards(this)
         cachedCards = cards
         renderSummaryKpis(cards)
-        tab3Dirty = true
+        historyDirty = true
+        heatmapDirty = true
         if (activeTab == 3) {
-            renderHistoryCardsAndHeatmap(cards)
+            renderHistoryCards(cards)
+        } else if (activeTab == 4) {
+            renderHeatmapSection(cards)
         }
     }
 
-    private fun renderHistoryCardsAndHeatmap(cards: List<SavedRideCard>) {
-        tab3Dirty = false
+    private fun renderHistoryCards(cards: List<SavedRideCard>) {
+        historyDirty = false
+        val filtered = cards.filter { c ->
+            val appMatch = historyAppFilter == "ALL" || c.offer.appName.equals(historyAppFilter, ignoreCase = true)
+            val decMatch = historyDecisionFilter == "ALL" || c.decision == historyDecisionFilter
+            appMatch && decMatch
+        }
+
+        val countWord = if (filtered.size == 1) "cartão registrado" else "cartões registrados"
+        binding.tvHistoryCountSubtitle.text = "${filtered.size} $countWord com endereço, nota e lucro líquido"
+
         val container = binding.llSavedCardsContainer
         container.removeAllViews()
 
-        if (cards.isEmpty()) {
+        if (filtered.isEmpty()) {
             binding.tvSavedCardsEmpty.visibility = View.VISIBLE
-        } else {
-            binding.tvSavedCardsEmpty.visibility = View.GONE
-            val dateFmt = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
-            cards.take(30).forEach { c ->
-                val itemView = layoutInflater.inflate(R.layout.item_saved_ride_card, container, false)
-                val verdictBar = itemView.findViewById<View>(R.id.viewCardVerdictBar)
-                val tvHeader = itemView.findViewById<TextView>(R.id.tvCardHeader)
-                val tvRating = itemView.findViewById<TextView>(R.id.tvCardRating)
-                val tvMetrics = itemView.findViewById<TextView>(R.id.tvCardMetrics)
-                val tvStatus = itemView.findViewById<TextView>(R.id.tvCardStatus)
-                val tvOriginLabel = itemView.findViewById<TextView>(R.id.tvCardOriginLabel)
-                val tvOrigin = itemView.findViewById<TextView>(R.id.tvCardOrigin)
-                val tvDestLabel = itemView.findViewById<TextView>(R.id.tvCardDestLabel)
-                val tvDest = itemView.findViewById<TextView>(R.id.tvCardDest)
-                val btnMapOrigin = itemView.findViewById<ImageButton>(R.id.btnMapOrigin)
-                val btnMapDest = itemView.findViewById<ImageButton>(R.id.btnMapDest)
-                val btnToggleAccepted = itemView.findViewById<Button>(R.id.btnToggleAccepted)
-                val btnMapRoute = itemView.findViewById<Button>(R.id.btnMapRoute)
-                val btnDeleteCard = itemView.findViewById<Button>(R.id.btnDeleteCard)
-
-                val barColor = when (c.calc.verdict) {
-                    RideVerdict.GREEN -> Color.parseColor("#16A34A")
-                    RideVerdict.YELLOW -> Color.parseColor("#D97706")
-                    RideVerdict.RED -> Color.parseColor("#DC2626")
-                }
-                verdictBar.setBackgroundColor(barColor)
-
-                val whenStr = dateFmt.format(Date(c.offer.timestamp))
-                tvHeader.text = "${c.offer.appName} · ${c.offer.category} · $whenStr"
-                tvRating.text = "★ ${c.offer.passengerRating}"
-                tvMetrics.text =
-                    "${RideCalculator.formatBRL(c.offer.fareBRL)} · " +
-                        "${RideCalculator.formatBRL(c.calc.grossPerKm)}/km · " +
-                        "${RideCalculator.formatBRL(c.calc.grossPerHour)}/h · " +
-                        "Líq. ${RideCalculator.formatBRL(c.calc.netProfitBRL)}"
-
-                val isAccepted = c.decision == "ACCEPTED"
-                when (c.decision) {
-                    "ACCEPTED" -> {
-                        tvStatus.text = "● ACEITA · contabilizada no mapa de calor"
-                        tvStatus.setTextColor(Color.parseColor("#4ADE80"))
-                        btnToggleAccepted.text = "Aceita ✓"
-                        btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#166534"))
-                        btnToggleAccepted.setTextColor(Color.parseColor("#DCFCE7"))
-                    }
-                    "REJECTED" -> {
-                        tvStatus.text = "● RECUSADA · fora do mapa de calor"
-                        tvStatus.setTextColor(Color.parseColor("#F87171"))
-                        btnToggleAccepted.text = "Aceitei"
-                        btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
-                        btnToggleAccepted.setTextColor(Color.parseColor("#86EFAC"))
-                    }
-                    else -> {
-                        tvStatus.text = "● RECEBIDA · fora do mapa de calor"
-                        tvStatus.setTextColor(Color.parseColor("#94A3B8"))
-                        btnToggleAccepted.text = "Aceitei"
-                        btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#14532D"))
-                        btnToggleAccepted.setTextColor(Color.parseColor("#86EFAC"))
-                    }
-                }
-
-                btnToggleAccepted.setOnClickListener {
-                    val nextDecision = if (isAccepted) "DETECTED" else "ACCEPTED"
-                    RideStorage.updateCardDecision(this, c.offer.id, nextDecision)
-                    refreshHistoryAndHeatmap()
-                    val msg = if (nextDecision == "ACCEPTED") {
-                        "Corrida marcada como aceita no Mapa de Calor"
-                    } else {
-                        "Corrida removida do Mapa de Calor"
-                    }
-                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                }
-
-                tvOriginLabel.text = String.format(
-                    Locale("pt", "BR"),
-                    "Partida (Busca: %d min · %.1f km)",
-                    c.offer.pickupTimeMin,
-                    c.offer.pickupDistanceKm
-                )
-                tvOrigin.text = c.offer.originAddress
-
-                tvDestLabel.text = String.format(
-                    Locale("pt", "BR"),
-                    "Destino (Viagem: %d min · %.1f km)",
-                    c.offer.tripTimeMin,
-                    c.offer.tripDistanceKm
-                )
-                tvDest.text = c.offer.destinationAddress
-
-                val originOk = isLocatableAddress(c.offer.originAddress)
-                val destOk = isLocatableAddress(c.offer.destinationAddress)
-
-                btnMapOrigin.visibility = if (originOk) View.VISIBLE else View.GONE
-                btnMapOrigin.setOnClickListener { openAddressInMaps(c.offer.originAddress) }
-
-                btnMapDest.visibility = if (destOk) View.VISIBLE else View.GONE
-                btnMapDest.setOnClickListener { openAddressInMaps(c.offer.destinationAddress) }
-
-                btnMapRoute.visibility = if (originOk && destOk) View.VISIBLE else View.GONE
-                btnMapRoute.setOnClickListener {
-                    openRouteInMaps(c.offer.originAddress, c.offer.destinationAddress)
-                }
-
-                btnDeleteCard.setOnClickListener {
-                    AlertDialog.Builder(this)
-                        .setTitle("Excluir corrida")
-                        .setMessage("Deseja remover esta corrida do histórico?")
-                        .setPositiveButton("Excluir") { _, _ ->
-                            RideStorage.deleteCard(this, c.offer.id)
-                            refreshHistoryAndHeatmap()
-                            Toast.makeText(this, "Corrida excluída", Toast.LENGTH_SHORT).show()
-                        }
-                        .setNegativeButton("Cancelar", null)
-                        .show()
-                }
-
-                container.addView(itemView)
-            }
+            return
         }
+        binding.tvSavedCardsEmpty.visibility = View.GONE
 
-        renderHeatmapSection(cards)
+        val dateFmt = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
+        filtered.take(40).forEach { c ->
+            val itemView = layoutInflater.inflate(R.layout.item_saved_ride_card, container, false)
+            val root = itemView.findViewById<LinearLayout>(R.id.cardRootContainer)
+            val tvHeader = itemView.findViewById<TextView>(R.id.tvCardHeader)
+            val tvRating = itemView.findViewById<TextView>(R.id.tvCardRating)
+            val tvStatus = itemView.findViewById<TextView>(R.id.tvCardStatus)
+            val tvFare = itemView.findViewById<TextView>(R.id.tvCardFare)
+            val tvPerKm = itemView.findViewById<TextView>(R.id.tvCardPerKm)
+            val tvPerHour = itemView.findViewById<TextView>(R.id.tvCardPerHour)
+            val tvNetProfit = itemView.findViewById<TextView>(R.id.tvCardNetProfit)
+            val tvOriginLabel = itemView.findViewById<TextView>(R.id.tvCardOriginLabel)
+            val tvOrigin = itemView.findViewById<TextView>(R.id.tvCardOrigin)
+            val tvPickupMeta = itemView.findViewById<TextView>(R.id.tvCardPickupMeta)
+            val tvDestLabel = itemView.findViewById<TextView>(R.id.tvCardDestLabel)
+            val tvDest = itemView.findViewById<TextView>(R.id.tvCardDest)
+            val tvTripMeta = itemView.findViewById<TextView>(R.id.tvCardTripMeta)
+            val btnMapOrigin = itemView.findViewById<ImageButton>(R.id.btnMapOrigin)
+            val btnMapDest = itemView.findViewById<ImageButton>(R.id.btnMapDest)
+            val btnToggleAccepted = itemView.findViewById<Button>(R.id.btnToggleAccepted)
+            val btnMapRoute = itemView.findViewById<Button>(R.id.btnMapRoute)
+            val btnDeleteCard = itemView.findViewById<Button>(R.id.btnDeleteCard)
+
+            when (c.calc.verdict) {
+                RideVerdict.GREEN -> {
+                    root.setBackgroundResource(R.drawable.bg_ride_card_green)
+                    tvStatus.setTextColor(Color.parseColor("#34D399"))
+                }
+                RideVerdict.YELLOW -> {
+                    root.setBackgroundResource(R.drawable.bg_ride_card_yellow)
+                    tvStatus.setTextColor(Color.parseColor("#FBBF24"))
+                }
+                RideVerdict.RED -> {
+                    root.setBackgroundResource(R.drawable.bg_ride_card_red)
+                    tvStatus.setTextColor(Color.parseColor("#FB7185"))
+                }
+            }
+
+            val whenStr = dateFmt.format(Date(c.offer.timestamp))
+            tvHeader.text = "${c.offer.appName} · ${c.offer.category} · $whenStr"
+            tvRating.text = "★ ${c.offer.passengerRating}"
+
+            val decisionLabel = when (c.decision) {
+                "ACCEPTED" -> "Aceita · no mapa de calor"
+                "REJECTED" -> "Recusada"
+                else -> "Salva pelo leitor"
+            }
+            tvStatus.text = "${c.calc.verdictLabel} · $decisionLabel"
+
+            tvFare.text = RideCalculator.formatBRL(c.offer.fareBRL)
+            tvPerKm.text = "${RideCalculator.formatBRL(c.calc.grossPerKm)}/km"
+            tvPerHour.text = "${RideCalculator.formatBRL(c.calc.grossPerHour)}/h"
+            tvNetProfit.text = RideCalculator.formatBRL(c.calc.netProfitBRL)
+            tvNetProfit.setTextColor(
+                Color.parseColor(if (c.calc.netProfitBRL >= 0) "#34D399" else "#FB7185")
+            )
+
+            val isAccepted = c.decision == "ACCEPTED"
+            if (isAccepted) {
+                btnToggleAccepted.text = "Aceita ✓"
+                btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#047857"))
+                btnToggleAccepted.setTextColor(Color.parseColor("#ECFDF5"))
+            } else {
+                btnToggleAccepted.text = "Aceitei"
+                btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+                btnToggleAccepted.setTextColor(Color.WHITE)
+            }
+
+            btnToggleAccepted.setOnClickListener {
+                val nextDecision = if (isAccepted) "DETECTED" else "ACCEPTED"
+                RideStorage.updateCardDecision(this, c.offer.id, nextDecision)
+                refreshHistoryAndHeatmap()
+                val msg = if (nextDecision == "ACCEPTED") {
+                    "Corrida marcada como aceita no Mapa de Calor"
+                } else {
+                    "Corrida removida do Mapa de Calor"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+
+            val originRegion = RideCalculator.extractRegion(c.offer.originAddress)
+            tvOriginLabel.text = "Partida · $originRegion"
+            tvOrigin.text = c.offer.originAddress
+            tvPickupMeta.text = String.format(
+                Locale("pt", "BR"),
+                "Busca: %d min (%.1f km)",
+                c.offer.pickupTimeMin,
+                c.offer.pickupDistanceKm
+            )
+
+            val destRegion = RideCalculator.extractRegion(c.offer.destinationAddress)
+            tvDestLabel.text = "Destino · $destRegion"
+            tvDest.text = c.offer.destinationAddress
+            tvTripMeta.text = String.format(
+                Locale("pt", "BR"),
+                "Corrida: %d min (%.1f km)",
+                c.offer.tripTimeMin,
+                c.offer.tripDistanceKm
+            )
+
+            val originOk = isLocatableAddress(c.offer.originAddress)
+            val destOk = isLocatableAddress(c.offer.destinationAddress)
+
+            btnMapOrigin.visibility = if (originOk) View.VISIBLE else View.GONE
+            btnMapOrigin.setOnClickListener { openAddressInMaps(c.offer.originAddress) }
+
+            btnMapDest.visibility = if (destOk) View.VISIBLE else View.GONE
+            btnMapDest.setOnClickListener { openAddressInMaps(c.offer.destinationAddress) }
+
+            btnMapRoute.visibility = if (originOk && destOk) View.VISIBLE else View.GONE
+            btnMapRoute.setOnClickListener {
+                openRouteInMaps(c.offer.originAddress, c.offer.destinationAddress)
+            }
+
+            btnDeleteCard.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("Excluir corrida")
+                    .setMessage("Deseja remover esta corrida do histórico?")
+                    .setPositiveButton("Excluir") { _, _ ->
+                        RideStorage.deleteCard(this, c.offer.id)
+                        refreshHistoryAndHeatmap()
+                        Toast.makeText(this, "Corrida excluída", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+
+            container.addView(itemView)
+        }
     }
 
     private fun renderSummaryKpis(cards: List<SavedRideCard>) {
@@ -1008,6 +1211,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderHeatmapSection(cards: List<SavedRideCard> = cachedCards) {
+        heatmapDirty = false
         val hours = RideStorage.getAcceptedHoursFromCards(cards)
         if (selectedHeatmapHour != null && selectedHeatmapHour !in hours) {
             selectedHeatmapHour = null
@@ -1016,8 +1220,8 @@ class MainActivity : AppCompatActivity() {
         val chipsContainer = binding.llHeatmapHourChips
         chipsContainer.removeAllViews()
         val density = resources.displayMetrics.density
-        val activeBg = ColorStateList.valueOf(Color.parseColor("#DC2626"))
-        val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1F2937"))
+        val activeBg = ColorStateList.valueOf(Color.parseColor("#059669"))
+        val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1E293B"))
 
         fun addChip(label: String, hourValue: Int?) {
             val isSelected = selectedHeatmapHour == hourValue
@@ -1037,8 +1241,8 @@ class MainActivity : AppCompatActivity() {
                     renderHeatmapSection(cachedCards)
                 }
             }
-            val lp = android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 (34 * density).toInt()
             ).apply {
                 marginEnd = (6 * density).toInt()

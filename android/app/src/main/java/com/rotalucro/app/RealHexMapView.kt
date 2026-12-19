@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
@@ -22,10 +24,9 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
@@ -98,12 +99,13 @@ class RealHexMapView @JvmOverloads constructor(
             configureOsmdroid(context)
 
             val mv = MapView(context).apply {
-                setTileSource(createCartoDarkTileSource())
+                setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 isTilesScaledToDpi = true
                 minZoomLevel = 10.0
                 maxZoomLevel = 19.0
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
+                overlayManager.tilesOverlay.setColorFilter(createDarkMapColorFilter())
                 controller.setZoom(14.5)
                 controller.setCenter(getDriverLocationGeoPoint() ?: defaultCityCenter)
             }
@@ -179,7 +181,7 @@ class RealHexMapView @JvmOverloads constructor(
             )
 
             val attribution = TextView(context).apply {
-                text = "© OpenStreetMap · CARTO"
+                text = "© OpenStreetMap"
                 textSize = 9f
                 setTextColor(Color.parseColor("#94A3B8"))
                 setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())
@@ -212,34 +214,24 @@ class RealHexMapView @JvmOverloads constructor(
 
     private fun configureOsmdroid(ctx: Context) {
         val cfg = Configuration.getInstance()
-        cfg.userAgentValue = ctx.packageName
+        cfg.userAgentValue = "GiroCertoGKD/1.2 (${ctx.packageName}; Android)"
         val baseDir = File(ctx.cacheDir, "osmdroid").apply { mkdirs() }
         val tileDir = File(baseDir, "tiles").apply { mkdirs() }
         cfg.osmdroidBasePath = baseDir
         cfg.osmdroidTileCache = tileDir
     }
 
-    private fun createCartoDarkTileSource(): OnlineTileSourceBase {
-        return object : OnlineTileSourceBase(
-            "CartoDarkMatter",
-            1,
-            19,
-            256,
-            ".png",
-            arrayOf(
-                "https://a.basemaps.cartocdn.com/dark_all/",
-                "https://b.basemaps.cartocdn.com/dark_all/",
-                "https://c.basemaps.cartocdn.com/dark_all/",
-                "https://d.basemaps.cartocdn.com/dark_all/"
+    private fun createDarkMapColorFilter(): ColorMatrixColorFilter {
+        // Inverte e suaviza tiles OpenStreetMap para tema escuro estilo Uber (zero API key!)
+        val matrix = ColorMatrix(
+            floatArrayOf(
+                -0.88f, 0f, 0f, 0f, 232f,
+                0f, -0.86f, 0f, 0f, 236f,
+                0f, 0f, -0.80f, 0f, 245f,
+                0f, 0f, 0f, 1f, 0f
             )
-        ) {
-            override fun getTileURLString(pMapTileIndex: Long): String {
-                return baseUrl +
-                    MapTileIndex.getZoom(pMapTileIndex) + "/" +
-                    MapTileIndex.getX(pMapTileIndex) + "/" +
-                    MapTileIndex.getY(pMapTileIndex) + mImageFilenameEnding
-            }
-        }
+        )
+        return ColorMatrixColorFilter(matrix)
     }
 
     private fun getDriverLocationGeoPoint(): GeoPoint? {
@@ -474,10 +466,7 @@ class RealHexMapView @JvmOverloads constructor(
                 labelMarkers.add(labelMarker)
             }
 
-            for (m in labelMarkers) {
-                mv.overlays.add(m)
-            }
-
+            // Desenha o ponto azul do motorista ANTES dos rótulos para não cobrir o "%" dos hexágonos
             if (driverPoint != null) {
                 val driverMarker = Marker(mv).apply {
                     position = driverPoint
@@ -486,6 +475,10 @@ class RealHexMapView @JvmOverloads constructor(
                     infoWindow = null
                 }
                 mv.overlays.add(driverMarker)
+            }
+
+            for (m in labelMarkers) {
+                mv.overlays.add(m)
             }
 
             mv.invalidate()

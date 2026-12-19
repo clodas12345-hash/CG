@@ -133,7 +133,7 @@ class FloatingOverlayManager(private val context: Context) {
             tvPerKm.text = String.format(ptBr, "%.2f", calc.grossPerKm)
             tvPerHour.text = String.format(ptBr, "%.2f", calc.grossPerHour)
             tvPerMin.text = String.format(ptBr, "%.2f", calc.grossPerMin)
-            tvNet.text = String.format(ptBr, "Líq %.0f", calc.netProfitBRL)
+            tvNet.text = String.format(ptBr, "Líq %.2f", calc.netProfitBRL)
             tvNet.setTextColor(
                 if (calc.netProfitBRL >= 0) Color.parseColor("#DCFCE7") else Color.parseColor("#FEE2E2")
             )
