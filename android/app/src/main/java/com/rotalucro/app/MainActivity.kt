@@ -78,6 +78,8 @@ class MainActivity : AppCompatActivity() {
         refreshHistoryAndHeatmap()
         voiceSpeaker = RideVoiceSpeaker(this)
 
+        setupTabs()
+
         binding.ivHeaderLogo.setOnClickListener {
             showLargeLogoDialog()
         }
@@ -90,8 +92,16 @@ class MainActivity : AppCompatActivity() {
             showDeviceSettingsDialog()
         }
 
-        binding.btnSaveConfig.setOnClickListener {
-            saveSettingsFromUi()
+        binding.btnSaveConfigGanhos.setOnClickListener {
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            Toast.makeText(this, "Metas de ganhos salvas com sucesso", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnSaveConfigClicador.setOnClickListener {
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            Toast.makeText(this, "Configurações do clicador salvas com sucesso", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -279,6 +289,41 @@ class MainActivity : AppCompatActivity() {
     private fun isBatteryUnrestricted(): Boolean {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun setupTabs() {
+        val btnGanhos = binding.tabGanhos
+        val btnClicador = binding.tabClicador
+        val btnHistorico = binding.tabHistorico
+
+        val scrollGanhos = binding.scrollTabGanhos
+        val scrollClicador = binding.scrollTabClicador
+        val scrollHistorico = binding.scrollTabHistorico
+
+        fun selectTab(tab: Int) {
+            val activeBg = Color.parseColor("#2563EB")
+            val inactiveBg = Color.parseColor("#374151")
+            val activeText = Color.parseColor("#FFFFFF")
+            val inactiveText = Color.parseColor("#CBD5E1")
+
+            btnGanhos.setBackgroundColor(if (tab == 1) activeBg else inactiveBg)
+            btnGanhos.setTextColor(if (tab == 1) activeText else inactiveText)
+            scrollGanhos.visibility = if (tab == 1) View.VISIBLE else View.GONE
+
+            btnClicador.setBackgroundColor(if (tab == 2) activeBg else inactiveBg)
+            btnClicador.setTextColor(if (tab == 2) activeText else inactiveText)
+            scrollClicador.visibility = if (tab == 2) View.VISIBLE else View.GONE
+
+            btnHistorico.setBackgroundColor(if (tab == 3) activeBg else inactiveBg)
+            btnHistorico.setTextColor(if (tab == 3) activeText else inactiveText)
+            scrollHistorico.visibility = if (tab == 3) View.VISIBLE else View.GONE
+        }
+
+        btnGanhos.setOnClickListener { selectTab(1) }
+        btnClicador.setOnClickListener { selectTab(2) }
+        btnHistorico.setOnClickListener { selectTab(3) }
+
+        selectTab(1)
     }
 
     private fun setupSpinners() {

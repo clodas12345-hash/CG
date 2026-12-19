@@ -286,31 +286,12 @@ object RideParser {
         // 1) Primeiro tenta pares estruturados exatos (Uber e 99)
         val structuredPairs = extractTimeDistancePairs(lines)
 
-        // Verifica se há botão ou contexto típico de chamada ativa (Uber, 99 popup, 99 Solicitações, InDrive)
-        val hasOfferKeyword = structuredPairs.isNotEmpty() || lines.any { line ->
+        // Se houver valor em R$ e qualquer indicação de tempo ou km, considera oferta válida
+        val hasTimeOrDist = structuredPairs.isNotEmpty() || lines.any { line ->
             val l = line.lowercase()
-            l.contains("aceitar") ||
-                l.contains("recusar") ||
-                l.contains("selecionar") ||
-                l.contains("corresponder") ||
-                l.contains("ofertar") ||
-                l.contains("confirmar") ||
-                l.contains("tenho interesse") ||
-                l.contains("escolher") ||
-                l.contains("solicitações") ||
-                l.contains("solicitacoes") ||
-                l.contains("escolha uma") ||
-                l.contains("parada(s)") ||
-                l.contains("corridas") ||
-                l.contains("nova corrida") ||
-                l.contains("nova chamada") ||
-                l.contains("viagem longa") ||
-                l.contains("até o embarque") ||
-                l.contains("ate o embarque") ||
-                l.contains("min •") ||
-                l.contains("min (")
+            l.contains("min") || l.contains("km") || l.contains("minuto") || l.contains("embarque") || l.contains("destino")
         }
-        if (!hasOfferKeyword) return null
+        if (!hasTimeOrDist) return null
 
         val fareBRL = if (structuredPairs.size >= 4) {
             fareCandidates.first()
