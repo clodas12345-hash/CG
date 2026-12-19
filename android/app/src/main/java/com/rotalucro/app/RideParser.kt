@@ -205,7 +205,7 @@ object RideParser {
                 regex.findAll(line).forEach { m ->
                     val mins = parseDurationFromGroups(m.groupValues[1], m.groupValues[2], m.groupValues[3])
                     val km = parseDistanceKm(m.groupValues[4], m.groupValues[5])
-                    if (mins != null && km != null && km > 0.0 && mins > 0) {
+                    if (mins != null && km != null && km >= 0.0 && mins > 0) {
                         pairs.add(mins to km)
                     }
                 }
@@ -236,8 +236,10 @@ object RideParser {
 
     private fun extractCategory(packageName: String, lines: List<String>): String {
         val joined = lines.joinToString(" ").lowercase()
-        // Ordem importa: checar nomes compostos antes dos simples ("Pop Express" antes de "Pop")
+        // Ordem importa: checar nomes compostos antes dos simples
         return when {
+            joined.contains("priority") || joined.contains("prioritário") || joined.contains("prioritario") -> "Priority"
+            joined.contains("exclusivo") -> "Exclusivo"
             joined.contains("electric-pro") ||
                 joined.contains("electric pro") ||
                 joined.contains("eletric pro") ||
@@ -268,6 +270,16 @@ object RideParser {
     fun parseRideOffer(packageName: String, lines: List<String>): RideOffer? {
         if (lines.isEmpty()) return null
 
+        // Ignora se a tela for apenas o mapa de calor / mapa principal sem oferta ativa de corrida
+        val joinedAll = lines.joinToString(" ").lowercase()
+        if (joinedAll.contains("próxima viagem") || joinedAll.contains("proxima viagem") || joinedAll.contains("preço dinâmico mínimo")) {
+            val hasRealOffer = lines.any { line ->
+                val l = line.lowercase()
+                l.contains("aceitar") || l.contains("recusar") || l.contains("selecionar") || l.contains("min (") || l.contains(" min •")
+            }
+            if (!hasRealOffer) return null
+        }
+
         val fareCandidates = extractMainFares(lines)
         if (fareCandidates.isEmpty()) return null
 
@@ -276,32 +288,27 @@ object RideParser {
 
         // Verifica se há botão ou contexto típico de chamada ativa (Uber, 99 popup, 99 Solicitações, InDrive)
         val hasOfferKeyword = structuredPairs.isNotEmpty() || lines.any { line ->
-            line.contains("Aceitar", ignoreCase = true) ||
-                line.contains("Recusar", ignoreCase = true) ||
-                line.contains("Selecionar", ignoreCase = true) ||
-                line.contains("Corresponder", ignoreCase = true) ||
-                line.contains("Ofertar", ignoreCase = true) ||
-                line.contains("Confirmar", ignoreCase = true) ||
-                line.contains("Tenho interesse", ignoreCase = true) ||
-                line.contains("Escolher", ignoreCase = true) ||
-                line.contains("Solicitações", ignoreCase = true) ||
-                line.contains("Solicitacoes", ignoreCase = true) ||
-                line.contains("Escolha uma", ignoreCase = true) ||
-                line.contains("parada(s)", ignoreCase = true) ||
-                line.contains("corridas", ignoreCase = true) ||
-                line.contains("nova corrida", ignoreCase = true) ||
-                line.contains("nova chamada", ignoreCase = true) ||
-                line.contains("Viagem longa", ignoreCase = true) ||
-                line.contains("espera média", ignoreCase = true) ||
-                line.contains("espera media", ignoreCase = true) ||
-                line.contains("até o embarque", ignoreCase = true) ||
-                line.contains("ate o embarque", ignoreCase = true) ||
-                line.contains("pgto", ignoreCase = true) ||
-                line.contains("pix", ignoreCase = true) ||
-                line.contains("dinheiro", ignoreCase = true) ||
-                line.contains("cartão", ignoreCase = true) ||
-                line.contains("cartao", ignoreCase = true) ||
-                line.contains("min", ignoreCase = true)
+            val l = line.lowercase()
+            l.contains("aceitar") ||
+                l.contains("recusar") ||
+                l.contains("selecionar") ||
+                l.contains("corresponder") ||
+                l.contains("ofertar") ||
+                l.contains("confirmar") ||
+                l.contains("tenho interesse") ||
+                l.contains("escolher") ||
+                l.contains("solicitações") ||
+                l.contains("solicitacoes") ||
+                l.contains("escolha uma") ||
+                l.contains("parada(s)") ||
+                l.contains("corridas") ||
+                l.contains("nova corrida") ||
+                l.contains("nova chamada") ||
+                l.contains("viagem longa") ||
+                l.contains("até o embarque") ||
+                l.contains("ate o embarque") ||
+                l.contains("min •") ||
+                l.contains("min (")
         }
         if (!hasOfferKeyword) return null
 

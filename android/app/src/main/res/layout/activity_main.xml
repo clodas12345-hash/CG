@@ -123,6 +123,14 @@
             android:text="Ler corrida por voz (Aceitar / Analisar / Recusar no valor de...)"
             android:textColor="#E2E8F0" />
 
+        <CheckBox
+            android:id="@+id/switchPushHeadsUpEnabled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Exibir notificação flutuante do sistema (Push Heads-up)"
+            android:textColor="#E2E8F0" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

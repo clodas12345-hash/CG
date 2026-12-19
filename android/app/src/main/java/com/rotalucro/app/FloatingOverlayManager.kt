@@ -172,45 +172,12 @@ class FloatingOverlayManager(private val context: Context) {
                 y = windowBounds.top + (38 * density).toInt()
             }
 
-            // Arrastar move o cartão livremente; um toque rápido fecha imediatamente
-            var initialX = 0
-            var initialY = 0
-            var touchStartX = 0f
-            var touchStartY = 0f
-            var moved = false
-
+            // Um único toque na tela flutuante fecha instantaneamente
             view.setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        touchStartX = event.rawX
-                        touchStartY = event.rawY
-                        moved = false
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - touchStartX).toInt()
-                        val dy = (event.rawY - touchStartY).toInt()
-                        if (abs(dx) > 10 || abs(dy) > 10) {
-                            moved = true
-                            params.x = initialX + dx
-                            params.y = initialY + dy
-                            try {
-                                windowManager.updateViewLayout(view, params)
-                            } catch (_: Exception) {
-                            }
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) {
-                            dismissPopup(packageName)
-                        }
-                        true
-                    }
-                    else -> false
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    dismissPopup(packageName)
                 }
+                true
             }
 
             try {

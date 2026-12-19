@@ -306,6 +306,7 @@ class MainActivity : AppCompatActivity() {
         binding.etPauseSec.setText(s.pauseOnRideSec.toString())
         binding.switchClickerEnabled.isChecked = s.clickerEnabled
         binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
+        binding.switchPushHeadsUpEnabled.isChecked = s.pushHeadsUpEnabled
 
         val appIdx = when {
             s.clickerTargetPackage == DriverSettings.PACKAGE_INDRIVE -> 0
@@ -363,7 +364,8 @@ class MainActivity : AppCompatActivity() {
             clickerTargetPackage = pkg,
             clickerMode = mode,
             popupPosition = pos,
-            voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked
+            voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked,
+            pushHeadsUpEnabled = binding.switchPushHeadsUpEnabled.isChecked
         )
     }
 

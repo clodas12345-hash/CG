@@ -149,8 +149,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         handler.postDelayed({ overlayManager.dismissPopup(pkg) }, 18_000L)
 
-        // Dispara notificação flutuante (heads-up) com os cálculos da corrida
-        RideNotificationHelper.showFloatingRideNotification(this, offer, calc)
+        // Dispara notificação flutuante (heads-up) caso ativada nas configurações
+        if (settings.pushHeadsUpEnabled) {
+            RideNotificationHelper.showFloatingRideNotification(this, offer, calc)
+        }
 
         // Leitura em voz alta: "Aceitar / Analisar / Recusar corrida no valor de ..."
         if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized) {

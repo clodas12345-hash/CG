@@ -38,7 +38,8 @@ data class DriverSettings(
     val tapXRatio: Float = 0.50f,
     val tapYRatio: Float = 0.58f,
     val popupPosition: PopupPosition = PopupPosition.LEFT,
-    val voiceReadEnabled: Boolean = true
+    val voiceReadEnabled: Boolean = true,
+    val pushHeadsUpEnabled: Boolean = true
 ) {
     companion object {
         const val PACKAGE_UBER = "com.ubercab.driver"
@@ -179,7 +180,8 @@ object RideStorage {
                 tapXRatio = json.optDouble("tapXRatio", 0.50).toFloat(),
                 tapYRatio = json.optDouble("tapYRatio", 0.58).toFloat(),
                 popupPosition = popupPos,
-                voiceReadEnabled = json.optBoolean("voiceReadEnabled", true)
+                voiceReadEnabled = json.optBoolean("voiceReadEnabled", true),
+                pushHeadsUpEnabled = json.optBoolean("pushHeadsUpEnabled", true)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -202,6 +204,7 @@ object RideStorage {
             put("tapYRatio", settings.tapYRatio.toDouble())
             put("popupPosition", settings.popupPosition.name)
             put("voiceReadEnabled", settings.voiceReadEnabled)
+            put("pushHeadsUpEnabled", settings.pushHeadsUpEnabled)
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
