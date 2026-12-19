@@ -5,6 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 enum class RideVerdict {
     GREEN,
@@ -30,6 +33,9 @@ data class DriverSettings(
     val minPerHourGreen: Double = 45.0,
     val minPerHourYellow: Double = 32.0,
     val costPerKm: Double = 0.65,
+    val fuelPricePerLiter: Double = 5.89,
+    val consumptionKmPerLiter: Double = 11.5,
+    val maintenancePerKm: Double = 0.14,
     val clickerEnabled: Boolean = false,
     val clickerTargetPackage: String = PACKAGE_INDRIVE,
     val clickerMode: ClickerMode = ClickerMode.ALTERNATE,
@@ -78,7 +84,9 @@ data class RideOffer(
     val originRegion: String,
     val passengerRating: String,
     val timestamp: Long,
-    val category: String = "Padrão"
+    val category: String = "Padrão",
+    val originLat: Double? = null,
+    val originLng: Double? = null
 )
 
 data class RideCalculation(
@@ -99,6 +107,16 @@ data class SavedRideCard(
 )
 
 object RideCalculator {
+    fun computeCostPerKm(
+        fuelPricePerLiter: Double,
+        consumptionKmPerLiter: Double,
+        maintenancePerKm: Double
+    ): Double {
+        val safeCons = consumptionKmPerLiter.coerceAtLeast(0.1)
+        val raw = (fuelPricePerLiter.coerceAtLeast(0.0) / safeCons) + maintenancePerKm.coerceAtLeast(0.0)
+        return Math.round(raw * 100.0) / 100.0
+    }
+
     fun calculate(offer: RideOffer, settings: DriverSettings): RideCalculation {
         val totalDist = (offer.pickupDistanceKm + offer.tripDistanceKm).coerceAtLeast(0.1)
         val totalMin = (offer.pickupTimeMin + offer.tripTimeMin).coerceAtLeast(1)
@@ -140,12 +158,33 @@ object RideCalculator {
 
     fun extractRegion(address: String): String {
         if (address.isBlank()) return "Centro"
-        val dotSplit = address.split("·", "-")
+        val cleaned = address
+            .replace(Regex(",\\s*Brasil\\s*$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val dotSplit = cleaned.split("·", " - ")
         if (dotSplit.size > 1) {
             val candidate = dotSplit.last().split(",").first().trim()
-            if (candidate.length >= 3) return candidate
+            if (candidate.length >= 3 && !candidate.all { it.isDigit() }) return candidate
         }
-        return address.split(",").first().trim().take(24).ifBlank { "Centro" }
+        val parts = cleaned.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        // Ex.: "Rua Manuel Leiroz, Cangaiba, São Paulo" -> "Cangaiba"
+        // Ex.: "Estrada de Mogi das Cruzes, 151, Ponte Rasa, São Paulo" -> "Ponte Rasa"
+        if (parts.size >= 3) {
+            val bairro = parts[parts.size - 2]
+            if (bairro.length >= 3 && !bairro.all { it.isDigit() }) {
+                return bairro.take(24)
+            }
+        }
+        if (parts.size == 2) {
+            val p1 = parts[1]
+            if (p1.length >= 3 && !p1.all { it.isDigit() }) {
+                val lowerP1 = p1.lowercase(Locale.ROOT)
+                if (lowerP1 != "são paulo" && lowerP1 != "sao paulo" && lowerP1 != "rio de janeiro" && lowerP1 != "belo horizonte") {
+                    return p1.take(24)
+                }
+            }
+        }
+        return parts.firstOrNull()?.take(24)?.ifBlank { "Centro" } ?: "Centro"
     }
 
     data class SuggestedGoals(
@@ -212,12 +251,24 @@ object RideStorage {
             } catch (_: Exception) {
                 PopupPosition.LEFT
             }
+            val fuelPrice = json.optDouble("fuelPricePerLiter", 5.89)
+            val consumption = json.optDouble("consumptionKmPerLiter", 11.5)
+            val maintenance = json.optDouble("maintenancePerKm", 0.14)
+            val computedCost = RideCalculator.computeCostPerKm(fuelPrice, consumption, maintenance)
+            val storedCost = if (json.has("fuelPricePerLiter")) {
+                computedCost
+            } else {
+                json.optDouble("costPerKm", computedCost)
+            }
             DriverSettings(
                 minPerKmGreen = json.optDouble("minPerKmGreen", 2.0),
                 minPerKmYellow = json.optDouble("minPerKmYellow", 1.5),
                 minPerHourGreen = json.optDouble("minPerHourGreen", 45.0),
                 minPerHourYellow = json.optDouble("minPerHourYellow", 32.0),
-                costPerKm = json.optDouble("costPerKm", 0.65),
+                costPerKm = storedCost,
+                fuelPricePerLiter = fuelPrice,
+                consumptionKmPerLiter = consumption,
+                maintenancePerKm = maintenance,
                 clickerEnabled = json.optBoolean("clickerEnabled", false),
                 clickerTargetPackage = json.optString("clickerTargetPackage", DriverSettings.PACKAGE_INDRIVE),
                 clickerMode = clickerMode,
@@ -244,6 +295,9 @@ object RideStorage {
             put("minPerHourGreen", settings.minPerHourGreen)
             put("minPerHourYellow", settings.minPerHourYellow)
             put("costPerKm", settings.costPerKm)
+            put("fuelPricePerLiter", settings.fuelPricePerLiter)
+            put("consumptionKmPerLiter", settings.consumptionKmPerLiter)
+            put("maintenancePerKm", settings.maintenancePerKm)
             put("clickerEnabled", settings.clickerEnabled)
             put("clickerTargetPackage", settings.clickerTargetPackage)
             put("clickerMode", settings.clickerMode.name)
@@ -283,6 +337,10 @@ object RideStorage {
                 put("category", item.offer.category)
                 put("timestamp", item.offer.timestamp)
                 put("decision", item.decision)
+                if (item.offer.originLat != null && item.offer.originLng != null) {
+                    put("originLat", item.offer.originLat)
+                    put("originLng", item.offer.originLng)
+                }
             }
             arr.put(obj)
         }
@@ -339,7 +397,9 @@ object RideStorage {
                     originRegion = obj.optString("originRegion", "Centro"),
                     passengerRating = obj.optString("passengerRating", "—"),
                     timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                    category = obj.optString("category", "Padrão")
+                    category = obj.optString("category", "Padrão"),
+                    originLat = if (obj.has("originLat") && !obj.isNull("originLat")) obj.optDouble("originLat") else null,
+                    originLng = if (obj.has("originLng") && !obj.isNull("originLng")) obj.optDouble("originLng") else null
                 )
                 val calc = RideCalculator.calculate(offer, settings)
                 val decision = obj.optString("decision", "DETECTED")
@@ -407,4 +467,272 @@ object RideStorage {
                 }
             }
     }
+
+    private val invalidHeatmapRegions = listOf(
+        "embarque detectado",
+        "destino detectado",
+        "endereço não",
+        "endereco nao",
+        "destino não",
+        "destino nao",
+        "origem não",
+        "origem nao",
+        "entrada manual",
+        "simulação",
+        "simulacao",
+        "hoje",
+        "amanhã",
+        "amanha",
+        "ontem"
+    )
+
+    private fun resolveHeatmapRegion(card: SavedRideCard): String? {
+        val fromAddress = RideCalculator.extractRegion(card.offer.originAddress).trim()
+        val candidate = if (fromAddress.length >= 3 && invalidHeatmapRegions.none { fromAddress.lowercase(Locale.ROOT).startsWith(it) }) {
+            fromAddress
+        } else {
+            card.offer.originRegion.trim()
+        }
+        val lower = candidate.lowercase(Locale.ROOT)
+        if (lower.length < 3 || invalidHeatmapRegions.any { lower.startsWith(it) }) return null
+        return candidate
+    }
+
+    fun getAcceptedHours(context: Context): List<Int> {
+        return loadCards(context)
+            .filter { it.decision == "ACCEPTED" }
+            .map { Calendar.getInstance().apply { timeInMillis = it.offer.timestamp }.get(Calendar.HOUR_OF_DAY) }
+            .distinct()
+            .sorted()
+    }
+
+    const val HEX_SPACING_METERS = 500.0
+
+    fun latLngToHex500m(lat: Double, lng: Double, refLat: Double, refLng: Double): Pair<Int, Int> {
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLng = 111_320.0 * cos(Math.toRadians(refLat)).coerceAtLeast(0.1)
+        val x = (lng - refLng) * metersPerDegLng
+        val y = (lat - refLat) * metersPerDegLat
+        // Pointy-top hex com distância exata de 500m entre centros vizinhos
+        val size = HEX_SPACING_METERS / sqrt(3.0)
+        val fracQ = (sqrt(3.0) / 3.0 * x - 1.0 / 3.0 * y) / size
+        val fracR = (2.0 / 3.0 * y) / size
+        val fracS = -fracQ - fracR
+
+        var q = fracQ.roundToInt()
+        var r = fracR.roundToInt()
+        val s = fracS.roundToInt()
+
+        val qDiff = kotlin.math.abs(q - fracQ)
+        val rDiff = kotlin.math.abs(r - fracR)
+        val sDiff = kotlin.math.abs(s - fracS)
+        if (qDiff > rDiff && qDiff > sDiff) {
+            q = -r - s
+        } else if (rDiff > sDiff) {
+            r = -q - s
+        }
+        return q to r
+    }
+
+    fun buildSummaryKpis(context: Context): RideSummaryKpis {
+        val cards = loadCards(context)
+        if (cards.isEmpty()) {
+            return RideSummaryKpis(
+                totalAnalyzed = 0,
+                greenRatePct = 0,
+                avgPerHourBRL = 0.0,
+                avgPerKmBRL = 0.0
+            )
+        }
+        val greenCount = cards.count { it.calc.verdict == RideVerdict.GREEN }
+        val greenPct = ((greenCount * 100.0) / cards.size).roundToInt().coerceIn(0, 100)
+        val avgHour = cards.map { it.calc.grossPerHour }.average()
+        val avgKm = cards.map { it.calc.grossPerKm }.average()
+        return RideSummaryKpis(
+            totalAnalyzed = cards.size,
+            greenRatePct = greenPct,
+            avgPerHourBRL = avgHour,
+            avgPerKmBRL = avgKm
+        )
+    }
+
+    fun buildHeatmapHexZones(context: Context, filterHour: Int? = null): List<HeatmapHexZone> {
+        val allCards = loadCards(context).filter { card ->
+            if (filterHour == null) true
+            else Calendar.getInstance().apply { timeInMillis = card.offer.timestamp }.get(Calendar.HOUR_OF_DAY) == filterHour
+        }
+        if (allCards.isEmpty()) return emptyList()
+
+        val acceptedWithGps = allCards.filter {
+            it.decision == "ACCEPTED" && it.offer.originLat != null && it.offer.originLng != null
+        }
+
+        // Quando há coordenadas GPS, agrupa exatamente em hexágonos de 500 metros
+        if (acceptedWithGps.isNotEmpty()) {
+            val refLat = acceptedWithGps.first().offer.originLat!!
+            val refLng = acceptedWithGps.first().offer.originLng!!
+            val gpsGrouped = linkedMapOf<Pair<Int, Int>, MutableList<SavedRideCard>>()
+            for (card in allCards) {
+                val lat = card.offer.originLat ?: continue
+                val lng = card.offer.originLng ?: continue
+                val cell = latLngToHex500m(lat, lng, refLat, refLng)
+                gpsGrouped.getOrPut(cell) { mutableListOf() }.add(card)
+            }
+
+            val rawGps = gpsGrouped.entries.mapNotNull { (cell, cards) ->
+                val accepted = cards.filter { it.decision == "ACCEPTED" }
+                if (accepted.isEmpty()) return@mapNotNull null
+
+                val bestName = accepted
+                    .mapNotNull { resolveHeatmapRegion(it) }
+                    .groupingBy { it }
+                    .eachCount()
+                    .maxByOrNull { it.value }
+                    ?.key ?: "Setor 500m"
+
+                val totalOffers = cards.size
+                val acceptedCount = accepted.size
+                val acceptRatePct = ((acceptedCount * 100.0) / totalOffers.coerceAtLeast(1)).toInt().coerceIn(1, 100)
+                val avgPerHour = accepted.map { it.calc.grossPerHour }.average()
+                val avgPerKm = accepted.map { it.calc.grossPerKm }.average()
+                val totalNet = accepted.sumOf { it.calc.netProfitBRL }
+                val peakHour = accepted
+                    .map { Calendar.getInstance().apply { timeInMillis = it.offer.timestamp }.get(Calendar.HOUR_OF_DAY) }
+                    .groupingBy { it }
+                    .eachCount()
+                    .maxByOrNull { it.value }
+                    ?.key ?: 0
+
+                Pair(
+                    Triple(cell.first, cell.second, bestName),
+                    Pair(
+                        listOf(acceptedCount, totalOffers, acceptRatePct, peakHour),
+                        Triple(avgPerHour, avgPerKm, totalNet)
+                    )
+                )
+            }
+
+            if (rawGps.isNotEmpty()) {
+                val maxAccepted = rawGps.maxOf { it.second.first[0] }.coerceAtLeast(1).toFloat()
+                return rawGps
+                    .map { (meta, stats) ->
+                        val ints = stats.first
+                        val doubles = stats.second
+                        val rateNorm = ints[2] / 100f
+                        val volNorm = ints[0] / maxAccepted
+                        val heatScore = (rateNorm * 0.52f + volNorm * 0.48f).coerceIn(0.08f, 1.0f)
+                        HeatmapHexZone(
+                            region = meta.third,
+                            acceptedCount = ints[0],
+                            totalOffers = ints[1],
+                            acceptRatePct = ints[2],
+                            avgPerHour = doubles.first,
+                            avgPerKm = doubles.second,
+                            totalNetBRL = doubles.third,
+                            peakHour = ints[3],
+                            heatScore = heatScore,
+                            hexQ = meta.first,
+                            hexR = meta.second,
+                            hasGps = true
+                        )
+                    }
+                    .sortedWith(
+                        compareByDescending<HeatmapHexZone> { it.heatScore }
+                            .thenByDescending { it.acceptedCount }
+                            .thenByDescending { it.acceptRatePct }
+                    )
+                    .take(19)
+            }
+        }
+
+        // Fallback para corridas antigas sem GPS salvo (agrupadas por bairro)
+        val grouped = linkedMapOf<String, MutableList<SavedRideCard>>()
+        val displayNames = mutableMapOf<String, String>()
+        for (card in allCards) {
+            val region = resolveHeatmapRegion(card) ?: continue
+            val key = region.lowercase(Locale.ROOT)
+            displayNames.putIfAbsent(key, region)
+            grouped.getOrPut(key) { mutableListOf() }.add(card)
+        }
+
+        val rawZones = grouped.entries.mapNotNull { (key, cards) ->
+            val accepted = cards.filter { it.decision == "ACCEPTED" }
+            if (accepted.isEmpty()) return@mapNotNull null
+
+            val totalOffers = cards.size
+            val acceptedCount = accepted.size
+            val acceptRatePct = ((acceptedCount * 100.0) / totalOffers.coerceAtLeast(1)).toInt().coerceIn(1, 100)
+            val avgPerHour = accepted.map { it.calc.grossPerHour }.average()
+            val avgPerKm = accepted.map { it.calc.grossPerKm }.average()
+            val totalNet = accepted.sumOf { it.calc.netProfitBRL }
+            val peakHour = accepted
+                .map { Calendar.getInstance().apply { timeInMillis = it.offer.timestamp }.get(Calendar.HOUR_OF_DAY) }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key ?: 0
+
+            Triple(
+                displayNames[key] ?: key,
+                listOf(acceptedCount, totalOffers, acceptRatePct, peakHour),
+                Triple(avgPerHour, avgPerKm, totalNet)
+            )
+        }
+
+        if (rawZones.isEmpty()) return emptyList()
+        val maxAccepted = rawZones.maxOf { it.second[0] }.coerceAtLeast(1).toFloat()
+
+        return rawZones
+            .map { (name, ints, doubles) ->
+                val acceptedCount = ints[0]
+                val totalOffers = ints[1]
+                val acceptRatePct = ints[2]
+                val peakHour = ints[3]
+                val rateNorm = acceptRatePct / 100f
+                val volNorm = acceptedCount / maxAccepted
+                val heatScore = (rateNorm * 0.52f + volNorm * 0.48f).coerceIn(0.08f, 1.0f)
+                HeatmapHexZone(
+                    region = name,
+                    acceptedCount = acceptedCount,
+                    totalOffers = totalOffers,
+                    acceptRatePct = acceptRatePct,
+                    avgPerHour = doubles.first,
+                    avgPerKm = doubles.second,
+                    totalNetBRL = doubles.third,
+                    peakHour = peakHour,
+                    heatScore = heatScore,
+                    hexQ = 0,
+                    hexR = 0,
+                    hasGps = false
+                )
+            }
+            .sortedWith(
+                compareByDescending<HeatmapHexZone> { it.heatScore }
+                    .thenByDescending { it.acceptedCount }
+                    .thenByDescending { it.acceptRatePct }
+            )
+            .take(19)
+    }
 }
+
+data class RideSummaryKpis(
+    val totalAnalyzed: Int,
+    val greenRatePct: Int,
+    val avgPerHourBRL: Double,
+    val avgPerKmBRL: Double
+)
+
+data class HeatmapHexZone(
+    val region: String,
+    val acceptedCount: Int,
+    val totalOffers: Int,
+    val acceptRatePct: Int,
+    val avgPerHour: Double,
+    val avgPerKm: Double,
+    val totalNetBRL: Double,
+    val peakHour: Int,
+    val heatScore: Float,
+    val hexQ: Int = 0,
+    val hexR: Int = 0,
+    val hasGps: Boolean = false
+)

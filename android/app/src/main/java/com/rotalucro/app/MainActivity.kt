@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
@@ -36,7 +38,9 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private var settingsDialogStatusText: TextView? = null
+    private var settingsDialogBankModeButton: Button? = null
     private var voiceSpeaker: RideVoiceSpeaker? = null
+    private var selectedHeatmapHour: Int? = null
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -64,6 +68,10 @@ class MainActivity : AppCompatActivity() {
 
         setupSpinners()
         loadCurrentSettings()
+        setupCostBreakdownWatchers()
+        binding.hexHeatmapView.onZoneSelected = { zone ->
+            showSelectedHexZoneDetail(zone)
+        }
         refreshHistoryAndHeatmap()
         voiceSpeaker = RideVoiceSpeaker(this)
 
@@ -75,6 +83,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.layoutAppTitleTrigger.setOnClickListener {
             showAboutDialog()
+        }
+
+        binding.btnBankMode.setOnClickListener {
+            toggleBankMode()
         }
 
         binding.btnSettingsGear.setOnClickListener {
@@ -89,23 +101,23 @@ class MainActivity : AppCompatActivity() {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
             refreshHistoryAndHeatmap()
-            Toast.makeText(this, "Metas de ganhos salvas com sucesso", Toast.LENGTH_SHORT).show()
-        }
-
-        binding.btnSaveConfigClicador.setOnClickListener {
-            val updated = collectSettingsFromUi()
-            RideStorage.saveSettings(this, updated)
             val activeApps = listOfNotNull(
                 if (updated.readUberEnabled) "Uber" else null,
                 if (updated.read99Enabled) "99" else null,
                 if (updated.readInDriveEnabled) "InDrive" else null
             )
             val msg = if (activeApps.isEmpty()) {
-                "Salvo — nenhum app marcado para leitura"
+                "Metas salvas — nenhum app marcado para leitura"
             } else {
-                "Salvo — lendo: ${activeApps.joinToString(", ")}"
+                "Metas salvas — lendo: ${activeApps.joinToString(", ")}"
             }
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnSaveConfigClicador.setOnClickListener {
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            Toast.makeText(this, "Configurações do clicador salvas com sucesso", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -351,8 +363,15 @@ class MainActivity : AppCompatActivity() {
     private fun showDeviceSettingsDialog() {
         val view = layoutInflater.inflate(R.layout.dialog_device_settings, null)
         val tvStatus = view.findViewById<TextView>(R.id.tvDialogPermissionStatus)
+        val btnDialogBankMode = view.findViewById<Button>(R.id.btnDialogBankMode)
         settingsDialogStatusText = tvStatus
+        settingsDialogBankModeButton = btnDialogBankMode
         tvStatus.text = buildPermissionStatusReport()
+        updateBankModeButtons()
+
+        btnDialogBankMode.setOnClickListener {
+            toggleBankMode()
+        }
 
         view.findViewById<Button>(R.id.btnDialogGrantAllPermissions).setOnClickListener {
             requestAllStandardPermissions()
@@ -422,6 +441,7 @@ class MainActivity : AppCompatActivity() {
 
         dialog.setOnDismissListener {
             settingsDialogStatusText = null
+            settingsDialogBankModeButton = null
         }
 
         dialog.show()
@@ -543,13 +563,44 @@ class MainActivity : AppCompatActivity() {
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, positions)
     }
 
+    private fun formatCompactDecimal(value: Double): String {
+        val raw = String.format(Locale("pt", "BR"), "%.2f", value)
+        return raw.replace(",00", "").let {
+            if (it.contains(",") && it.endsWith("0")) it.dropLast(1) else it
+        }
+    }
+
+    private fun updateComputedCostPerKmLabel() {
+        val fuel = parseBrazilianNumber(binding.etFuelPrice.text.toString(), 5.89)
+        val cons = parseBrazilianNumber(binding.etConsumptionKmL.text.toString(), 11.5)
+        val maint = parseBrazilianNumber(binding.etMaintenancePerKm.text.toString(), 0.14)
+        val computed = RideCalculator.computeCostPerKm(fuel, cons, maint)
+        binding.tvComputedCostPerKm.text = "${RideCalculator.formatBRL(computed)}/km"
+    }
+
+    private fun setupCostBreakdownWatchers() {
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                updateComputedCostPerKmLabel()
+            }
+        }
+        binding.etFuelPrice.addTextChangedListener(watcher)
+        binding.etConsumptionKmL.addTextChangedListener(watcher)
+        binding.etMaintenancePerKm.addTextChangedListener(watcher)
+    }
+
     private fun loadCurrentSettings() {
         val s = RideStorage.loadSettings(this)
-        binding.etMinPerKm.setText(s.minPerKmGreen.toString())
-        binding.etMinPerKmYellow.setText(s.minPerKmYellow.toString())
-        binding.etMinPerHour.setText(s.minPerHourGreen.toString())
-        binding.etMinPerHourYellow.setText(s.minPerHourYellow.toString())
-        binding.etCostPerKm.setText(s.costPerKm.toString())
+        binding.etMinPerKm.setText(formatCompactDecimal(s.minPerKmGreen))
+        binding.etMinPerKmYellow.setText(formatCompactDecimal(s.minPerKmYellow))
+        binding.etMinPerHour.setText(formatCompactDecimal(s.minPerHourGreen))
+        binding.etMinPerHourYellow.setText(formatCompactDecimal(s.minPerHourYellow))
+        binding.etFuelPrice.setText(formatCompactDecimal(s.fuelPricePerLiter))
+        binding.etConsumptionKmL.setText(formatCompactDecimal(s.consumptionKmPerLiter))
+        binding.etMaintenancePerKm.setText(formatCompactDecimal(s.maintenancePerKm))
+        updateComputedCostPerKmLabel()
         binding.etIntervalSec.setText(s.intervalSec.toString())
         binding.etPauseSec.setText(s.pauseOnRideSec.toString())
         binding.switchClickerEnabled.isChecked = s.clickerEnabled
@@ -598,17 +649,24 @@ class MainActivity : AppCompatActivity() {
             2 -> PopupPosition.RIGHT
             else -> PopupPosition.LEFT
         }
-        val minKmGreen = binding.etMinPerKm.text.toString().replace(",", ".").toDoubleOrNull() ?: 2.0
-        val minKmYellowRaw = binding.etMinPerKmYellow.text.toString().replace(",", ".").toDoubleOrNull() ?: 1.5
-        val minHourGreen = binding.etMinPerHour.text.toString().replace(",", ".").toDoubleOrNull() ?: 45.0
-        val minHourYellowRaw = binding.etMinPerHourYellow.text.toString().replace(",", ".").toDoubleOrNull() ?: 32.0
+        val minKmGreen = parseBrazilianNumber(binding.etMinPerKm.text.toString(), 2.0)
+        val minKmYellowRaw = parseBrazilianNumber(binding.etMinPerKmYellow.text.toString(), 1.5)
+        val minHourGreen = parseBrazilianNumber(binding.etMinPerHour.text.toString(), 45.0)
+        val minHourYellowRaw = parseBrazilianNumber(binding.etMinPerHourYellow.text.toString(), 32.0)
+        val fuelPrice = parseBrazilianNumber(binding.etFuelPrice.text.toString(), 5.89).coerceAtLeast(0.0)
+        val consumption = parseBrazilianNumber(binding.etConsumptionKmL.text.toString(), 11.5).coerceAtLeast(0.1)
+        val maintenance = parseBrazilianNumber(binding.etMaintenancePerKm.text.toString(), 0.14).coerceAtLeast(0.0)
+        val computedCost = RideCalculator.computeCostPerKm(fuelPrice, consumption, maintenance)
 
         return current.copy(
             minPerKmGreen = minKmGreen,
             minPerKmYellow = minOf(minKmYellowRaw, minKmGreen),
             minPerHourGreen = minHourGreen,
             minPerHourYellow = minOf(minHourYellowRaw, minHourGreen),
-            costPerKm = binding.etCostPerKm.text.toString().replace(",", ".").toDoubleOrNull() ?: 0.65,
+            costPerKm = computedCost,
+            fuelPricePerLiter = fuelPrice,
+            consumptionKmPerLiter = consumption,
+            maintenancePerKm = maintenance,
             intervalSec = (binding.etIntervalSec.text.toString().toIntOrNull() ?: 3).coerceIn(1, 20),
             pauseOnRideSec = (binding.etPauseSec.text.toString().toIntOrNull() ?: 10).coerceIn(5, 30),
             clickerEnabled = binding.switchClickerEnabled.isChecked,
@@ -649,7 +707,13 @@ class MainActivity : AppCompatActivity() {
         return buildString {
             appendLine("Notificações Push e Flutuantes: ${tag(notifOk)}")
             appendLine("Sobrepor na Tela (Pop-up): ${tag(overlayOk)}")
-            appendLine("Acessibilidade (Leitura + Clicador): ${tag(accessOk)}")
+            appendLine(
+                if (accessOk) {
+                    "Acessibilidade (Leitura + Clicador): Liberado"
+                } else {
+                    "Modo Banco: ATIVO (bancos liberados)"
+                }
+            )
             appendLine("Escopo protegido: somente Uber, 99 e InDrive")
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
             appendLine("Localização (GPS): ${tag(locOk)}")
@@ -659,8 +723,55 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun toggleBankMode() {
+        if (isAccessibilityEnabled()) {
+            val paused = TabletSplitAccessibilityService.pauseForBankMode(this)
+            if (paused) {
+                Toast.makeText(
+                    this,
+                    "Modo Banco ativado — pode abrir o app do banco!",
+                    Toast.LENGTH_LONG
+                ).show()
+                updatePermissionStatus()
+                binding.root.postDelayed({ updatePermissionStatus() }, 350L)
+            } else {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                Toast.makeText(
+                    this,
+                    "Desative o Giro Certo na Acessibilidade para abrir o banco",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            Toast.makeText(
+                this,
+                "Ative o Giro Certo para retomar a leitura das corridas",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun updateBankModeButtons() {
+        val active = isAccessibilityEnabled()
+        val headerBg = ColorStateList.valueOf(Color.parseColor(if (active) "#D97706" else "#059669"))
+        binding.btnBankMode.backgroundTintList = headerBg
+        binding.btnBankMode.text = if (active) "Banco" else "Ativar"
+
+        settingsDialogBankModeButton?.let { btn ->
+            btn.backgroundTintList = headerBg
+            btn.text = if (active) {
+                "Modo Banco (Pausar Acessibilidade)"
+            } else {
+                "Reativar Leitor (Sair do Modo Banco)"
+            }
+        }
+    }
+
     private fun updatePermissionStatus() {
         settingsDialogStatusText?.text = buildPermissionStatusReport()
+        updateBankModeButtons()
+        TabletSplitAccessibilityService.requestTileRefresh(this)
     }
 
     private fun isLocatableAddress(address: String): Boolean {
@@ -843,9 +954,88 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        renderSummaryKpis()
+        renderHeatmapSection()
+    }
+
+    private fun renderSummaryKpis() {
+        val kpis = RideStorage.buildSummaryKpis(this)
+        binding.tvKpiAnalyzed.text = kpis.totalAnalyzed.toString()
+        binding.tvKpiGreenRate.text = "${kpis.greenRatePct}%"
+        binding.tvKpiAvgHour.text = RideCalculator.formatBRL(kpis.avgPerHourBRL)
+        binding.tvKpiAvgKm.text = RideCalculator.formatBRL(kpis.avgPerKmBRL)
+    }
+
+    private fun showSelectedHexZoneDetail(zone: HeatmapHexZone) {
+        val nextHour = (zone.peakHour + 1) % 24
+        val peakStr = String.format(Locale("pt", "BR"), "%02dh–%02dh", zone.peakHour, nextHour)
+        val gridTag = if (zone.hasGps) "Hexágono 500 m (GPS)" else "Região (sem GPS salvo)"
+        binding.tvHexZoneDetail.visibility = View.VISIBLE
+        binding.tvHexZoneDetail.text = buildString {
+            appendLine("${zone.region} · $gridTag")
+            appendLine("Índice de aceite: ${zone.acceptRatePct}% (${zone.acceptedCount}/${zone.totalOffers})")
+            append("Média: ${RideCalculator.formatBRL(zone.avgPerHour)}/h · ")
+            append("${RideCalculator.formatBRL(zone.avgPerKm)}/km · ")
+            append("Líq. ${RideCalculator.formatBRL(zone.totalNetBRL)} · Pico $peakStr")
+        }
+    }
+
+    private fun renderHeatmapSection() {
+        val hours = RideStorage.getAcceptedHours(this)
+        if (selectedHeatmapHour != null && selectedHeatmapHour !in hours) {
+            selectedHeatmapHour = null
+        }
+
+        val chipsContainer = binding.llHeatmapHourChips
+        chipsContainer.removeAllViews()
+        val density = resources.displayMetrics.density
+        val activeBg = ColorStateList.valueOf(Color.parseColor("#DC2626"))
+        val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1F2937"))
+
+        fun addChip(label: String, hourValue: Int?) {
+            val isSelected = selectedHeatmapHour == hourValue
+            val chip = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 11.5f
+                setTextColor(Color.parseColor(if (isSelected) "#FFFFFF" else "#CBD5E1"))
+                backgroundTintList = if (isSelected) activeBg else inactiveBg
+                minimumWidth = 0
+                minWidth = 0
+                minimumHeight = (34 * density).toInt()
+                minHeight = (34 * density).toInt()
+                setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
+                setOnClickListener {
+                    selectedHeatmapHour = hourValue
+                    renderHeatmapSection()
+                }
+            }
+            val lp = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                (34 * density).toInt()
+            ).apply {
+                marginEnd = (6 * density).toInt()
+            }
+            chipsContainer.addView(chip, lp)
+        }
+
+        addChip("Todas", null)
+        for (h in hours) {
+            addChip(String.format(Locale("pt", "BR"), "%02dh", h), h)
+        }
+
+        val zones = RideStorage.buildHeatmapHexZones(this, selectedHeatmapHour)
+        binding.hexHeatmapView.setZones(zones, keepSelection = true)
+        val selected = binding.hexHeatmapView.getSelectedZone()
+        if (selected != null) {
+            showSelectedHexZoneDetail(selected)
+        } else {
+            binding.tvHexZoneDetail.visibility = View.GONE
+        }
+
         val heatmap = RideStorage.buildHeatmapSummary(this)
         binding.tvHeatmapSummary.text = if (heatmap.isEmpty()) {
-            "Nenhuma corrida aceita ainda. O mapa de calor é atualizado de hora em hora somente com corridas aceitas."
+            "Nenhuma corrida aceita ainda. Ao tocar em Aceitar na Uber, 99 ou InDrive, ela é salva automaticamente aqui e acende o mapa hexagonal."
         } else {
             heatmap.joinToString("\n\n")
         }

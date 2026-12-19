@@ -1,15 +1,24 @@
 package com.rotalucro.app
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
+import android.location.Location
+import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.service.quicksettings.TileService
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
 class TabletSplitAccessibilityService : AccessibilityService() {
@@ -23,6 +32,26 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         @Volatile
         var lastScanStatus: String = "Aguardando abrir 99, Uber ou InDrive"
+
+        @Volatile
+        private var activeInstance: TabletSplitAccessibilityService? = null
+
+        fun pauseForBankMode(context: Context): Boolean {
+            val service = activeInstance ?: return false
+            service.enterBankMode()
+            requestTileRefresh(context)
+            return true
+        }
+
+        fun requestTileRefresh(context: Context) {
+            try {
+                TileService.requestListeningState(
+                    context.applicationContext,
+                    ComponentName(context.applicationContext, BankModeTileService::class.java)
+                )
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -35,7 +64,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private data class PendingOffer(
         val id: String,
-        val timestampMs: Long
+        val timestampMs: Long,
+        val savedCard: SavedRideCard
     )
 
     private var pausedUntilMs: Long = 0L
@@ -49,14 +79,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var lastFullWindowScanMs: Long = 0L
 
     private val acceptClickRegex = Regex(
-        "^\\s*(?:aceitar|corresponder|selecionar|confirmar|tenho interesse)" +
-            "(?:\\s+(?:corrida|viagem|agora|oferta|pedido|\\(?\\d+\\s*s?\\)?))?\\s*$",
+        "\\b(?:aceitar|corresponder|selecionar|confirmar|tenho\\s+interesse|ofertar|enviar\\s+oferta)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val acceptFalsePositiveRegex = Regex(
+        "\\b(?:termos|pol[íi]tica|privacidade|n[ãa]o\\s+aceitar|cancelar|recusar|cookie)\\b",
         RegexOption.IGNORE_CASE
     )
 
     private val rejectClickRegex = Regex(
-        "^\\s*(?:recusar|ignorar|rejeitar|dispensar)" +
-            "(?:\\s+(?:corrida|viagem|oferta|pedido))?\\s*$",
+        "\\b(?:recusar|ignorar|rejeitar|dispensar|pular|passar)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -67,6 +100,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         "iniciar corrida",
         "buscar passageiro",
         "embarcar passageiro",
+        "em direção ao",
+        "em direcao ao",
+        "dirigir até",
+        "dirigir ate",
+        "iniciar navegação",
+        "iniciar navegacao",
         "indo até",
         "indo ate",
         "a caminho",
@@ -77,7 +116,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         "ir para o embarque",
         "contatar passageiro",
         "cheguei no local",
-        "cheguei ao local"
+        "cheguei ao local",
+        "chegou ao local",
+        "próxima parada",
+        "proxima parada",
+        "finalizar viagem",
+        "concluir viagem"
     )
 
     private val burstScan250 = Runnable { scanAllMonitoredWindows(force = true) }
@@ -153,6 +197,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
         isServiceRunning = true
         lastScanStatus = "Leitor conectado e pronto"
         RideNotificationHelper.ensureChannels(this)
@@ -171,7 +216,26 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             )
             flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
+        requestTileRefresh(this)
         handler.postDelayed(clickerRunnable, 2000L)
+    }
+
+    private fun enterBankMode() {
+        isServiceRunning = false
+        activeInstance = null
+        lastScanStatus = "Modo Banco ativo (Acessibilidade pausada)"
+        handler.removeCallbacksAndMessages(null)
+        dismissRunnables.clear()
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissAll()
+        }
+        if (::voiceSpeaker.isInitialized) {
+            voiceSpeaker.shutdown()
+        }
+        try {
+            disableSelf()
+        } catch (_: Exception) {
+        }
     }
 
     private fun processRootNode(
@@ -193,10 +257,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         scannedReadablePackages.add(pkg)
 
-        val offer = RideParser.parseRideOffer(pkg, cardLines)
-        if (offer == null) {
+        val rawOffer = RideParser.parseRideOffer(pkg, cardLines)
+        if (rawOffer == null) {
             lastScanStatus = "Cartaz visto (${cardLines.size} textos), validando oferta"
             return false
+        }
+        val coords = getLastKnownLocationSafe()
+        val offer = if (coords != null) {
+            rawOffer.copy(originLat = coords.first, originLng = coords.second)
+        } else {
+            rawOffer
         }
 
         val now = System.currentTimeMillis()
@@ -237,8 +307,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         // 3) Histórico (salva como DETECTED até o motorista aceitar!) e push heads-up em background
-        pendingOffers[pkg] = PendingOffer(id = offer.id, timestampMs = now)
         val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
+        pendingOffers[pkg] = PendingOffer(id = offer.id, timestampMs = now, savedCard = savedCard)
         val pushEnabled = settings.pushHeadsUpEnabled
         ioExecutor.execute {
             try {
@@ -255,25 +325,57 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         return true
     }
 
+    private fun getLastKnownLocationSafe(): Pair<Double, Double>? {
+        val hasFine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return null
+
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        var best: Location? = null
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        )
+        for (p in providers) {
+            val loc = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+            if (best == null || loc.time > best.time) {
+                best = loc
+            }
+        }
+        return best?.let { it.latitude to it.longitude }
+    }
+
     private fun markPendingOfferDecision(pkg: String, decision: String, statusLabel: String) {
         val pending = pendingOffers.remove(pkg) ?: return
         val ageMs = System.currentTimeMillis() - pending.timestampMs
-        if (ageMs > 30_000L) return
+        if (ageMs > 45_000L) return
 
         dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
         overlayManager.dismissPopup(pkg)
         lastScanStatus = statusLabel
 
+        val decidedCard = pending.savedCard.copy(decision = decision)
         ioExecutor.execute {
             try {
-                RideStorage.updateCardDecision(applicationContext, pending.id, decision)
+                // Garante gravação imediata no histórico mesmo se houver corrida de tempo
+                val updated = RideStorage.updateCardDecision(applicationContext, pending.id, decision)
+                if (!updated) {
+                    RideStorage.saveCard(applicationContext, decidedCard)
+                }
             } catch (_: Exception) {
             }
         }
     }
 
     private fun collectClickLabels(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0) {
-        if (node == null || depth > 2 || out.size >= 12) return
+        if (node == null || depth > 4 || out.size >= 20) return
         node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
         node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
         val count = try { node.childCount } catch (_: Exception) { 0 }
@@ -285,7 +387,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private fun handleViewClicked(pkg: String, event: AccessibilityEvent) {
         val pending = pendingOffers[pkg] ?: return
-        if ((System.currentTimeMillis() - pending.timestampMs) > 30_000L) {
+        if ((System.currentTimeMillis() - pending.timestampMs) > 45_000L) {
             pendingOffers.remove(pkg)
             return
         }
@@ -298,9 +400,26 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val src = try { event.source } catch (_: Exception) { null }
         collectClickLabels(src, labels)
 
-        if (labels.any { acceptClickRegex.matches(it) }) {
-            markPendingOfferDecision(pkg, "ACCEPTED", "Corrida aceita salva no Mapa de Calor")
-        } else if (labels.any { rejectClickRegex.matches(it) }) {
+        // Em Compose/99 o clique pode cair no filho interno; checa até 2 pais acima
+        var parentNode = try { src?.parent } catch (_: Exception) { null }
+        var up = 0
+        while (parentNode != null && up < 2 && labels.size < 20) {
+            parentNode.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
+            parentNode.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
+            parentNode = try { parentNode.parent } catch (_: Exception) { null }
+            up++
+        }
+
+        val isAcceptClick = labels.any { raw ->
+            raw.length <= 60 && acceptClickRegex.containsMatchIn(raw) && !acceptFalsePositiveRegex.containsMatchIn(raw)
+        }
+        val isRejectClick = labels.any { raw ->
+            raw.length <= 40 && rejectClickRegex.containsMatchIn(raw)
+        }
+
+        if (isAcceptClick) {
+            markPendingOfferDecision(pkg, "ACCEPTED", "Corrida ACEITA salva no histórico e Mapa de Calor")
+        } else if (isRejectClick) {
             markPendingOfferDecision(pkg, "REJECTED", "Corrida recusada")
         }
     }
@@ -308,8 +427,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private fun checkInTripTransition(pkg: String, root: AccessibilityNodeInfo) {
         val pending = pendingOffers[pkg] ?: return
         val ageMs = System.currentTimeMillis() - pending.timestampMs
-        if (ageMs < 1_200L) return
-        if (ageMs > 25_000L) {
+        if (ageMs < 900L) return
+        if (ageMs > 40_000L) {
             pendingOffers.remove(pkg)
             return
         }
@@ -493,6 +612,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         dispatchGesture(gesture, null, null)
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        isServiceRunning = false
+        activeInstance = null
+        requestTileRefresh(this)
+        return super.onUnbind(intent)
+    }
+
     override fun onInterrupt() {
         isServiceRunning = false
         handler.removeCallbacksAndMessages(null)
@@ -507,6 +633,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        activeInstance = null
+        requestTileRefresh(this)
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
         dismissRunnables.clear()
