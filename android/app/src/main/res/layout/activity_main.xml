@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#0B0F17"
@@ -69,45 +70,85 @@
         android:background="#111827"
         android:orientation="horizontal"
         android:paddingHorizontal="12dp"
-        android:paddingBottom="10dp">
+        android:paddingTop="2dp"
+        android:paddingBottom="12dp">
 
         <Button
             android:id="@+id/tabGanhos"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="46dp"
             android:layout_weight="1"
             android:backgroundTint="#2563EB"
-            android:text="Ganhos &amp; Semáforo"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:maxLines="1"
+            android:minWidth="0dp"
+            android:minHeight="46dp"
+            android:paddingStart="6dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="0dp"
+            android:singleLine="true"
+            android:text="Ganhos"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:cornerRadius="12dp" />
 
         <Button
             android:id="@+id/tabClicador"
             android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="6dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:backgroundTint="#374151"
-            android:text="Clicador &amp; Pop-up"
+            android:backgroundTint="#1F2937"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:maxLines="1"
+            android:minWidth="0dp"
+            android:minHeight="46dp"
+            android:paddingStart="6dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="0dp"
+            android:singleLine="true"
+            android:text="Clicador"
             android:textAllCaps="false"
-            android:textColor="#CBD5E1"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textColor="#94A3B8"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:cornerRadius="12dp" />
 
         <Button
             android:id="@+id/tabHistorico"
             android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="6dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:backgroundTint="#374151"
-            android:text="Histórico &amp; Mapa"
+            android:backgroundTint="#1F2937"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:maxLines="1"
+            android:minWidth="0dp"
+            android:minHeight="46dp"
+            android:paddingStart="6dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="0dp"
+            android:singleLine="true"
+            android:text="Histórico"
             android:textAllCaps="false"
-            android:textColor="#CBD5E1"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textColor="#94A3B8"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:cornerRadius="12dp" />
     </LinearLayout>
 
     <!-- Content Area Container -->
@@ -145,6 +186,21 @@
                     android:text="Defina os valores mínimos por km, hora e custos para classificar as corridas em Verde (Aceitar), Amarelo (Analisar) ou Vermelho (Recusar)."
                     android:textColor="#94A3B8"
                     android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnHelpWithGoals"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="14dp"
+                    android:backgroundTint="#EA580C"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Me ajude com as metas"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="12dp" />
 
                 <TextView
                     android:layout_width="match_parent"
@@ -239,12 +295,17 @@
                 <Button
                     android:id="@+id/btnSaveConfigGanhos"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="52dp"
                     android:layout_marginTop="20dp"
                     android:backgroundTint="#2563EB"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
                     android:text="Salvar Metas de Ganhos"
+                    android:textAllCaps="false"
                     android:textColor="#FFFFFF"
-                    android:textStyle="bold" />
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="12dp" />
 
             </LinearLayout>
         </ScrollView>
@@ -388,12 +449,17 @@
                 <Button
                     android:id="@+id/btnSaveConfigClicador"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="52dp"
                     android:layout_marginTop="20dp"
                     android:backgroundTint="#2563EB"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
                     android:text="Salvar Clicador &amp; Pop-up"
+                    android:textAllCaps="false"
                     android:textColor="#FFFFFF"
-                    android:textStyle="bold" />
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="12dp" />
 
             </LinearLayout>
         </ScrollView>

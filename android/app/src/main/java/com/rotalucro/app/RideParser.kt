@@ -1,6 +1,7 @@
 package com.rotalucro.app
 
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.abs
 
 object RideParser {
 
@@ -12,7 +13,7 @@ object RideParser {
         RegexOption.IGNORE_CASE
     )
 
-    // 99 e Uber popup escuro: "10 min (1,7 km)", "13 min (9.2 km)", "9 minutos (4.4 km)"
+    // 99 e Uber popup escuro/claro: "10 min (1,7 km)", "13 min (9.2 km)", "9 minutos (4.4 km)", "1 min (0 km)"
     private val NINETY_NINE_POPUP_PAIR_REGEX = Regex(
         "$DURATION_PATTERN\\s*\\(\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)",
         RegexOption.IGNORE_CASE
@@ -31,31 +32,84 @@ object RideParser {
 
     private val FARE_REGEX = Regex("R\\$\\s*(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?)")
 
-    private fun normalizeSpaces(input: String): String {
-        return input
-            .replace('\u00A0', ' ')
-            .replace('\u202F', ' ')
-            .replace('\u2007', ' ')
-            .replace('\u200B', ' ')
-            .trim()
-    }
+    private val TIME_WORD_REGEX = Regex("\\b\\d+\\s*(?:min(?:uto)?s?|h(?:ora)?s?)\\b", RegexOption.IGNORE_CASE)
+    private val DIST_WORD_REGEX = Regex("\\b\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\b", RegexOption.IGNORE_CASE)
+    private val CLOCK_REGEX = Regex("^\\d{1,2}:\\d{2}(?:\\s*[-–]\\s*\\d{1,2}:\\d{2})?$")
+    private val DATE_ONLY_REGEX = Regex("^\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?(?:\\s+\\d{1,2}:\\d{2})?$")
+    private val PURE_DIST_REGEX = Regex("^\\d+(?:[.,]\\d+)?\\s*(?:km|m)$", RegexOption.IGNORE_CASE)
+    private val PURE_DURATION_REGEX = Regex("^$DURATION_PATTERN$", RegexOption.IGNORE_CASE)
+    private val RATING_ONLY_REGEX = Regex("^(?:[★⭐]\\s*)?[1-5][.,]\\d{1,2}(?:\\s*\\(\\d+\\))?(?:\\s*[·•]\\s*\\+?\\d+\\s*corridas?)?$", RegexOption.IGNORE_CASE)
+    private val PARADA_ONLY_REGEX = Regex("^(?:\\d+\\s+)?paradas?$", RegexOption.IGNORE_CASE)
+    private val LEADING_BULLET_REGEX = Regex("^[•·●■▪▸►→»\\-–—,:;\\s]+")
+    private val TRAILING_COUNTRY_REGEX = Regex("\\s*[,\\-·/]?\\s*brasil\\s*$", RegexOption.IGNORE_CASE)
+    private val TRAILING_PUNCT_REGEX = Regex("[\\s,\\-–—·•;:]+$")
 
-    private fun parseFareValue(raw: String): Double? {
-        val cleaned = raw.trim()
-        val normalized = when {
-            cleaned.contains(".") && cleaned.contains(",") ->
-                cleaned.replace(".", "").replace(",", ".")
-            cleaned.contains(",") ->
-                cleaned.replace(",", ".")
-            else -> cleaned
-        }
-        return normalized.toDoubleOrNull()
-    }
+    private val STREET_PREFIX_REGEX = Regex(
+        "^(?:rua|r\\.|r|av\\.?|avenida|al\\.?|alameda|praça|praca|pç\\.?|pça\\.?|pca\\.?|" +
+            "rod\\.?|rodovia|est\\.?|estrada|trav\\.?|travessa|tv\\.?|viaduto|largo|viela|beco|" +
+            "ladeira|cond\\.?|condomínio|condominio|residencial|jardim|jd\\.?|vila|vl\\.?|" +
+            "parque|pq\\.?|terminal|aeroporto|shopping|hospital|estação|estacao|metrô|metro|" +
+            "praia|quadra|qd\\.?|lote|lt\\.?|bloco|bl\\.?|conj\\.?|conjunto|setor|acesso|" +
+            "marginal|anel viário|anel viario|ponte|túnel|tunel)\\s+",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val EXPLICIT_OFFER_ACTION_KEYWORDS = listOf(
+        "aceitar",
+        "recusar",
+        "selecionar",
+        "corresponder",
+        "tenho interesse",
+        "ofertar",
+        "escolher",
+        "solicitações",
+        "solicitacoes",
+        "escolha uma",
+        "parada(s)"
+    )
+
+    private val STOP_ADDRESS_SCAN_KEYWORDS = listOf(
+        "aceitar",
+        "recusar",
+        "selecionar",
+        "corresponder",
+        "tenho interesse",
+        "ofertar",
+        "escolher",
+        "confirmar",
+        "cancelar"
+    )
+
+    private val IDLE_SCREEN_MARKERS = listOf(
+        "próxima viagem",
+        "proxima viagem",
+        "preço dinâmico mínimo",
+        "preco dinamico minimo",
+        "hoje, mais tarde",
+        "amanhã, mais tarde",
+        "amanha, mais tarde",
+        "ganhos de hoje",
+        "ganhos do dia",
+        "última viagem",
+        "ultima viagem",
+        "você está online",
+        "voce esta online",
+        "você está offline",
+        "voce esta offline",
+        "você está conectado",
+        "voce esta conectado",
+        "procurando viagens",
+        "radar de viagens",
+        "meu painel"
+    )
 
     private val NOISE_CONTAINS = listOf(
         "tarifa base",
         "incluído",
         "incluido",
+        "incluída",
+        "incluida",
+        "para retirada",
         "/km",
         "/hr",
         "/min",
@@ -81,7 +135,7 @@ object RideParser {
         "isso é tudo",
         "isso e tudo",
         "parada(s)",
-        "parada",
+        "com parada",
         "tenho interesse",
         "selecionar",
         "corresponder",
@@ -92,10 +146,113 @@ object RideParser {
         "confirmar",
         "verificado",
         "chegue antes",
-        "brasil",
         "electric-pro",
         "▲ ir"
     )
+
+    private val ADDRESS_EXACT_NOISE = setOf(
+        "hoje", "amanhã", "amanha", "ontem", "agora", "mais tarde",
+        "offline", "online", "conectado", "desconectado", "aguardando",
+        "radar", "ganhos", "saldo", "carteira", "ajuda", "conta",
+        "detalhes", "histórico", "historico", "configurações", "configuracoes",
+        "segurança", "seguranca", "início", "inicio", "embarque", "destino",
+        "ponto de embarque", "ponto de destino", "parada", "paradas",
+        "uber", "uber →", "uberx", "uber x", "priority", "exclusivo",
+        "comfort", "black", "green", "pop", "plus", "99pop", "99plus",
+        "dinheiro", "cartão", "cartao", "pix", "→", "»", "1", "x", "×", "✕", "✖"
+    )
+
+    private val ADDRESS_UI_PHRASE_CONTAINS = listOf(
+        "hoje, mais tarde",
+        "amanhã, mais tarde",
+        "amanha, mais tarde",
+        "mais tarde",
+        "última viagem",
+        "ultima viagem",
+        "ganhos de hoje",
+        "ganhos do dia",
+        "ganhos semanais",
+        "saldo atual",
+        "preço dinâmico",
+        "preco dinamico",
+        "você está",
+        "voce esta",
+        "procurando viag",
+        "buscando viag",
+        "radar de",
+        "oportunidade",
+        "promoção",
+        "promocao",
+        "missão",
+        "missao",
+        "ponto extra",
+        "taxa de",
+        "bônus",
+        "bonus",
+        "pgto",
+        "para retirada",
+        "incluída para",
+        "incluida para",
+        "avaliação",
+        "avaliacao",
+        "nota do",
+        "próxima viagem",
+        "proxima viagem",
+        "espera média",
+        "espera media",
+        "viagem longa",
+        "chegue antes",
+        "est. de",
+        "tarifa base",
+        "cartão verif",
+        "cartao verif",
+        "perfil premium",
+        "verificado",
+        "tempo estimado",
+        "distância estimada",
+        "distancia estimada",
+        "aceitar corrida",
+        "recusar corrida",
+        "toque para",
+        "arraste para",
+        "clique para",
+        "deslize para",
+        "iniciar viagem",
+        "finalizar viagem",
+        "meu painel",
+        "ver detalhes",
+        "mais detalhes",
+        "sem corridas",
+        "aguardando"
+    )
+
+    private data class PairOccurrence(
+        val lineIndex: Int,
+        val mins: Int,
+        val km: Double,
+        val sameLineRemainder: String
+    )
+
+    private fun normalizeSpaces(input: String): String {
+        return input
+            .replace('\u00A0', ' ')
+            .replace('\u202F', ' ')
+            .replace('\u2007', ' ')
+            .replace('\u200B', ' ')
+            .trim()
+    }
+
+    private fun parseFareValue(raw: String): Double? {
+        val cleaned = raw.trim()
+        val normalized = when {
+            cleaned.contains(".") && cleaned.contains(",") ->
+                cleaned.replace(".", "").replace(",", ".")
+            cleaned.contains(",") ->
+                cleaned.replace(",", ".")
+            else -> cleaned
+        }
+        return normalized.toDoubleOrNull()
+    }
 
     fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0) {
         if (node == null || depth > 45 || out.size > 400) return
@@ -127,16 +284,67 @@ object RideParser {
         return if (unit.equals("m", ignoreCase = true)) num / 1000.0 else num
     }
 
+    private fun cleanAddressText(raw: String): String {
+        return raw
+            .replace(PREFIX_PAIR_CLEAN_REGEX, "")
+            .replace(LEADING_BULLET_REGEX, "")
+            .replace(TRAILING_COUNTRY_REGEX, "")
+            .replace(TRAILING_PUNCT_REGEX, "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+    }
+
     private fun isNoiseLine(line: String): Boolean {
         val lower = line.lowercase().trim()
         if (lower.isEmpty()) return true
-        // Bolhas flutuantes de outros apps (ex: "Uber →", "»", "1")
-        if (lower == "uber" || lower == "uber →" || lower == "→" || lower == "»" || lower == "1" || lower == "x") {
+        if (lower in ADDRESS_EXACT_NOISE) return true
+        if (CLOCK_REGEX.matches(lower) || DATE_ONLY_REGEX.matches(lower)) return true
+        if (PURE_DIST_REGEX.matches(lower) || PURE_DURATION_REGEX.matches(lower)) return true
+        if (RATING_ONLY_REGEX.matches(lower) || PARADA_ONLY_REGEX.matches(lower)) return true
+        return NOISE_CONTAINS.any { lower.contains(it) }
+    }
+
+    private fun isAddressNoiseLine(line: String): Boolean {
+        val cleaned = cleanAddressText(line)
+        val lower = cleaned.lowercase()
+        if (lower.length < 3) return true
+        if (lower in ADDRESS_EXACT_NOISE) return true
+        if (lower.contains("r$") || lower.contains("/km") || lower.contains("/hr") || lower.contains("/h") || lower.contains("/min")) {
             return true
         }
-        if (Regex("^\\d{1,2}:\\d{2}$").matches(lower)) return true
-        if (Regex("^\\d+(?:[.,]\\d+)?\\s*m$").matches(lower)) return true
-        return NOISE_CONTAINS.any { lower.contains(it) }
+        if (lower.startsWith("hoje,") || lower.startsWith("amanhã,") || lower.startsWith("amanha,") || lower.startsWith("ontem,")) {
+            return true
+        }
+        if (CLOCK_REGEX.matches(lower) || DATE_ONLY_REGEX.matches(lower)) return true
+        if (PURE_DIST_REGEX.matches(lower) || PURE_DURATION_REGEX.matches(lower)) return true
+        if (RATING_ONLY_REGEX.matches(lower) || PARADA_ONLY_REGEX.matches(lower)) return true
+        if (NOISE_CONTAINS.any { lower.contains(it) }) return true
+        if (ADDRESS_UI_PHRASE_CONTAINS.any { lower.contains(it) }) return true
+        // Precisa conter letras (evita números/símbolos soltos)
+        if (!lower.any { it.isLetter() }) return true
+        return false
+    }
+
+    private fun isPairLine(line: String): Boolean {
+        val lower = line.lowercase()
+        if (lower.contains("viagem longa") ||
+            lower.contains("mais de 45") ||
+            lower.contains("espera média") ||
+            lower.contains("espera media") ||
+            lower.contains("/km") ||
+            lower.contains("/h") ||
+            lower.contains("chegue antes")
+        ) {
+            return false
+        }
+        return UBER_PAIR_REGEX.containsMatchIn(line) ||
+            NINETY_NINE_POPUP_PAIR_REGEX.containsMatchIn(line) ||
+            NINETY_NINE_LIST_PAIR_REGEX.containsMatchIn(line)
+    }
+
+    private fun isStopActionLine(line: String): Boolean {
+        val lower = line.lowercase().trim()
+        return STOP_ADDRESS_SCAN_KEYWORDS.any { lower.contains(it) }
     }
 
     private fun extractMainFares(lines: List<String>): List<Double> {
@@ -144,7 +352,7 @@ object RideParser {
         for (i in lines.indices) {
             val line = lines[i]
             val lower = line.lowercase()
-            // Ignora linhas que são R$/km, R$/h, Tarifa base dinâmica ou bônus "+R$ X incluído"
+            // Ignora linhas que são R$/km, R$/h, Tarifa base dinâmica ou bônus "+R$ X incluído/incluída"
             if (lower.contains("/km") ||
                 lower.contains("/hr") ||
                 lower.contains("/h") ||
@@ -152,7 +360,10 @@ object RideParser {
                 lower.contains("tarifa base") ||
                 lower.contains("est. de") ||
                 lower.contains("incluído") ||
-                lower.contains("incluido")
+                lower.contains("incluido") ||
+                lower.contains("incluída") ||
+                lower.contains("incluida") ||
+                lower.contains("para retirada")
             ) {
                 continue
             }
@@ -173,6 +384,11 @@ object RideParser {
             }
 
             FARE_REGEX.findAll(line).forEach { match ->
+                // Ignora valores com sinal '+' antes (ex: "+R$ 3,25", "+R$ 8,00" dinâmico no mapa)
+                val before = line.substring(0, match.range.first).trimEnd()
+                if (before.endsWith("+")) {
+                    return@forEach
+                }
                 val endIdx = match.range.last + 1
                 val tail = line.substring(endIdx).lowercase().trimStart()
                 if (tail.startsWith("/km") || tail.startsWith("/h") || tail.startsWith("/hr") || tail.startsWith("/min")) {
@@ -187,9 +403,10 @@ object RideParser {
         return candidates
     }
 
-    private fun extractTimeDistancePairs(lines: List<String>): List<Pair<Int, Double>> {
-        val pairs = mutableListOf<Pair<Int, Double>>()
-        for (line in lines) {
+    private fun extractTimeDistancePairs(lines: List<String>): List<PairOccurrence> {
+        val pairs = mutableListOf<PairOccurrence>()
+        for (i in lines.indices) {
+            val line = lines[i]
             val lower = line.lowercase()
             if (lower.contains("viagem longa") ||
                 lower.contains("mais de 45") ||
@@ -202,13 +419,25 @@ object RideParser {
                 continue
             }
             for (regex in listOf(UBER_PAIR_REGEX, NINETY_NINE_POPUP_PAIR_REGEX, NINETY_NINE_LIST_PAIR_REGEX)) {
-                regex.findAll(line).forEach { m ->
+                val matches = regex.findAll(line).toList()
+                if (matches.isEmpty()) continue
+                for (m in matches) {
                     val mins = parseDurationFromGroups(m.groupValues[1], m.groupValues[2], m.groupValues[3])
                     val km = parseDistanceKm(m.groupValues[4], m.groupValues[5])
                     if (mins != null && km != null && km >= 0.0 && mins > 0) {
-                        pairs.add(mins to km)
+                        val afterMatch = line.substring(m.range.last + 1)
+                        val remainder = cleanAddressText(afterMatch)
+                        val last = pairs.lastOrNull()
+                        val isDupOfPrev = last != null &&
+                            last.mins == mins &&
+                            abs(last.km - km) < 0.001 &&
+                            (i == last.lineIndex || (i == last.lineIndex + 1 && last.sameLineRemainder.equals(remainder, ignoreCase = true)))
+                        if (!isDupOfPrev) {
+                            pairs.add(PairOccurrence(i, mins, km, remainder))
+                        }
                     }
                 }
+                break
             }
         }
         return pairs
@@ -259,39 +488,111 @@ object RideParser {
     }
 
     private fun looksLikeStreetAddress(text: String): Boolean {
-        val lower = text.lowercase()
-        val prefixes = listOf(
-            "rua ", "r. ", "av ", "av. ", "avenida ", "alameda ", "al. ",
-            "praça ", "praca ", "viaduto ", "estrada ", "rodovia ", "travessa ", "largo "
-        )
-        return prefixes.any { lower.contains(it) }
+        return STREET_PREFIX_REGEX.containsMatchIn(text.trim())
+    }
+
+    private fun looksLikeStructuredAddress(text: String): Boolean {
+        val cleaned = cleanAddressText(text)
+        if (cleaned.length < 6) return false
+        if (isAddressNoiseLine(cleaned)) return false
+        if (looksLikeStreetAddress(cleaned)) return true
+        if (cleaned.contains(",")) {
+            val parts = cleaned.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.size >= 2 && parts[0].length >= 3 && parts[1].length >= 2) {
+                val hasDigit = cleaned.any { it.isDigit() }
+                val hasDashOrDot = cleaned.contains(" - ") || cleaned.contains(" · ")
+                val looksLikeCityOrDistrict = parts.size >= 2 && parts.all { p ->
+                    val pl = p.lowercase()
+                    pl != "hoje" && pl != "amanhã" && pl != "amanha" && pl != "ontem" && pl != "mais tarde"
+                }
+                if (hasDigit || hasDashOrDot || looksLikeCityOrDistrict) return true
+            }
+        }
+        return false
+    }
+
+    private fun readAddressAfterPair(
+        pair: PairOccurrence,
+        stopBeforeIndex: Int,
+        lines: List<String>
+    ): String? {
+        var firstPart: String? = null
+        var firstPartLineIdx = pair.lineIndex
+
+        val sameLine = pair.sameLineRemainder
+        if (sameLine.length >= 4 && !isAddressNoiseLine(sameLine)) {
+            firstPart = sameLine
+            firstPartLineIdx = pair.lineIndex
+        } else {
+            val upper = minOf(stopBeforeIndex, lines.size, pair.lineIndex + 6)
+            for (i in (pair.lineIndex + 1) until upper) {
+                val raw = lines[i]
+                if (isPairLine(raw) || isStopActionLine(raw)) break
+                val cleaned = cleanAddressText(raw)
+                if (cleaned.length < 4 || isAddressNoiseLine(cleaned)) continue
+                firstPart = cleaned
+                firstPartLineIdx = i
+                break
+            }
+        }
+
+        val base = firstPart ?: return null
+
+        // Tenta juntar 1 linha de continuação quebrada (ex: "Estrada de Mogi das Cruzes, 151, Ponte" + "Rasa, São Paulo")
+        val nextIdx = firstPartLineIdx + 1
+        if (nextIdx < stopBeforeIndex && nextIdx < lines.size) {
+            val nextRaw = lines[nextIdx]
+            if (!isPairLine(nextRaw) && !isStopActionLine(nextRaw)) {
+                val nextClean = cleanAddressText(nextRaw)
+                val isContinuation = nextClean.length in 3..55 &&
+                    !isAddressNoiseLine(nextClean) &&
+                    !nextClean.equals(base, ignoreCase = true) &&
+                    !base.lowercase().contains(nextClean.lowercase()) &&
+                    !looksLikeStreetAddress(nextClean) &&
+                    (base.length + nextClean.length) <= 120
+                if (isContinuation) {
+                    val separator = when {
+                        nextClean.startsWith(",") || nextClean.startsWith("-") -> " "
+                        base.endsWith(",") || base.endsWith("-") -> " "
+                        else -> " "
+                    }
+                    return "$base$separator$nextClean".replace(Regex("\\s{2,}"), " ").trim()
+                }
+            }
+        }
+
+        return base
     }
 
     fun parseRideOffer(packageName: String, lines: List<String>): RideOffer? {
         if (lines.isEmpty()) return null
 
-        // Ignora se a tela for apenas o mapa de calor / mapa principal sem oferta ativa de corrida
         val joinedAll = lines.joinToString(" ").lowercase()
-        if (joinedAll.contains("próxima viagem") || joinedAll.contains("proxima viagem") || joinedAll.contains("preço dinâmico mínimo")) {
-            val hasRealOffer = lines.any { line ->
-                val l = line.lowercase()
-                l.contains("aceitar") || l.contains("recusar") || l.contains("selecionar") || l.contains("min (") || l.contains(" min •")
-            }
-            if (!hasRealOffer) return null
+        val structuredPairs = extractTimeDistancePairs(lines)
+
+        val hasExplicitAction = lines.any { line ->
+            val l = line.lowercase()
+            EXPLICIT_OFFER_ACTION_KEYWORDS.any { l.contains(it) }
+        }
+
+        // Ignora telas paradas do app (mapa de calor, ganhos do dia, "Hoje, mais tarde", radar vazio)
+        if (IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }) {
+            if (structuredPairs.isEmpty() && !hasExplicitAction) return null
         }
 
         val fareCandidates = extractMainFares(lines)
         if (fareCandidates.isEmpty()) return null
 
-        // 1) Primeiro tenta pares estruturados exatos (Uber e 99)
-        val structuredPairs = extractTimeDistancePairs(lines)
-
-        // Se houver valor em R$ e qualquer indicação de tempo ou km, considera oferta válida
-        val hasTimeOrDist = structuredPairs.isNotEmpty() || lines.any { line ->
+        // Exige pares reais tempo/distância OU botão de oferta explícito + tempo/distância com limite de palavra
+        val hasTimeOrDistWord = lines.any { line ->
             val l = line.lowercase()
-            l.contains("min") || l.contains("km") || l.contains("minuto") || l.contains("embarque") || l.contains("destino")
+            if (l.contains("/km") || l.contains("/hr") || l.contains("/h") || l.contains("mínimo") || l.contains("minimo")) {
+                return@any false
+            }
+            TIME_WORD_REGEX.containsMatchIn(line) || DIST_WORD_REGEX.containsMatchIn(line)
         }
-        if (!hasTimeOrDist) return null
+        val isValidOffer = structuredPairs.isNotEmpty() || (hasExplicitAction && hasTimeOrDistWord)
+        if (!isValidOffer) return null
 
         val fareBRL = if (structuredPairs.size >= 4) {
             fareCandidates.first()
@@ -306,12 +607,11 @@ object RideParser {
         val tripMin: Int
 
         if (structuredPairs.size >= 2) {
-            pickupMin = structuredPairs[0].first
-            pickupKm = structuredPairs[0].second
-            tripMin = structuredPairs[1].first
-            tripKm = structuredPairs[1].second
+            pickupMin = structuredPairs[0].mins
+            pickupKm = structuredPairs[0].km
+            tripMin = structuredPairs[1].mins
+            tripKm = structuredPairs[1].km
         } else {
-            // Fallback seguro filtrando /km, /h, espera média, Viagem longa (45 min), Tarifa base e barra de status
             val safeText = lines.filter { line ->
                 val lower = line.lowercase()
                 !lower.contains("/km") &&
@@ -324,14 +624,16 @@ object RideParser {
                     !lower.contains("tarifa base") &&
                     !lower.contains("est. de") &&
                     !lower.contains("chegue antes") &&
-                    !Regex("^\\d+(?:[.,]\\d+)?\\s*m$").matches(lower.trim())
+                    !PURE_DIST_REGEX.matches(lower.trim())
             }.joinToString(" | ")
 
             val distancesKm = mutableListOf<Double>()
-            Regex("(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\b", RegexOption.IGNORE_CASE)
+            DIST_WORD_REGEX
                 .findAll(safeText)
                 .forEach { match ->
-                    val km = parseDistanceKm(match.groupValues[1], match.groupValues[2]) ?: return@forEach
+                    val numAndUnit = Regex("(\\d+(?:[.,]\\d+)?)\\s*(km|m)", RegexOption.IGNORE_CASE).find(match.value)
+                        ?: return@forEach
+                    val km = parseDistanceKm(numAndUnit.groupValues[1], numAndUnit.groupValues[2]) ?: return@forEach
                     if (km > 0.0) distancesKm.add(km)
                 }
 
@@ -343,25 +645,46 @@ object RideParser {
                     if (mins != null && mins > 0) timesMin.add(mins)
                 }
 
-            pickupKm = structuredPairs.getOrNull(0)?.second ?: distancesKm.getOrElse(0) { 0.8 }
+            pickupKm = structuredPairs.getOrNull(0)?.km ?: distancesKm.getOrElse(0) { 0.8 }
             tripKm = distancesKm.getOrElse(1) { distancesKm.getOrElse(0) { 4.5 } }
-            pickupMin = structuredPairs.getOrNull(0)?.first ?: timesMin.getOrElse(0) { 3 }
+            pickupMin = structuredPairs.getOrNull(0)?.mins ?: timesMin.getOrElse(0) { 3 }
             tripMin = timesMin.getOrElse(1) { timesMin.getOrElse(0) { 12 } }
         }
 
         val rating = extractRating(lines)
 
-        // Endereços limpos (evita linhas de nota, corridas, tarifa base, bônus incluído e cabeçalhos Waze)
-        val addressCandidates = lines.mapNotNull { rawLine ->
-            if (isNoiseLine(rawLine) || rawLine.contains("R$")) return@mapNotNull null
-            val cleaned = rawLine.replace(PREFIX_PAIR_CLEAN_REGEX, "").trim()
-            if (cleaned.length <= 8) return@mapNotNull null
-            if (isNoiseLine(cleaned)) return@mapNotNull null
-            if (looksLikeStreetAddress(cleaned) || cleaned.contains(",")) cleaned else null
+        // 1) Extração posicional exata logo após os pares tempo/distância (Uber e 99)
+        var originFromPairs: String? = null
+        var destFromPairs: String? = null
+        if (structuredPairs.isNotEmpty()) {
+            val p0 = structuredPairs[0]
+            val p1 = structuredPairs.getOrNull(1)
+            val p2 = structuredPairs.getOrNull(2)
+            originFromPairs = readAddressAfterPair(p0, p1?.lineIndex ?: lines.size, lines)
+            if (p1 != null) {
+                destFromPairs = readAddressAfterPair(p1, p2?.lineIndex ?: lines.size, lines)
+            }
         }
 
-        val origin = addressCandidates.getOrElse(0) { "Embarque detectado na tela" }
-        val dest = addressCandidates.getOrElse(1) { "Destino detectado na tela" }
+        // 2) Fallback: linhas estruturadas de endereço (sem ruído de UI como "Hoje, mais tarde")
+        val fallbackCandidates = lines.mapNotNull { rawLine ->
+            if (isNoiseLine(rawLine) || rawLine.contains("R$")) return@mapNotNull null
+            val cleaned = cleanAddressText(rawLine)
+            if (cleaned.length <= 6) return@mapNotNull null
+            if (!looksLikeStructuredAddress(cleaned)) return@mapNotNull null
+            cleaned
+        }.distinctBy { it.lowercase() }
+
+        val origin = originFromPairs
+            ?: fallbackCandidates.getOrNull(0)
+            ?: "Embarque detectado na tela"
+
+        val dest = when {
+            destFromPairs != null && !destFromPairs.equals(origin, ignoreCase = true) -> destFromPairs
+            else -> fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
+                ?: "Destino detectado na tela"
+        }
+
         val region = RideCalculator.extractRegion(origin)
         val category = extractCategory(packageName, lines)
 
@@ -383,4 +706,3 @@ object RideParser {
         )
     }
 }
-

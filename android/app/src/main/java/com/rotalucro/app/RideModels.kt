@@ -144,6 +144,49 @@ object RideCalculator {
         }
         return address.split(",").first().trim().take(24).ifBlank { "Centro" }
     }
+
+    data class SuggestedGoals(
+        val weeklyGoalBRL: Double,
+        val weeklyHours: Double,
+        val weeklyKm: Double,
+        val greenPerKm: Double,
+        val redPerKm: Double,
+        val greenPerHour: Double,
+        val redPerHour: Double
+    )
+
+    fun suggestGoals(
+        weeklyGoalBRL: Double,
+        daysPerWeek: Int,
+        hoursPerDay: Double,
+        kmPerDay: Double
+    ): SuggestedGoals {
+        val safeGoal = weeklyGoalBRL.coerceAtLeast(100.0)
+        val safeDays = daysPerWeek.coerceIn(1, 7)
+        val safeHoursDay = hoursPerDay.coerceIn(1.0, 20.0)
+        val safeKmDay = kmPerDay.coerceIn(10.0, 800.0)
+
+        val weeklyHours = safeDays * safeHoursDay
+        val weeklyKm = safeDays * safeKmDay
+
+        val rawKm = safeGoal / weeklyKm
+        val greenKm = Math.round(rawKm * 100.0) / 100.0
+        val redKm = minOf(greenKm, Math.round(rawKm * 0.80 * 100.0) / 100.0)
+
+        val rawHour = safeGoal / weeklyHours
+        val greenHour = Math.ceil(rawHour)
+        val redHour = minOf(greenHour, Math.floor(rawHour * 0.80).coerceAtLeast(1.0))
+
+        return SuggestedGoals(
+            weeklyGoalBRL = safeGoal,
+            weeklyHours = weeklyHours,
+            weeklyKm = weeklyKm,
+            greenPerKm = greenKm,
+            redPerKm = redKm,
+            greenPerHour = greenHour,
+            redPerHour = redHour
+        )
+    }
 }
 
 object RideStorage {
@@ -245,6 +288,37 @@ object RideStorage {
             .apply()
     }
 
+    fun deleteCard(context: Context, cardId: String) {
+        val existing = loadCards(context).toMutableList()
+        existing.removeAll { it.offer.id == cardId }
+
+        val arr = JSONArray()
+        for (item in existing) {
+            val obj = JSONObject().apply {
+                put("id", item.offer.id)
+                put("packageName", item.offer.packageName)
+                put("appName", item.offer.appName)
+                put("fareBRL", item.offer.fareBRL)
+                put("pickupDistanceKm", item.offer.pickupDistanceKm)
+                put("pickupTimeMin", item.offer.pickupTimeMin)
+                put("tripDistanceKm", item.offer.tripDistanceKm)
+                put("tripTimeMin", item.offer.tripTimeMin)
+                put("originAddress", item.offer.originAddress)
+                put("destinationAddress", item.offer.destinationAddress)
+                put("originRegion", item.offer.originRegion)
+                put("passengerRating", item.offer.passengerRating)
+                put("category", item.offer.category)
+                put("timestamp", item.offer.timestamp)
+                put("decision", item.decision)
+            }
+            arr.put(obj)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CARDS, arr.toString())
+            .apply()
+    }
+
     fun loadCards(context: Context): List<SavedRideCard> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_CARDS, null) ?: return emptyList()
@@ -281,7 +355,25 @@ object RideStorage {
     }
 
     fun buildHeatmapSummary(context: Context): List<String> {
-        val cards = loadCards(context).filter { it.decision == "ACCEPTED" || it.decision == "DETECTED" }
+        val invalidRegions = listOf(
+            "embarque detectado",
+            "destino detectado",
+            "endereço não",
+            "destino não",
+            "origem não",
+            "entrada manual",
+            "simulação",
+            "hoje",
+            "amanhã",
+            "amanha",
+            "ontem"
+        )
+        val cards = loadCards(context).filter { card ->
+            val validDecision = card.decision == "ACCEPTED" || card.decision == "DETECTED"
+            val rLower = card.offer.originRegion.trim().lowercase(Locale.ROOT)
+            val validRegion = rLower.length >= 3 && invalidRegions.none { rLower.startsWith(it) }
+            validDecision && validRegion
+        }
         if (cards.isEmpty()) return emptyList()
         val grouped = cards.groupBy { card ->
             val cal = Calendar.getInstance().apply { timeInMillis = card.offer.timestamp }

@@ -6,6 +6,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -17,6 +18,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
@@ -92,9 +94,14 @@ class MainActivity : AppCompatActivity() {
             showDeviceSettingsDialog()
         }
 
+        binding.btnHelpWithGoals.setOnClickListener {
+            showGoalWizardDialog()
+        }
+
         binding.btnSaveConfigGanhos.setOnClickListener {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
+            refreshHistoryAndHeatmap()
             Toast.makeText(this, "Metas de ganhos salvas com sucesso", Toast.LENGTH_SHORT).show()
         }
 
@@ -139,6 +146,208 @@ class MainActivity : AppCompatActivity() {
         dialog.findViewById<android.view.View>(R.id.tvCloseLargeLogo).setOnClickListener {
             dialog.dismiss()
         }
+        dialog.show()
+    }
+
+    private fun parseBrazilianNumber(raw: String, fallback: Double): Double {
+        val cleaned = raw.trim().replace("R$", "", ignoreCase = true).replace(" ", "")
+        if (cleaned.isEmpty()) return fallback
+        val normalized = when {
+            cleaned.contains(".") && cleaned.contains(",") ->
+                cleaned.replace(".", "").replace(",", ".")
+            cleaned.contains(",") ->
+                cleaned.replace(",", ".")
+            else -> cleaned
+        }
+        return normalized.toDoubleOrNull() ?: fallback
+    }
+
+    private fun showGoalWizardDialog() {
+        val view = layoutInflater.inflate(R.layout.dialog_goal_wizard, null)
+        val dialog = AlertDialog.Builder(this)
+            .setView(view)
+            .setCancelable(true)
+            .create()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        val tvStepLabel = view.findViewById<TextView>(R.id.tvWizardStepLabel)
+        val btnClose = view.findViewById<Button>(R.id.btnWizardClose)
+        val bar1 = view.findViewById<View>(R.id.viewStepBar1)
+        val bar2 = view.findViewById<View>(R.id.viewStepBar2)
+        val bar3 = view.findViewById<View>(R.id.viewStepBar3)
+
+        val step1 = view.findViewById<View>(R.id.layoutWizardStep1)
+        val step2 = view.findViewById<View>(R.id.layoutWizardStep2)
+        val step3 = view.findViewById<View>(R.id.layoutWizardStep3)
+
+        val etWeeklyGoal = view.findViewById<EditText>(R.id.etWizardWeeklyGoal)
+        val etHoursDay = view.findViewById<EditText>(R.id.etWizardHoursPerDay)
+        val etKmDay = view.findViewById<EditText>(R.id.etWizardKmPerDay)
+        val tvEstimateKm = view.findViewById<TextView>(R.id.tvWizardEstimateKm)
+
+        val tvSubtitle = view.findViewById<TextView>(R.id.tvWizardSuggestionSubtitle)
+        val tvGreenKm = view.findViewById<TextView>(R.id.tvSuggestGreenKm)
+        val tvRedKm = view.findViewById<TextView>(R.id.tvSuggestRedKm)
+        val tvGreenHour = view.findViewById<TextView>(R.id.tvSuggestGreenHour)
+        val tvRedHour = view.findViewById<TextView>(R.id.tvSuggestRedHour)
+        val tvSummaryGood = view.findViewById<TextView>(R.id.tvSuggestSummaryGood)
+        val tvSummaryBad = view.findViewById<TextView>(R.id.tvSuggestSummaryBad)
+        val tvSummaryMeta = view.findViewById<TextView>(R.id.tvSuggestSummaryMeta)
+
+        val btnBack = view.findViewById<Button>(R.id.btnWizardBack)
+        val btnNext = view.findViewById<Button>(R.id.btnWizardNext)
+
+        val dayButtons = listOf(
+            view.findViewById<Button>(R.id.btnDay1),
+            view.findViewById<Button>(R.id.btnDay2),
+            view.findViewById<Button>(R.id.btnDay3),
+            view.findViewById<Button>(R.id.btnDay4),
+            view.findViewById<Button>(R.id.btnDay5),
+            view.findViewById<Button>(R.id.btnDay6),
+            view.findViewById<Button>(R.id.btnDay7)
+        )
+
+        var currentStep = 1
+        var selectedDays = 6
+        var lastSuggested: RideCalculator.SuggestedGoals? = null
+        val ptBr = Locale("pt", "BR")
+
+        fun updateDayButtons() {
+            val activeBg = ColorStateList.valueOf(Color.parseColor("#EA580C"))
+            val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            val activeText = Color.parseColor("#FFFFFF")
+            val inactiveText = Color.parseColor("#CBD5E1")
+            dayButtons.forEachIndexed { index, button ->
+                val isSelected = (index + 1) == selectedDays
+                button.backgroundTintList = if (isSelected) activeBg else inactiveBg
+                button.setTextColor(if (isSelected) activeText else inactiveText)
+            }
+        }
+
+        fun updateSuggestionPreview() {
+            val weeklyGoal = parseBrazilianNumber(etWeeklyGoal.text.toString(), 3000.0).coerceAtLeast(100.0)
+            val hoursDay = parseBrazilianNumber(etHoursDay.text.toString(), 12.0).coerceIn(1.0, 20.0)
+            val kmDay = parseBrazilianNumber(etKmDay.text.toString(), 250.0).coerceIn(10.0, 800.0)
+
+            val suggested = RideCalculator.suggestGoals(weeklyGoal, selectedDays, hoursDay, kmDay)
+            lastSuggested = suggested
+
+            val goalStr = String.format(ptBr, "R$ %,.0f", suggested.weeklyGoalBRL)
+            val greenKmStr = String.format(ptBr, "R$ %.2f", suggested.greenPerKm)
+            val redKmStr = String.format(ptBr, "R$ %.2f", suggested.redPerKm)
+            val greenHrStr = String.format(ptBr, "R$ %.0f", suggested.greenPerHour)
+            val redHrStr = String.format(ptBr, "R$ %.0f", suggested.redPerHour)
+            val monthlyEst = String.format(ptBr, "R$ %,.0f", suggested.weeklyGoalBRL * 4.33)
+            val weekKmStr = String.format(ptBr, "%,.0f", suggested.weeklyKm)
+            val weekHrStr = String.format(ptBr, "%.0f", suggested.weeklyHours)
+
+            tvSubtitle.text = "Para bater a meta de $goalStr por semana, priorize corridas a partir de:"
+            tvGreenKm.text = "$greenKmStr /km"
+            tvRedKm.text = "Ruim abaixo de $redKmStr/km"
+            tvGreenHour.text = "$greenHrStr /hr"
+            tvRedHour.text = "Ruim abaixo de $redHrStr/hr"
+            tvSummaryGood.text = "● Boas acima de $greenKmStr/km · $greenHrStr/hr"
+            tvSummaryBad.text = "● Ruins abaixo de $redKmStr/km · $redHrStr/hr"
+            tvSummaryMeta.text = "Base: $weekHrStr h/sem · $weekKmStr km/sem · ~$monthlyEst/mês"
+        }
+
+        fun renderStep() {
+            step1.visibility = if (currentStep == 1) View.VISIBLE else View.GONE
+            step2.visibility = if (currentStep == 2) View.VISIBLE else View.GONE
+            step3.visibility = if (currentStep == 3) View.VISIBLE else View.GONE
+
+            tvStepLabel.text = "Passo $currentStep de 3"
+            val activeBar = Color.parseColor("#EA580C")
+            val inactiveBar = Color.parseColor("#334155")
+            bar1.setBackgroundColor(if (currentStep >= 1) activeBar else inactiveBar)
+            bar2.setBackgroundColor(if (currentStep >= 2) activeBar else inactiveBar)
+            bar3.setBackgroundColor(if (currentStep >= 3) activeBar else inactiveBar)
+
+            btnBack.visibility = if (currentStep > 1) View.VISIBLE else View.GONE
+            if (currentStep == 3) {
+                updateSuggestionPreview()
+                btnNext.text = "Aplicar filtros"
+                btnNext.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#16A34A"))
+            } else {
+                btnNext.text = "Continuar"
+                btnNext.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#EA580C"))
+            }
+        }
+
+        view.findViewById<Button>(R.id.btnPreset1500).setOnClickListener { etWeeklyGoal.setText("1500") }
+        view.findViewById<Button>(R.id.btnPreset2000).setOnClickListener { etWeeklyGoal.setText("2000") }
+        view.findViewById<Button>(R.id.btnPreset3000).setOnClickListener { etWeeklyGoal.setText("3000") }
+        view.findViewById<Button>(R.id.btnPreset4000).setOnClickListener { etWeeklyGoal.setText("4000") }
+
+        dayButtons.forEachIndexed { index, button ->
+            button.setOnClickListener {
+                selectedDays = index + 1
+                updateDayButtons()
+            }
+        }
+
+        tvEstimateKm.setOnClickListener {
+            val hours = parseBrazilianNumber(etHoursDay.text.toString(), 12.0).coerceIn(1.0, 20.0)
+            val estimatedKm = Math.round(hours * 21.0 / 10.0) * 10
+            etKmDay.setText(estimatedKm.toString())
+            Toast.makeText(
+                this,
+                "Estimativa urbana: ~${estimatedKm} km/dia (${hours.toInt()}h × ~21 km/h)",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        btnClose.setOnClickListener { dialog.dismiss() }
+
+        btnBack.setOnClickListener {
+            if (currentStep > 1) {
+                currentStep -= 1
+                renderStep()
+            }
+        }
+
+        btnNext.setOnClickListener {
+            when (currentStep) {
+                1 -> {
+                    val goal = parseBrazilianNumber(etWeeklyGoal.text.toString(), 0.0)
+                    if (goal < 100.0) {
+                        Toast.makeText(this, "Informe uma meta semanal válida (ex: 3000)", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    currentStep = 2
+                    renderStep()
+                }
+                2 -> {
+                    val hours = parseBrazilianNumber(etHoursDay.text.toString(), 0.0)
+                    val km = parseBrazilianNumber(etKmDay.text.toString(), 0.0)
+                    if (hours <= 0.0 || km <= 0.0) {
+                        Toast.makeText(this, "Informe horas e km por dia válidos", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    currentStep = 3
+                    renderStep()
+                }
+                3 -> {
+                    val s = lastSuggested ?: return@setOnClickListener
+                    binding.etMinPerKm.setText(String.format(Locale.US, "%.2f", s.greenPerKm))
+                    binding.etMinPerKmYellow.setText(String.format(Locale.US, "%.2f", s.redPerKm))
+                    binding.etMinPerHour.setText(String.format(Locale.US, "%.0f", s.greenPerHour))
+                    binding.etMinPerHourYellow.setText(String.format(Locale.US, "%.0f", s.redPerHour))
+                    val updated = collectSettingsFromUi()
+                    RideStorage.saveSettings(this, updated)
+                    refreshHistoryAndHeatmap()
+                    dialog.dismiss()
+                    Toast.makeText(
+                        this,
+                        "Filtros aplicados e salvos com sucesso!",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
+        updateDayButtons()
+        renderStep()
         dialog.show()
     }
 
@@ -301,20 +510,20 @@ class MainActivity : AppCompatActivity() {
         val scrollHistorico = binding.scrollTabHistorico
 
         fun selectTab(tab: Int) {
-            val activeBg = Color.parseColor("#2563EB")
-            val inactiveBg = Color.parseColor("#374151")
+            val activeBg = ColorStateList.valueOf(Color.parseColor("#2563EB"))
+            val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1F2937"))
             val activeText = Color.parseColor("#FFFFFF")
-            val inactiveText = Color.parseColor("#CBD5E1")
+            val inactiveText = Color.parseColor("#94A3B8")
 
-            btnGanhos.setBackgroundColor(if (tab == 1) activeBg else inactiveBg)
+            btnGanhos.backgroundTintList = if (tab == 1) activeBg else inactiveBg
             btnGanhos.setTextColor(if (tab == 1) activeText else inactiveText)
             scrollGanhos.visibility = if (tab == 1) View.VISIBLE else View.GONE
 
-            btnClicador.setBackgroundColor(if (tab == 2) activeBg else inactiveBg)
+            btnClicador.backgroundTintList = if (tab == 2) activeBg else inactiveBg
             btnClicador.setTextColor(if (tab == 2) activeText else inactiveText)
             scrollClicador.visibility = if (tab == 2) View.VISIBLE else View.GONE
 
-            btnHistorico.setBackgroundColor(if (tab == 3) activeBg else inactiveBg)
+            btnHistorico.backgroundTintList = if (tab == 3) activeBg else inactiveBg
             btnHistorico.setTextColor(if (tab == 3) activeText else inactiveText)
             scrollHistorico.visibility = if (tab == 3) View.VISIBLE else View.GONE
         }
@@ -463,6 +672,9 @@ class MainActivity : AppCompatActivity() {
     private fun isLocatableAddress(address: String): Boolean {
         val lower = address.trim().lowercase(Locale.ROOT)
         if (lower.length < 5) return false
+        if (lower.startsWith("hoje,") || lower.startsWith("amanhã,") || lower.startsWith("amanha,") || lower.startsWith("ontem,")) {
+            return false
+        }
         val placeholders = setOf(
             "embarque detectado na tela",
             "destino detectado na tela",
@@ -471,7 +683,10 @@ class MainActivity : AppCompatActivity() {
             "origem não informada",
             "destino não informado",
             "entrada manual",
-            "simulação rápida"
+            "simulação rápida",
+            "hoje, mais tarde",
+            "amanhã, mais tarde",
+            "amanha, mais tarde"
         )
         return lower !in placeholders
     }
@@ -530,6 +745,7 @@ class MainActivity : AppCompatActivity() {
                 val btnMapOrigin = itemView.findViewById<ImageButton>(R.id.btnMapOrigin)
                 val btnMapDest = itemView.findViewById<ImageButton>(R.id.btnMapDest)
                 val btnMapRoute = itemView.findViewById<Button>(R.id.btnMapRoute)
+                val btnDeleteCard = itemView.findViewById<Button>(R.id.btnDeleteCard)
 
                 val barColor = when (c.calc.verdict) {
                     RideVerdict.GREEN -> Color.parseColor("#16A34A")
@@ -575,6 +791,19 @@ class MainActivity : AppCompatActivity() {
                 btnMapRoute.visibility = if (originOk && destOk) View.VISIBLE else View.GONE
                 btnMapRoute.setOnClickListener {
                     openRouteInMaps(c.offer.originAddress, c.offer.destinationAddress)
+                }
+
+                btnDeleteCard.setOnClickListener {
+                    AlertDialog.Builder(this)
+                        .setTitle("Excluir corrida")
+                        .setMessage("Deseja remover esta corrida do histórico?")
+                        .setPositiveButton("Excluir") { _, _ ->
+                            RideStorage.deleteCard(this, c.offer.id)
+                            refreshHistoryAndHeatmap()
+                            Toast.makeText(this, "Corrida excluída", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
                 }
 
                 container.addView(itemView)

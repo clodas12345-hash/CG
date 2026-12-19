@@ -89,7 +89,7 @@ class FloatingOverlayManager(private val context: Context) {
             return
         }
 
-        mainHandler.post {
+        val renderNow = Runnable {
             dismissPopupImmediate(packageName)
 
             val view = LayoutInflater.from(context).inflate(R.layout.overlay_semaphore_card, null)
@@ -170,12 +170,13 @@ class FloatingOverlayManager(private val context: Context) {
                 gravity = Gravity.TOP or Gravity.START
                 x = targetX
                 y = windowBounds.top + (38 * density).toInt()
+                windowAnimations = 0
             }
 
             // Um único toque na tela flutuante fecha instantaneamente
             view.setOnTouchListener { _, event ->
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    dismissPopup(packageName)
+                    dismissPopupImmediate(packageName)
                 }
                 true
             }
@@ -186,6 +187,12 @@ class FloatingOverlayManager(private val context: Context) {
             } catch (e: Exception) {
                 onError?.invoke("Falha ao abrir pop-up: ${e.javaClass.simpleName}")
             }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            renderNow.run()
+        } else {
+            mainHandler.postAtFrontOfQueue(renderNow)
         }
     }
 
