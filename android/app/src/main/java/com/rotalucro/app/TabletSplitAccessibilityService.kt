@@ -127,22 +127,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (!isMonitoredPackage(pkg)) return false
         lastSeenAppPackage = pkg
 
-        val lines = ArrayList<String>(48)
-        RideParser.collectNodes(root, lines)
-        if (lines.isEmpty()) {
-            lastScanStatus = "App aberto, mas 0 textos legíveis"
+        val cardLines = RideParser.extractOfferCardLines(root, pkg)
+        if (cardLines.isEmpty()) {
+            scannedReadablePackages.add(pkg)
+            lastScanStatus = "Monitorando ${DriverSettings.appNameFromPackage(pkg)} (aguardando cartaz de corrida)"
             return false
         }
         scannedReadablePackages.add(pkg)
 
-        val offer = RideParser.parseRideOffer(pkg, lines)
+        val offer = RideParser.parseRideOffer(pkg, cardLines)
         if (offer == null) {
-            val hasRS = lines.any { it.contains("R$") }
-            lastScanStatus = if (hasRS) {
-                "R$ visto (${lines.size} textos), sem formato de oferta"
-            } else {
-                "Monitorando ${DriverSettings.appNameFromPackage(pkg)} (${lines.size} textos)"
-            }
+            lastScanStatus = "Cartaz visto (${cardLines.size} textos), validando oferta"
             return false
         }
 

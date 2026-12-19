@@ -233,6 +233,66 @@ object RideParser {
         val sameLineRemainder: String
     )
 
+    private data class FareOccurrence(
+        val lineIndex: Int,
+        val value: Double
+    )
+
+    private val OFFER_BUTTON_REGEX = Regex(
+        "^\\s*(?:aceitar|corresponder|selecionar|tenho interesse|ofertar|recusar)" +
+            "(?:\\s+(?:corrida|viagem|agora|oferta|pedido|\\(?\\d+\\s*s?\\)?))?\\s*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val FARE_SKIP_LINE_CONTAINS = listOf(
+        "/km",
+        "/hr",
+        "/h",
+        "/min",
+        "tarifa base",
+        "est. de",
+        "incluído",
+        "incluido",
+        "incluída",
+        "incluida",
+        "para retirada",
+        "ganhos",
+        "saldo",
+        "carteira",
+        "dinâmico",
+        "dinamico",
+        "bônus",
+        "bonus",
+        "gorjeta",
+        "pedágio",
+        "pedagio",
+        "taxa",
+        "hoje",
+        "semana",
+        "meta",
+        "mínimo",
+        "minimo",
+        "promoção",
+        "promocao",
+        "missão",
+        "missao",
+        "mais tarde"
+    )
+
+    private val FARE_NEXT_LINE_SKIP = listOf(
+        "/km",
+        "/hr",
+        "/h",
+        "/min",
+        "incluído",
+        "incluido",
+        "incluída",
+        "incluida",
+        "para retirada",
+        "ganhos",
+        "saldo"
+    )
+
     private fun normalizeSpaces(input: String): String {
         return input
             .replace('\u00A0', ' ')
@@ -269,6 +329,72 @@ object RideParser {
             val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
             collectNodes(child, out, depth + 1)
         }
+    }
+
+    private fun findOfferButtonNodes(
+        node: AccessibilityNodeInfo?,
+        out: MutableList<AccessibilityNodeInfo>,
+        depth: Int = 0
+    ) {
+        if (node == null || depth > 35 || out.size >= 8) return
+        val txt = node.text?.toString()?.let { normalizeSpaces(it) }
+        val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
+        if ((!txt.isNullOrEmpty() && OFFER_BUTTON_REGEX.matches(txt)) ||
+            (!desc.isNullOrEmpty() && OFFER_BUTTON_REGEX.matches(desc))
+        ) {
+            out.add(node)
+        }
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        for (i in 0 until count) {
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            findOfferButtonNodes(child, out, depth + 1)
+        }
+    }
+
+    /**
+     * Isola APENAS o cartaz da oferta de corrida (container que possui o botão
+     * Aceitar/Corresponder/Selecionar/Recusar/Ofertar + valor R$ + pares de tempo/km).
+     * Assim ignora ganhos do dia, bolhas dinâmicas (+R$) e outros valores no mapa de fundo.
+     */
+    fun extractOfferCardLines(root: AccessibilityNodeInfo?, packageName: String): List<String> {
+        if (root == null) return emptyList()
+        val isUber = packageName == DriverSettings.PACKAGE_UBER || packageName.lowercase().contains("ubercab.driver")
+        val minPairs = if (isUber) 2 else 1
+
+        val buttonNodes = mutableListOf<AccessibilityNodeInfo>()
+        findOfferButtonNodes(root, buttonNodes)
+
+        for (btn in buttonNodes) {
+            var current: AccessibilityNodeInfo? = btn
+            var levels = 0
+            while (current != null && levels < 12) {
+                val candidateLines = ArrayList<String>(40)
+                collectNodes(current, candidateLines)
+                if (candidateLines.size >= 4) {
+                    val fares = extractMainFareOccurrences(candidateLines)
+                    val pairs = extractTimeDistancePairs(candidateLines)
+                    if (fares.isNotEmpty() && pairs.size >= minPairs) {
+                        return candidateLines
+                    }
+                }
+                current = try { current.parent } catch (_: Exception) { null }
+                levels++
+            }
+        }
+
+        // Suporte exclusivo para lista de "Solicitações" / "Escolha uma" da 99 (sem botão Aceitar único)
+        if (DriverSettings.is99Package(packageName) || packageName.lowercase().contains("99")) {
+            val allLines = ArrayList<String>(80)
+            collectNodes(root, allLines)
+            val joined = allLines.joinToString(" ").lowercase()
+            if (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma")) {
+                if (extractMainFareOccurrences(allLines).isNotEmpty() && extractTimeDistancePairs(allLines).size >= 2) {
+                    return allLines
+                }
+            }
+        }
+
+        return emptyList()
     }
 
     private fun parseDurationFromGroups(hoursStr: String, minsAfterHourStr: String, onlyMinsStr: String): Int? {
@@ -347,44 +473,44 @@ object RideParser {
         return STOP_ADDRESS_SCAN_KEYWORDS.any { lower.contains(it) }
     }
 
-    private fun extractMainFares(lines: List<String>): List<Double> {
-        val candidates = mutableListOf<Double>()
+    private fun extractMainFareOccurrences(lines: List<String>): List<FareOccurrence> {
+        val candidates = mutableListOf<FareOccurrence>()
         for (i in lines.indices) {
             val line = lines[i]
-            val lower = line.lowercase()
-            // Ignora linhas que são R$/km, R$/h, Tarifa base dinâmica ou bônus "+R$ X incluído/incluída"
-            if (lower.contains("/km") ||
-                lower.contains("/hr") ||
-                lower.contains("/h") ||
-                lower.contains("/min") ||
-                lower.contains("tarifa base") ||
-                lower.contains("est. de") ||
-                lower.contains("incluído") ||
-                lower.contains("incluido") ||
-                lower.contains("incluída") ||
-                lower.contains("incluida") ||
-                lower.contains("para retirada")
-            ) {
+            val lower = line.lowercase().trim()
+            val prevTrim = if (i > 0) lines[i - 1].trim() else ""
+            val nextLower = if (i + 1 < lines.size) lines[i + 1].lowercase().trim() else ""
+
+            if (FARE_SKIP_LINE_CONTAINS.any { lower.contains(it) }) {
                 continue
             }
+            if (prevTrim == "+" || prevTrim.endsWith("+")) {
+                continue
+            }
+            if (FARE_NEXT_LINE_SKIP.any { nextLower.startsWith(it) || nextLower.contains("incluíd") || nextLower.contains("incluid") || nextLower.contains("para retirada") }) {
+                // Só ignora se a próxima linha descrever diretamente este número (ex: "R$ 3,25" / "incluído")
+                if (!nextLower.contains("r$")) {
+                    continue
+                }
+            }
 
-            // Trata casos onde "R$" e "29,23" vêm em TextViews separados
+            // Trata casos onde "R$" e "13,04" vêm em TextViews separados
             if ((lower == "r$" || lower == "r$ ") && i + 1 < lines.size) {
                 val nextLine = lines[i + 1].trim()
-                val nextLower = nextLine.lowercase()
-                if (!nextLower.contains("/km") && !nextLower.contains("/h") && !nextLower.contains("/min")) {
+                val nextLineLower = nextLine.lowercase()
+                if (!nextLineLower.contains("/km") && !nextLineLower.contains("/h") && !nextLineLower.contains("/min")) {
                     val numMatch = Regex("^(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?)").find(nextLine)
                     if (numMatch != null) {
                         val value = parseFareValue(numMatch.groupValues[1])
                         if (value != null && value >= 2.0 && value <= 5000.0) {
-                            candidates.add(value)
+                            candidates.add(FareOccurrence(i, value))
                         }
                     }
                 }
             }
 
             FARE_REGEX.findAll(line).forEach { match ->
-                // Ignora valores com sinal '+' antes (ex: "+R$ 3,25", "+R$ 8,00" dinâmico no mapa)
+                // Ignora valores com sinal '+' antes (ex: "+R$ 3,25", "+R$ 1,70", "+R$ 8,00")
                 val before = line.substring(0, match.range.first).trimEnd()
                 if (before.endsWith("+")) {
                     return@forEach
@@ -396,11 +522,15 @@ object RideParser {
                 }
                 val value = parseFareValue(match.groupValues[1])
                 if (value != null && value >= 2.0 && value <= 5000.0) {
-                    candidates.add(value)
+                    candidates.add(FareOccurrence(i, value))
                 }
             }
         }
         return candidates
+    }
+
+    private fun extractMainFares(lines: List<String>): List<Double> {
+        return extractMainFareOccurrences(lines).map { it.value }
     }
 
     private fun extractTimeDistancePairs(lines: List<String>): List<PairOccurrence> {
@@ -567,38 +697,39 @@ object RideParser {
     fun parseRideOffer(packageName: String, lines: List<String>): RideOffer? {
         if (lines.isEmpty()) return null
 
+        val isUber = packageName == DriverSettings.PACKAGE_UBER || packageName.lowercase().contains("ubercab.driver")
+        val is99 = DriverSettings.is99Package(packageName) || packageName.lowercase().contains("99")
         val joinedAll = lines.joinToString(" ").lowercase()
         val structuredPairs = extractTimeDistancePairs(lines)
 
-        val hasExplicitAction = lines.any { line ->
-            val l = line.lowercase()
-            EXPLICIT_OFFER_ACTION_KEYWORDS.any { l.contains(it) }
-        }
+        val hasOfferButton = lines.any { line -> OFFER_BUTTON_REGEX.matches(line.trim()) }
+        val has99ListHeader = is99 && (
+            joinedAll.contains("solicitações") ||
+                joinedAll.contains("solicitacoes") ||
+                joinedAll.contains("escolha uma")
+            )
 
-        // Ignora telas paradas do app (mapa de calor, ganhos do dia, "Hoje, mais tarde", radar vazio)
-        if (IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }) {
-            if (structuredPairs.isEmpty() && !hasExplicitAction) return null
-        }
-
-        val fareCandidates = extractMainFares(lines)
-        if (fareCandidates.isEmpty()) return null
-
-        // Exige pares reais tempo/distância OU botão de oferta explícito + tempo/distância com limite de palavra
-        val hasTimeOrDistWord = lines.any { line ->
-            val l = line.lowercase()
-            if (l.contains("/km") || l.contains("/hr") || l.contains("/h") || l.contains("mínimo") || l.contains("minimo")) {
-                return@any false
-            }
-            TIME_WORD_REGEX.containsMatchIn(line) || DIST_WORD_REGEX.containsMatchIn(line)
-        }
-        val isValidOffer = structuredPairs.isNotEmpty() || (hasExplicitAction && hasTimeOrDistWord)
-        if (!isValidOffer) return null
-
-        val fareBRL = if (structuredPairs.size >= 4) {
-            fareCandidates.first()
+        // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas, ganhos ou bolhas soltas)
+        if (isUber) {
+            if (!hasOfferButton || structuredPairs.size < 2) return null
         } else {
-            fareCandidates.maxOrNull() ?: return null
+            val validNonUberCard = (hasOfferButton && structuredPairs.isNotEmpty()) ||
+                (has99ListHeader && structuredPairs.size >= 2)
+            if (!validNonUberCard) return null
         }
+
+        val fareOccurrences = extractMainFareOccurrences(lines)
+        if (fareOccurrences.isEmpty()) return null
+
+        // Seleciona o valor do próprio cartaz (antes do 1º par tempo/km), nunca maxOrNull() global
+        val firstPairIdx = structuredPairs[0].lineIndex
+        val fareBeforePair = fareOccurrences.filter { it.lineIndex in maxOf(0, firstPairIdx - 14) until firstPairIdx }
+        val chosenFare = when {
+            structuredPairs.size >= 4 -> fareOccurrences.first()
+            fareBeforePair.isNotEmpty() -> fareBeforePair.last()
+            else -> fareOccurrences.first()
+        }
+        val fareBRL = chosenFare.value
         if (fareBRL <= 0.0) return null
 
         val pickupKm: Double
