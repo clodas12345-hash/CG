@@ -62,6 +62,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             lower.contains("indriver")
     }
 
+    private fun isPackageEnabledForReading(pkg: String, settings: DriverSettings): Boolean {
+        val lower = pkg.lowercase()
+        return when {
+            pkg == DriverSettings.PACKAGE_UBER || lower.contains("ubercab.driver") -> settings.readUberEnabled
+            DriverSettings.is99Package(pkg) ||
+                lower.contains("app99.driver") ||
+                lower.contains("taxis99.driver") ||
+                lower.contains("didiglobal.driver") -> settings.read99Enabled
+            pkg == DriverSettings.PACKAGE_INDRIVE || lower.contains("indriver") -> settings.readInDriveEnabled
+            else -> false
+        }
+    }
+
     private fun getSettingsFast(forceRefresh: Boolean = false): DriverSettings {
         val now = SystemClock.elapsedRealtime()
         if (forceRefresh || lastSettingsLoadMs == 0L || (now - lastSettingsLoadMs) > 2000L) {
@@ -124,7 +137,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         settings: DriverSettings,
         scannedReadablePackages: MutableSet<String>
     ): Boolean {
-        if (!isMonitoredPackage(pkg)) return false
+        if (!isPackageEnabledForReading(pkg, settings)) return false
         lastSeenAppPackage = pkg
 
         val cardLines = RideParser.extractOfferCardLines(root, pkg)
@@ -206,7 +219,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = activeRoot?.packageName?.toString()
-        if (activeRoot != null && activePkg != null && isMonitoredPackage(activePkg)) {
+        if (activeRoot != null && activePkg != null && isPackageEnabledForReading(activePkg, settings)) {
             val bounds = Rect()
             activeRoot.getBoundsInScreen(bounds)
             if (processRootNode(activePkg, activeRoot, bounds, settings, scannedReadable)) {
@@ -218,7 +231,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         for (window in windowList) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
             val pkg = root.packageName?.toString() ?: continue
-            if (!isMonitoredPackage(pkg) || pkg in scannedReadable) continue
+            if (!isPackageEnabledForReading(pkg, settings) || pkg in scannedReadable) continue
 
             val bounds = Rect()
             window.getBoundsInScreen(bounds)
@@ -248,18 +261,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         val nowMono = SystemClock.elapsedRealtime()
         val settings = getSettingsFast(forceRefresh = isWindowChange)
+        val isEventEnabledForRead = eventPkg != null && isPackageEnabledForReading(eventPkg, settings)
         val scannedReadable = mutableSetOf<String>()
 
-        if (isEventMonitored && eventPkg != null) {
+        if (isEventEnabledForRead && eventPkg != null) {
             // Throttle leve apenas em rajadas de contentChanged da mesma janela (nunca atrasa o 1º evento!)
             val lastPkgScan = lastScanByPackageMs[eventPkg] ?: 0L
             if (!isWindowChange && (nowMono - lastPkgScan) < 140L) return
             lastScanByPackageMs[eventPkg] = nowMono
 
-            // Caminho mais rápido: lê primeiro a janela ativa se for o próprio app monitorado
+            // Caminho mais rápido: lê primeiro a janela ativa se for o próprio app habilitado
             val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
             val activePkg = activeRoot?.packageName?.toString()
-            if (activeRoot != null && activePkg != null && isMonitoredPackage(activePkg)) {
+            if (activeRoot != null && activePkg != null && isPackageEnabledForReading(activePkg, settings)) {
                 val bounds = Rect()
                 activeRoot.getBoundsInScreen(bounds)
                 if (processRootNode(activePkg, activeRoot, bounds, settings, scannedReadable)) {
@@ -292,6 +306,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             if (eventPkg in scannedReadable && !isWindowChange) return
         }
 
+        // Ignora contentChanged de apps desmarcados pelo motorista
+        if (!isEventEnabledForRead && !isWindowChange) return
+
         // Varre todas as janelas visíveis (essencial para tela dividida e pop-up flutuante)
         if (!isWindowChange && (nowMono - lastFullWindowScanMs) < 180L) return
         lastFullWindowScanMs = nowMono
@@ -300,14 +317,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         for (window in windowList) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
             val pkg = root.packageName?.toString() ?: continue
-            if (!isMonitoredPackage(pkg) || pkg in scannedReadable) continue
+            if (!isPackageEnabledForReading(pkg, settings) || pkg in scannedReadable) continue
 
             val bounds = Rect()
             window.getBoundsInScreen(bounds)
             processRootNode(pkg, root, bounds, settings, scannedReadable)
         }
 
-        if (isWindowChange && isEventMonitored) {
+        if (isWindowChange && isEventEnabledForRead) {
             scheduleBurstFollowUp()
         }
     }

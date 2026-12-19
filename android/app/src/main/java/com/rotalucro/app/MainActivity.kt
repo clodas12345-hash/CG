@@ -108,7 +108,17 @@ class MainActivity : AppCompatActivity() {
         binding.btnSaveConfigClicador.setOnClickListener {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
-            Toast.makeText(this, "Configurações do clicador salvas com sucesso", Toast.LENGTH_SHORT).show()
+            val activeApps = listOfNotNull(
+                if (updated.readUberEnabled) "Uber" else null,
+                if (updated.read99Enabled) "99" else null,
+                if (updated.readInDriveEnabled) "InDrive" else null
+            )
+            val msg = if (activeApps.isEmpty()) {
+                "Salvo — nenhum app marcado para leitura"
+            } else {
+                "Salvo — lendo: ${activeApps.joinToString(", ")}"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -561,6 +571,9 @@ class MainActivity : AppCompatActivity() {
         binding.switchClickerEnabled.isChecked = s.clickerEnabled
         binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
         binding.switchPushHeadsUpEnabled.isChecked = s.pushHeadsUpEnabled
+        binding.cbReadUber.isChecked = s.readUberEnabled
+        binding.cbRead99.isChecked = s.read99Enabled
+        binding.cbReadInDrive.isChecked = s.readInDriveEnabled
 
         val appIdx = when {
             s.clickerTargetPackage == DriverSettings.PACKAGE_INDRIVE -> 0
@@ -619,7 +632,10 @@ class MainActivity : AppCompatActivity() {
             clickerMode = mode,
             popupPosition = pos,
             voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked,
-            pushHeadsUpEnabled = binding.switchPushHeadsUpEnabled.isChecked
+            pushHeadsUpEnabled = binding.switchPushHeadsUpEnabled.isChecked,
+            readUberEnabled = binding.cbReadUber.isChecked,
+            read99Enabled = binding.cbRead99.isChecked,
+            readInDriveEnabled = binding.cbReadInDrive.isChecked
         )
     }
 
