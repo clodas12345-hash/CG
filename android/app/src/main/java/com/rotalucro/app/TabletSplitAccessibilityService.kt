@@ -90,7 +90,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     )
 
     private val rejectClickRegex = Regex(
-        "\\b(?:recusar|ignorar|rejeitar|dispensar|pular|passar)\\b",
+        "\\b(?:recusar|ignorar|rejeitar|dispensar|pular|passar|fechar)\\b",
         RegexOption.IGNORE_CASE
     )
 

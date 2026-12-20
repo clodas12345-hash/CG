@@ -44,6 +44,7 @@ object RideParser {
     private val DATE_ONLY_REGEX = Regex("^\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?(?:\\s+\\d{1,2}:\\d{2})?$")
     private val PURE_DIST_REGEX = Regex("^\\d+(?:[.,]\\d+)?\\s*(?:km|m)$", RegexOption.IGNORE_CASE)
     private val PURE_DURATION_REGEX = Regex("^$DURATION_PATTERN$", RegexOption.IGNORE_CASE)
+    private val PURE_DURATION_DOT_REGEX = Regex("^$DURATION_PATTERN\\.?$", RegexOption.IGNORE_CASE)
     private val RATING_ONLY_REGEX = Regex("^(?:[★⭐]\\s*)?[1-5][.,]\\d{1,2}(?:\\s*\\(\\d+\\))?(?:\\s*[·•]\\s*\\+?\\d+\\s*corridas?)?$", RegexOption.IGNORE_CASE)
     private val PARADA_ONLY_REGEX = Regex("^(?:\\d+\\s+)?paradas?$", RegexOption.IGNORE_CASE)
     private val LEADING_BULLET_REGEX = Regex("^[•·●■▪▸►→»\\-–—,:;\\s]+")
@@ -83,7 +84,11 @@ object RideParser {
         "ofertar",
         "escolher",
         "confirmar",
-        "cancelar"
+        "cancelar",
+        "ofereça sua tarifa",
+        "ofereca sua tarifa",
+        "aceitar por",
+        "fechar"
     )
 
     private val IDLE_SCREEN_MARKERS = listOf(
@@ -153,7 +158,12 @@ object RideParser {
         "verificado",
         "chegue antes",
         "electric-pro",
-        "▲ ir"
+        "▲ ir",
+        "pedido de viagem",
+        "ofereça sua tarifa",
+        "ofereca sua tarifa",
+        "aceitar por",
+        "fechar"
     )
 
     private val ADDRESS_EXACT_NOISE = setOf(
@@ -165,7 +175,8 @@ object RideParser {
         "ponto de embarque", "ponto de destino", "parada", "paradas",
         "uber", "uber →", "uberx", "uber x", "priority", "exclusivo",
         "comfort", "black", "green", "pop", "plus", "99pop", "99plus",
-        "dinheiro", "cartão", "cartao", "pix", "→", "»", "1", "x", "×", "✕", "✖"
+        "dinheiro", "cartão", "cartao", "pix", "fechar", "pedido de viagem",
+        "→", "»", "1", "a", "b", "x", "×", "✕", "✖"
     )
 
     private val ADDRESS_UI_PHRASE_CONTAINS = listOf(
@@ -392,6 +403,10 @@ object RideParser {
                 joinedLower.contains("est. de") ||
                     joinedLower.contains("radar de viagens") ||
                     joinedLower.contains("tenho interesse") ||
+                    joinedLower.contains("pedido de viagem") ||
+                    joinedLower.contains("ofereça sua tarifa") ||
+                    joinedLower.contains("ofereca sua tarifa") ||
+                    joinedLower.contains("aceitar por") ||
                     joinedLower.contains("exclusivo") ||
                     joinedLower.contains("priority") ||
                     joinedLower.contains("prioritário") ||
@@ -413,12 +428,35 @@ object RideParser {
     /**
      * Isola APENAS o cartaz da oferta de corrida (container que possui o botão
      * Aceitar/Corresponder/Selecionar/Recusar/Ofertar/Tenho interesse + valor R$ + pares de tempo/km).
-     * Assim ignora ganhos do dia, bolhas dinâmicas (+R$) e outros valores no mapa de fundo.
+     * No inDrive, os selos de tempo/km ("3 min"/"1,3 km" e "23 min"/"9,7 km") ficam no mapa acima do cartão,
+     * por isso a varredura completa da tela garante ler ambos os trechos.
      */
     fun extractOfferCardLines(root: AccessibilityNodeInfo?, packageName: String): List<String> {
         if (root == null) return emptyList()
-        val isUber = packageName == DriverSettings.PACKAGE_UBER || packageName.lowercase().contains("ubercab.driver")
-        val minPreferredPairs = if (isUber) 2 else 1
+        val pkgLower = packageName.lowercase()
+        val isUber = packageName == DriverSettings.PACKAGE_UBER || pkgLower.contains("ubercab.driver")
+        val isInDrive = packageName == DriverSettings.PACKAGE_INDRIVE || pkgLower.contains("indriver")
+        val minPreferredPairs = if (isUber || isInDrive) 2 else 1
+
+        // No inDrive, inclui sempre o root completo para capturar os selos A/B do mapa + cartão "Pedido de viagem"
+        if (isInDrive) {
+            val allLines = ArrayList<String>(120)
+            collectNodes(root, allLines)
+            if (allLines.isNotEmpty()) {
+                val joined = allLines.joinToString(" ").lowercase()
+                val hasInDriveOffer = allLines.any { isOfferButtonText(it) } ||
+                    joined.contains("pedido de viagem") ||
+                    joined.contains("ofereça sua tarifa") ||
+                    joined.contains("ofereca sua tarifa") ||
+                    joined.contains("aceitar por r$")
+                val fares = extractMainFareOccurrences(allLines)
+                val pairs = extractTimeDistancePairs(allLines)
+                val hasRatePerKm = joined.contains("/km")
+                if (hasInDriveOffer && fares.isNotEmpty() && (pairs.isNotEmpty() || hasRatePerKm)) {
+                    return allLines
+                }
+            }
+        }
 
         val buttonNodes = mutableListOf<AccessibilityNodeInfo>()
         findOfferButtonNodes(root, buttonNodes)
@@ -455,7 +493,7 @@ object RideParser {
 
         val joined = allLines.joinToString(" ").lowercase()
         val hasOfferBtnInAll = allLines.any { isOfferButtonText(it) }
-        val is99List = (DriverSettings.is99Package(packageName) || packageName.lowercase().contains("99")) &&
+        val is99List = (DriverSettings.is99Package(packageName) || pkgLower.contains("99")) &&
             (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
 
         val fares = extractMainFareOccurrences(allLines)
@@ -494,10 +532,11 @@ object RideParser {
 
     private fun isNoiseLine(line: String): Boolean {
         val lower = line.lowercase().trim()
+        val lowerNoTilde = lower.removePrefix("~").trim()
         if (lower.isEmpty()) return true
         if (lower in ADDRESS_EXACT_NOISE) return true
         if (CLOCK_REGEX.matches(lower) || DATE_ONLY_REGEX.matches(lower)) return true
-        if (PURE_DIST_REGEX.matches(lower) || PURE_DURATION_REGEX.matches(lower)) return true
+        if (PURE_DIST_REGEX.matches(lowerNoTilde) || PURE_DURATION_DOT_REGEX.matches(lowerNoTilde)) return true
         if (RATING_ONLY_REGEX.matches(lower) || PARADA_ONLY_REGEX.matches(lower)) return true
         return NOISE_CONTAINS.any { lower.contains(it) }
     }
@@ -505,6 +544,7 @@ object RideParser {
     private fun isAddressNoiseLine(line: String): Boolean {
         val cleaned = cleanAddressText(line)
         val lower = cleaned.lowercase()
+        val lowerNoTilde = lower.removePrefix("~").trim()
         if (lower.length < 3) return true
         if (lower in ADDRESS_EXACT_NOISE) return true
         if (lower.contains("r$") || lower.contains("/km") || lower.contains("/hr") || lower.contains("/h") || lower.contains("/min")) {
@@ -514,7 +554,7 @@ object RideParser {
             return true
         }
         if (CLOCK_REGEX.matches(lower) || DATE_ONLY_REGEX.matches(lower)) return true
-        if (PURE_DIST_REGEX.matches(lower) || PURE_DURATION_REGEX.matches(lower)) return true
+        if (PURE_DIST_REGEX.matches(lowerNoTilde) || PURE_DURATION_DOT_REGEX.matches(lowerNoTilde)) return true
         if (RATING_ONLY_REGEX.matches(lower) || PARADA_ONLY_REGEX.matches(lower)) return true
         if (NOISE_CONTAINS.any { lower.contains(it) }) return true
         if (ADDRESS_UI_PHRASE_CONTAINS.any { lower.contains(it) }) return true
@@ -664,6 +704,51 @@ object RideParser {
                 }
             }
         }
+
+        // Suporte nativo aos selos do mapa do inDrive, onde tempo e distância vêm em linhas separadas:
+        // linha i = "3 min", linha i+1 = "1,3 km" (e "23 min" / "9,7 km")
+        // Não casa "~1,3 km" do rodapé com tempos não relacionados.
+        if (pairs.size < 2) {
+            val usedIndexes = mutableSetOf<Int>()
+            for (i in lines.indices) {
+                if (i in usedIndexes || i + 1 >= lines.size) continue
+                val cur = lines[i].trim()
+                val next = lines[i + 1].trim()
+                if (cur.startsWith("~") || next.startsWith("~")) continue
+                val durCur = PURE_DURATION_REGEX.find(cur)
+                val distNext = PURE_DIST_REGEX.find(next)
+                if (durCur != null && distNext != null) {
+                    val mins = parseDurationFromGroups(durCur.groupValues[1], durCur.groupValues[2], durCur.groupValues[3])
+                    val parts = Regex("(\\d+(?:[.,]\\d+)?)\\s*(km|m)", RegexOption.IGNORE_CASE).find(next)
+                    val km = if (parts != null) parseDistanceKm(parts.groupValues[1], parts.groupValues[2]) else null
+                    if (mins != null && km != null && mins > 0 && km >= 0.0) {
+                        val isDup = pairs.any { it.mins == mins && abs(it.km - km) < 0.001 }
+                        if (!isDup) {
+                            pairs.add(PairOccurrence(i, mins, km, ""))
+                        }
+                        usedIndexes.add(i)
+                        usedIndexes.add(i + 1)
+                    }
+                    continue
+                }
+                val distCur = PURE_DIST_REGEX.find(cur)
+                val durNext = PURE_DURATION_REGEX.find(next)
+                if (distCur != null && durNext != null) {
+                    val parts = Regex("(\\d+(?:[.,]\\d+)?)\\s*(km|m)", RegexOption.IGNORE_CASE).find(cur)
+                    val km = if (parts != null) parseDistanceKm(parts.groupValues[1], parts.groupValues[2]) else null
+                    val mins = parseDurationFromGroups(durNext.groupValues[1], durNext.groupValues[2], durNext.groupValues[3])
+                    if (mins != null && km != null && mins > 0 && km >= 0.0) {
+                        val isDup = pairs.any { it.mins == mins && abs(it.km - km) < 0.001 }
+                        if (!isDup) {
+                            pairs.add(PairOccurrence(i, mins, km, ""))
+                        }
+                        usedIndexes.add(i)
+                        usedIndexes.add(i + 1)
+                    }
+                }
+            }
+            pairs.sortBy { it.lineIndex }
+        }
         return pairs
     }
 
@@ -791,13 +876,31 @@ object RideParser {
     fun parseRideOffer(packageName: String, lines: List<String>): RideOffer? {
         if (lines.isEmpty()) return null
 
-        val isUber = packageName == DriverSettings.PACKAGE_UBER || packageName.lowercase().contains("ubercab.driver")
-        val is99 = DriverSettings.is99Package(packageName) || packageName.lowercase().contains("99")
+        val pkgLower = packageName.lowercase()
+        val isUber = packageName == DriverSettings.PACKAGE_UBER || pkgLower.contains("ubercab.driver")
+        val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
+        val isInDrive = packageName == DriverSettings.PACKAGE_INDRIVE || pkgLower.contains("indriver")
         val joinedAll = lines.joinToString(" ").lowercase()
         val structuredPairs = extractTimeDistancePairs(lines)
 
+        // Taxa R$/km exibida pelo próprio inDrive (ex.: "R$ 2,7/km") como fallback se os selos do mapa não forem texto
+        val inDriveRatePerKm: Double? = if (isInDrive) {
+            Regex("R\\$\\s*(\\d+(?:[.,]\\d+)?)\\s*/\\s*km", RegexOption.IGNORE_CASE)
+                .find(joinedAll)
+                ?.groupValues?.getOrNull(1)
+                ?.replace(",", ".")
+                ?.toDoubleOrNull()
+                ?.takeIf { it in 0.3..30.0 }
+        } else null
+
         val hasOfferButton = lines.any { line -> isOfferButtonText(line) }
         val hasStrongCard = hasStrongOfferHint(joinedAll, structuredPairs.size)
+        val hasInDriveHeader = isInDrive && (
+            joinedAll.contains("pedido de viagem") ||
+                joinedAll.contains("ofereça sua tarifa") ||
+                joinedAll.contains("ofereca sua tarifa") ||
+                joinedAll.contains("aceitar por r$")
+            )
         val has99ListHeader = is99 && (
             joinedAll.contains("solicitações") ||
                 joinedAll.contains("solicitacoes") ||
@@ -807,22 +910,40 @@ object RideParser {
         // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas sem oferta)
         if (isUber) {
             if ((!hasOfferButton && !hasStrongCard) || structuredPairs.isEmpty()) return null
+        } else if (isInDrive) {
+            val validInDrive = (hasOfferButton || hasInDriveHeader || hasStrongCard) &&
+                (structuredPairs.isNotEmpty() || inDriveRatePerKm != null)
+            if (!validInDrive) return null
         } else {
             val validNonUberCard = ((hasOfferButton || hasStrongCard) && structuredPairs.isNotEmpty()) ||
                 (has99ListHeader && structuredPairs.size >= 2)
             if (!validNonUberCard) return null
         }
 
-        val fareOccurrences = extractMainFareOccurrences(lines)
+        // No inDrive, corta antes de "Ofereça sua tarifa" / "Aceitar por" para ignorar os botões de contraproposta (ex.: R$ 33, R$ 36)
+        val fareSearchLines = if (isInDrive) {
+            val cutIdx = lines.indexOfFirst { l ->
+                val ll = l.lowercase()
+                ll.contains("ofereça sua tarifa") || ll.contains("ofereca sua tarifa")
+            }
+            if (cutIdx > 0) lines.subList(0, cutIdx) else lines
+        } else lines
+
+        val fareOccurrences = extractMainFareOccurrences(fareSearchLines)
+            .ifEmpty { extractMainFareOccurrences(lines) }
         if (fareOccurrences.isEmpty()) return null
 
-        // Seleciona o valor do próprio cartaz (antes do 1º par tempo/km), nunca maxOrNull() global
-        val firstPairIdx = structuredPairs[0].lineIndex
-        val fareBeforePair = fareOccurrences.filter { it.lineIndex in maxOf(0, firstPairIdx - 14) until firstPairIdx }
-        val chosenFare = when {
-            structuredPairs.size >= 4 -> fareOccurrences.first()
-            fareBeforePair.isNotEmpty() -> fareBeforePair.last()
-            else -> fareOccurrences.first()
+        // Seleciona o valor do próprio cartaz (no inDrive, sempre o 1º valor principal antes dos botões R$ 33 / R$ 36)
+        val chosenFare = if (isInDrive || structuredPairs.isEmpty()) {
+            fareOccurrences.first()
+        } else {
+            val firstPairIdx = structuredPairs[0].lineIndex
+            val fareBeforePair = fareOccurrences.filter { it.lineIndex in maxOf(0, firstPairIdx - 14) until firstPairIdx }
+            when {
+                structuredPairs.size >= 4 -> fareOccurrences.first()
+                fareBeforePair.isNotEmpty() -> fareBeforePair.last()
+                else -> fareOccurrences.first()
+            }
         }
         val fareBRL = chosenFare.value
         if (fareBRL <= 0.0) return null
@@ -837,6 +958,25 @@ object RideParser {
             pickupKm = structuredPairs[0].km
             tripMin = structuredPairs[1].mins
             tripKm = structuredPairs[1].km
+        } else if (isInDrive && inDriveRatePerKm != null) {
+            val approxPickupKm = Regex("~\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)", RegexOption.IGNORE_CASE)
+                .find(joinedAll)
+                ?.let { m -> parseDistanceKm(m.groupValues[1], m.groupValues[2]) }
+            val singlePair = structuredPairs.getOrNull(0)
+            val estimatedTotalKm = (fareBRL / inDriveRatePerKm).coerceIn(1.0, 200.0)
+            if (singlePair != null && approxPickupKm != null && singlePair.km > approxPickupKm + 1.0) {
+                // O único par visível é o da viagem (selo B); embarque vem de "~X km"
+                pickupKm = approxPickupKm
+                tripKm = singlePair.km
+                pickupMin = (pickupKm * 2.5).toInt().coerceIn(1, 30)
+                tripMin = singlePair.mins
+            } else {
+                val resolvedPickupKm = approxPickupKm ?: singlePair?.km ?: 1.0
+                pickupKm = resolvedPickupKm
+                tripKm = (estimatedTotalKm - resolvedPickupKm).coerceAtLeast(1.0)
+                pickupMin = singlePair?.mins ?: (pickupKm * 2.5).toInt().coerceIn(1, 30)
+                tripMin = (tripKm * 2.4).toInt().coerceIn(3, 180)
+            }
         } else {
             val safeText = lines.filter { line ->
                 val lower = line.lowercase()
@@ -882,7 +1022,7 @@ object RideParser {
         // 1) Extração posicional exata logo após os pares tempo/distância (Uber e 99)
         var originFromPairs: String? = null
         var destFromPairs: String? = null
-        if (structuredPairs.isNotEmpty()) {
+        if (!isInDrive && structuredPairs.isNotEmpty()) {
             val p0 = structuredPairs[0]
             val p1 = structuredPairs.getOrNull(1)
             val p2 = structuredPairs.getOrNull(2)
@@ -892,23 +1032,87 @@ object RideParser {
             }
         }
 
-        // 2) Fallback: linhas estruturadas de endereço (sem ruído de UI como "Hoje, mais tarde")
-        val fallbackCandidates = lines.mapNotNull { rawLine ->
-            if (isNoiseLine(rawLine) || rawLine.contains("R$")) return@mapNotNull null
-            val cleaned = cleanAddressText(rawLine)
-            if (cleaned.length <= 6) return@mapNotNull null
-            if (!looksLikeStructuredAddress(cleaned)) return@mapNotNull null
-            cleaned
-        }.distinctBy { it.lowercase() }
+        // 2) Fallback (e método principal no inDrive, onde os selos A/B ficam no mapa acima do cartão):
+        // linhas estruturadas de endereço (sem ruído de UI, nome de passageiro ou rótulos do mapa como "Shopping Penha")
+        fun collectStructuredCandidates(srcLines: List<String>): List<String> {
+            val out = mutableListOf<String>()
+            val seen = mutableSetOf<String>()
+            var i = 0
+            while (i < srcLines.size) {
+                val rawLine = srcLines[i]
+                if (isNoiseLine(rawLine) || rawLine.contains("R$")) {
+                    i++
+                    continue
+                }
+                val cleaned = cleanAddressText(rawLine)
+                if (cleaned.length <= 6 || !looksLikeStructuredAddress(cleaned)) {
+                    i++
+                    continue
+                }
+                var merged = cleaned
+                var consumedNext = false
+                if (isInDrive && i + 1 < srcLines.size) {
+                    val nextRaw = srcLines[i + 1]
+                    if (!isPairLine(nextRaw) && !isStopActionLine(nextRaw) && !nextRaw.contains("R$")) {
+                        val nextClean = cleanAddressText(nextRaw)
+                        val isParenContinuation = nextClean.startsWith("(") ||
+                            (Regex(",\\s*[A-Za-zÀ-ÿ\\s]+-\\s*[A-Z]{2}\\b|\\b\\d{5}-\\d{3}\\b").containsMatchIn(nextClean) &&
+                                !looksLikeStreetAddress(nextClean))
+                        if (isParenContinuation &&
+                            nextClean.length in 3..70 &&
+                            !isAddressNoiseLine(nextClean) &&
+                            !looksLikeStreetAddress(nextClean) &&
+                            (merged.length + nextClean.length) <= 130
+                        ) {
+                            merged = "$merged $nextClean".replace(Regex("\\s{2,}"), " ").trim()
+                            consumedNext = true
+                        }
+                    }
+                }
+                val key = merged.lowercase()
+                if (seen.add(key)) {
+                    out.add(merged)
+                }
+                i += if (consumedNext) 2 else 1
+            }
+            return out
+        }
 
-        val origin = originFromPairs
-            ?: fallbackCandidates.getOrNull(0)
-            ?: "Embarque detectado na tela"
+        val fallbackCandidates = if (isInDrive) {
+            val startIdx = (chosenFare.lineIndex + 1).coerceAtMost(lines.size)
+            val endIdx = lines.indexOfFirst { l ->
+                val ll = l.lowercase()
+                ll.contains("ofereça sua tarifa") || ll.contains("ofereca sua tarifa") || ll.contains("aceitar por")
+            }.let { if (it > startIdx) it else lines.size }
+            val sheetLines = lines.subList(startIdx, endIdx)
+            val sheetCandidates = collectStructuredCandidates(sheetLines)
+            if (sheetCandidates.size >= 2) sheetCandidates else {
+                (sheetCandidates + collectStructuredCandidates(lines)).distinctBy { it.lowercase() }
+            }
+        } else {
+            collectStructuredCandidates(lines)
+        }
 
-        val dest = when {
-            destFromPairs != null && !destFromPairs.equals(origin, ignoreCase = true) -> destFromPairs
-            else -> fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
+        val origin = if (isInDrive) {
+            fallbackCandidates.getOrNull(0)
+                ?: originFromPairs
+                ?: "Embarque detectado na tela"
+        } else {
+            originFromPairs
+                ?: fallbackCandidates.getOrNull(0)
+                ?: "Embarque detectado na tela"
+        }
+
+        val dest = if (isInDrive) {
+            fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
+                ?: destFromPairs?.takeIf { !it.equals(origin, ignoreCase = true) }
                 ?: "Destino detectado na tela"
+        } else {
+            when {
+                destFromPairs != null && !destFromPairs.equals(origin, ignoreCase = true) -> destFromPairs
+                else -> fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
+                    ?: "Destino detectado na tela"
+            }
         }
 
         val region = RideCalculator.extractRegion(origin)
