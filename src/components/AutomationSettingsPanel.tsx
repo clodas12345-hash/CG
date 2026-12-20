@@ -398,17 +398,17 @@ export function AutomationSettingsPanel({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Duração do clique (ms)
+                Duração do clique (s)
               </label>
               <input
                 type="number"
-                min={20}
-                max={1000}
-                value={automation.tapDurationMs ?? 60}
+                min={1}
+                max={5}
+                value={Math.round((automation.tapDurationMs ?? 60) / 1000) || 1}
                 onChange={(e) =>
                   onChangeAutomation({
                     ...automation,
-                    tapDurationMs: Math.max(20, Math.min(1000, Number(e.target.value) || 60)),
+                    tapDurationMs: Math.max(1, Math.min(5, Number(e.target.value) || 1)) * 1000,
                   })
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
@@ -417,17 +417,17 @@ export function AutomationSettingsPanel({
 
             <div>
               <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Duração do arraste (ms)
+                Duração do arraste (s)
               </label>
               <input
                 type="number"
-                min={100}
-                max={3000}
-                value={automation.swipeDurationMs ?? 450}
+                min={1}
+                max={10}
+                value={Math.round((automation.swipeDurationMs ?? 450) / 1000) || 1}
                 onChange={(e) =>
                   onChangeAutomation({
                     ...automation,
-                    swipeDurationMs: Math.max(100, Math.min(3000, Number(e.target.value) || 450)),
+                    swipeDurationMs: Math.max(1, Math.min(10, Number(e.target.value) || 1)) * 1000,
                   })
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
@@ -436,17 +436,17 @@ export function AutomationSettingsPanel({
 
             <div>
               <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Atraso antes do passo (ms)
+                Atraso antes do passo (s)
               </label>
               <input
                 type="number"
-                min={50}
-                max={10000}
-                value={automation.stepDelayMs ?? 300}
+                min={1}
+                max={30}
+                value={Math.round((automation.stepDelayMs ?? 300) / 1000) || 1}
                 onChange={(e) =>
                   onChangeAutomation({
                     ...automation,
-                    stepDelayMs: Math.max(50, Math.min(10000, Number(e.target.value) || 300)),
+                    stepDelayMs: Math.max(1, Math.min(30, Number(e.target.value) || 1)) * 1000,
                   })
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
@@ -455,17 +455,17 @@ export function AutomationSettingsPanel({
 
             <div>
               <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Espera entre ciclos (ms)
+                Espera entre ciclos (s)
               </label>
               <input
                 type="number"
-                min={200}
-                max={30000}
-                value={automation.loopDelayMs ?? 2000}
+                min={1}
+                max={60}
+                value={Math.round((automation.loopDelayMs ?? 2000) / 1000) || 2}
                 onChange={(e) =>
                   onChangeAutomation({
                     ...automation,
-                    loopDelayMs: Math.max(200, Math.min(30000, Number(e.target.value) || 2000)),
+                    loopDelayMs: Math.max(1, Math.min(60, Number(e.target.value) || 2)) * 1000,
                   })
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
