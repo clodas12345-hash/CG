@@ -70,6 +70,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var pausedUntilMs: Long = 0L
     private val lastOfferSignatures = mutableMapOf<String, String>()
     private val lastOfferTimestamps = mutableMapOf<String, Long>()
+    private val recentOfferShownMs = mutableMapOf<String, Long>()
     private val dismissedOfferSignatures = mutableMapOf<String, String>()
     private val dismissedOfferTimestamps = mutableMapOf<String, Long>()
     private val pendingOffers = mutableMapOf<String, PendingOffer>()
@@ -261,18 +262,34 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val now = System.currentTimeMillis()
-        val signature = "${offer.fareBRL}_${offer.originAddress}_${offer.destinationAddress}"
-        val lastSig = lastOfferSignatures[pkg]
-        val lastTime = lastOfferTimestamps[pkg] ?: 0L
+        val sameOfferCooldownMs = 30_000L
+        val normalizedDest = offer.destinationAddress
+            .trim()
+            .lowercase(java.util.Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+        val fareFormatted = String.format(java.util.Locale.US, "%.2f", offer.fareBRL)
+        val signature = "${fareFormatted}_$normalizedDest"
+        val offerKey = "$pkg|$signature"
+
+        // Limpa registros antigos para manter o mapa enxuto
+        val it = recentOfferShownMs.entries.iterator()
+        while (it.hasNext()) {
+            if ((now - it.next().value) >= 60_000L) {
+                it.remove()
+            }
+        }
+
+        val lastShownSame = recentOfferShownMs[offerKey] ?: 0L
         val dismissedSig = dismissedOfferSignatures[pkg]
         val dismissedAt = dismissedOfferTimestamps[pkg] ?: 0L
-        val recentlyDismissedSame = dismissedSig == signature && (now - dismissedAt) < 45_000L
-        if ((lastSig == signature && (now - lastTime) < 12_000L) || recentlyDismissedSame) {
+        val recentlyDismissedSame = dismissedSig == signature && (now - dismissedAt) < sameOfferCooldownMs
+        if ((now - lastShownSame) < sameOfferCooldownMs || recentlyDismissedSame) {
             foundOfferPackages.add(pkg)
             return true
         }
         lastOfferSignatures[pkg] = signature
         lastOfferTimestamps[pkg] = now
+        recentOfferShownMs[offerKey] = now
         dismissedOfferSignatures.remove(pkg)
         dismissedOfferTimestamps.remove(pkg)
         foundOfferPackages.add(pkg)
@@ -303,6 +320,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     // Permite tentar exibir novamente no próximo evento se falhou (ex: permissão liberada depois)
                     lastOfferSignatures.remove(pkg)
                     lastOfferTimestamps.remove(pkg)
+                    recentOfferShownMs.remove(offerKey)
                 }
             )
         }

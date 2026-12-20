@@ -1,4 +1,4 @@
-name: Gerar APK Giro Certo
+name: Gerar APK Click Certo
 
 on:
   push:
@@ -207,13 +207,13 @@ jobs:
 
           if [ "$SIGN_MODE" = "release" ]; then
             APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
-            ARTIFACT_NAME="GiroCerto"
+            ARTIFACT_NAME="ClickCerto"
           elif [ "$SIGN_MODE" = "debug_fixed" ]; then
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-            ARTIFACT_NAME="GiroCerto"
+            ARTIFACT_NAME="ClickCerto"
           else
             APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-            ARTIFACT_NAME="GiroCerto"
+            ARTIFACT_NAME="ClickCerto"
           fi
 
           if [ ! -f "$APK_SRC" ]; then
@@ -221,7 +221,7 @@ jobs:
             exit 1
           fi
 
-          cp "$APK_SRC" "release-artifacts/GiroCerto.apk"
+          cp "$APK_SRC" "release-artifacts/ClickCerto.apk"
 
           CERT_SHA256="indisponível"
           CERT_SHA1="indisponível"
@@ -246,7 +246,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT_NAME }}
-          path: release-artifacts/GiroCerto.apk
+          path: release-artifacts/ClickCerto.apk
           retention-days: 30
           if-no-files-found: error
 
@@ -255,12 +255,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}-c{1}', env.FINAL_NAME, env.FINAL_CODE) }}
-          name: ${{ format('Giro Certo v{0} (código {1})', env.FINAL_NAME, env.FINAL_CODE) }}
+          name: ${{ format('CLICK CERTO v{0} (código {1})', env.FINAL_NAME, env.FINAL_CODE) }}
           body: |
-            ## 📱 Giro Certo · GKD Mobility — Versão Android
+            ## 📱 CLICK CERTO · GKD Mobility — Versão Android
 
             ### 🚀 Como instalar / atualizar no celular
-            1. Baixe o arquivo **`GiroCerto.apk`** abaixo pelo navegador do celular.
+            1. Baixe o arquivo **`ClickCerto.apk`** abaixo pelo navegador do celular.
             2. Toque no arquivo baixado para abrir.
             3. Mantendo a mesma keystore fixa (`${{ env.SIGN_MODE }}`) e `applicationId = com.rotalucro.app`, a nova versão **atualiza por cima sem perder endereços, histórico ou configurações**.
 
@@ -273,7 +273,7 @@ jobs:
 
             ---
             *Build gerado automaticamente pelo GitHub Actions (Execução #${{ github.run_number }}).*
-          files: release-artifacts/GiroCerto.apk
+          files: release-artifacts/ClickCerto.apk
           draft: false
           prerelease: false
         env:
