@@ -129,7 +129,7 @@ class FloatingClickerController(
                 completedCycles++
             }
             // Converte segundos configurados em milissegundos para o handler
-            val stepDelaySec = if (wrapped) settings.intervalSec.coerceAtLeast(1) else (steps[currentStepIndex].delayMs / 1000L).coerceAtLeast(1L)
+            val stepDelaySec = settings.intervalSec.coerceAtLeast(1)
             val nextDelayMs = stepDelaySec * 1000L
             handler.postDelayed(this, nextDelayMs)
         }
