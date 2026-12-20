@@ -774,6 +774,31 @@ export function isSpRegionSelected(preset: SpRegionPreset, preferredKeys: string
   return isPointInPreferredHexes(preset.lat, preset.lng, new Set(preferredKeys));
 }
 
+function unmarkPointCompletely(
+  keySet: Set<string>,
+  lat: number,
+  lng: number,
+  targetTier: HexTierId,
+  maxTotalKeys = 4000
+): void {
+  const targetIdx = Math.max(0, tierIndexFineToCoarse(targetTier));
+  const { q: tq, r: tr } = latLngToAxial(lat, lng, targetTier);
+  unmarkHexCleanly(keySet, targetTier, tq, tr, maxTotalKeys);
+
+  for (let i = 0; i < HEX_TIERS_FINE_TO_COARSE.length; i++) {
+    const t = HEX_TIERS_FINE_TO_COARSE[i].id;
+    const { q: cq, r: cr } = latLngToAxial(lat, lng, t);
+    const k = makeHexKey(t, cq, cr);
+    const ex = `!${k}`;
+    if (i <= targetIdx) {
+      keySet.delete(k);
+      keySet.delete(ex);
+    } else if (keySet.has(k) || keySet.has(ex)) {
+      unmarkHexCleanly(keySet, t, cq, cr, maxTotalKeys);
+    }
+  }
+}
+
 export function toggleSpRegionPreset(
   currentKeys: string[],
   preset: SpRegionPreset,
@@ -788,7 +813,7 @@ export function toggleSpRegionPreset(
     }
     return healAndJoinPreferredHexKeys(Array.from(nextSet), maxTotalKeys);
   } else {
-    unmarkHexCleanly(nextSet, preset.tier, q, r, maxTotalKeys);
+    unmarkPointCompletely(nextSet, preset.lat, preset.lng, preset.tier, maxTotalKeys);
     return Array.from(nextSet);
   }
 }
@@ -811,8 +836,7 @@ export function applySpRegionPresetsBatch(
     return healAndJoinPreferredHexKeys(Array.from(nextSet), maxTotalKeys);
   } else {
     for (const preset of presets) {
-      const { q, r } = latLngToAxial(preset.lat, preset.lng, preset.tier);
-      unmarkHexCleanly(nextSet, preset.tier, q, r, maxTotalKeys);
+      unmarkPointCompletely(nextSet, preset.lat, preset.lng, preset.tier, maxTotalKeys);
     }
     return Array.from(nextSet);
   }

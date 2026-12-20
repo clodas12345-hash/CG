@@ -1372,6 +1372,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderSpRegionChecklist() {
+        val prevScrollY = binding.svSpRegionChecklist.scrollY
         val totalPresets = RideStorage.SP_REGION_PRESETS.size
         val activeCount = RideStorage.SP_REGION_PRESETS.count {
             RideStorage.isSpRegionPresetSelected(it, selectedPreferredHexKeys)
@@ -1466,6 +1467,9 @@ class MainActivity : AppCompatActivity() {
                 ).apply { bottomMargin = (4 * density).toInt() }
             )
         }
+        binding.svSpRegionChecklist.post {
+            binding.svSpRegionChecklist.scrollTo(0, prevScrollY)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -1529,6 +1533,27 @@ class MainActivity : AppCompatActivity() {
             )
             RideStorage.saveSettings(this, collectSettingsFromUi())
             Toast.makeText(this, "Regiões da lista desmarcadas", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnSaveSpRegions.setOnClickListener {
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            binding.spHexPickerMapView.setState(
+                selectedHexGridMode,
+                selectedPreferredHexKeys,
+                selectedHexBrush,
+                selectedHexPaintAdd
+            )
+            val activeAreas = updated.preferredHexKeys.count { !RideStorage.isSpHexExclusion(it) }
+            val activePresets = RideStorage.SP_REGION_PRESETS.count {
+                RideStorage.isSpRegionPresetSelected(it, updated.preferredHexKeys)
+            }
+            val msg = if (activeAreas == 0) {
+                "Lista salva: nenhuma região marcada no momento."
+            } else {
+                "Regiões salvas! $activePresets bairros/regiões ($activeAreas hexágonos verdes)."
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
         }
 
         renderSpRegionChecklist()

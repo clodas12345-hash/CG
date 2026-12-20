@@ -13,9 +13,9 @@ object RideParser {
         RegexOption.IGNORE_CASE
     )
 
-    // 99 e Uber popup claro/escuro e Radar: "3 min (0.7 km)", "5 minutos (1.3 km)", "19 minutos (9.2 km)", "10 min (1,7 km)"
+    // 99 e Uber popup claro/escuro e Radar: "3 min (0.7 km)", "3 min • (1.0 km)", "5 minutos (1.3 km)", "24 minutos (10.2 km)"
     private val NINETY_NINE_POPUP_PAIR_REGEX = Regex(
-        "$DURATION_PATTERN\\s*\\(\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)",
+        "$DURATION_PATTERN\\s*[•·\\-]?\\s*\\(\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)",
         RegexOption.IGNORE_CASE
     )
 
@@ -299,7 +299,7 @@ object RideParser {
 
     private fun isOfferButtonText(raw: String?): Boolean {
         val text = raw?.trim() ?: return false
-        if (text.isEmpty() || text.length > 72) return false
+        if (text.isEmpty() || text.length > 140) return false
         if (OFFER_BUTTON_REGEX.matches(text)) return true
         return OFFER_BUTTON_CONTAINS_REGEX.containsMatchIn(text) &&
             !OFFER_BUTTON_FALSE_POSITIVE_REGEX.containsMatchIn(text)
@@ -368,6 +368,11 @@ object RideParser {
             .replace('\u202F', ' ')
             .replace('\u2007', ' ')
             .replace('\u200B', ' ')
+            .replace("\u200E", "")
+            .replace("\u200F", "")
+            .replace("\u2060", "")
+            .replace("\uFEFF", "")
+            .replace('\t', ' ')
             .trim()
     }
 
@@ -384,7 +389,7 @@ object RideParser {
     }
 
     fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0) {
-        if (node == null || depth > 90 || out.size > 1500) return
+        if (node == null || depth > 95 || out.size > 3000) return
         val txt = node.text?.toString()?.let { normalizeSpaces(it) }
         val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
         if (!txt.isNullOrEmpty()) {
@@ -715,11 +720,15 @@ object RideParser {
                         val afterMatch = line.substring(m.range.last + 1)
                         val remainder = cleanAddressText(afterMatch)
                         val last = pairs.lastOrNull()
-                        val isDupOfPrev = last != null &&
+                        val isSamePairNearby = last != null &&
                             last.mins == mins &&
                             abs(last.km - km) < 0.001 &&
-                            (i == last.lineIndex || (i == last.lineIndex + 1 && last.sameLineRemainder.equals(remainder, ignoreCase = true)))
-                        if (!isDupOfPrev) {
+                            (i - last.lineIndex) in 0..4
+                        if (isSamePairNearby && last != null) {
+                            if (last.sameLineRemainder.isBlank() && remainder.isNotBlank()) {
+                                pairs[pairs.lastIndex] = last.copy(sameLineRemainder = remainder)
+                            }
+                        } else {
                             pairs.add(PairOccurrence(i, mins, km, remainder))
                         }
                     }
@@ -1007,7 +1016,7 @@ object RideParser {
             fareOccurrences.first()
         } else {
             val firstPairIdx = structuredPairs[0].lineIndex
-            val fareBeforePair = fareOccurrences.filter { it.lineIndex in maxOf(0, firstPairIdx - 14) until firstPairIdx }
+            val fareBeforePair = fareOccurrences.filter { it.lineIndex in maxOf(0, firstPairIdx - 32) until firstPairIdx }
             when {
                 structuredPairs.size >= 4 -> fareOccurrences.first()
                 fareBeforePair.isNotEmpty() -> fareBeforePair.last()

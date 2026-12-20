@@ -96,6 +96,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   const [draftApps, setDraftApps] = useState(config.apps);
   const [zoneFilter, setZoneFilter] = useState<'Todas' | SpZoneCategory>('Todas');
   const [regionQuery, setRegionQuery] = useState('');
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   const activeTier = useMemo(
     () => resolveActiveTier(config.gridMode, currentZoom),
@@ -949,6 +950,29 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
               })}
             </div>
           )}
+
+          <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onChange({ ...config });
+                setSavedNotice(
+                  summary.positive === 0
+                    ? 'Lista salva: nenhuma região marcada no momento.'
+                    : `Regiões salvas! ${activePresetCount} bairros/regiões (${summary.positive} hexágonos verdes).`
+                );
+                window.setTimeout(() => setSavedNotice(null), 3500);
+              }}
+              className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-sm transition-colors"
+            >
+              Salvar Regiões Selecionadas
+            </button>
+            {savedNotice && (
+              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {savedNotice}
+              </span>
+            )}
+          </div>
         </div>
       </section>
     </div>

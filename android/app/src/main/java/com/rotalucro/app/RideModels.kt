@@ -1363,6 +1363,32 @@ object RideStorage {
         return isLatLngInPreferredHex(preset.lat, preset.lng, preferredKeys)
     }
 
+    private fun unmarkSpPointCompletely(
+        keySet: LinkedHashSet<String>,
+        lat: Double,
+        lng: Double,
+        targetTier: String,
+        maxTotalKeys: Int = 4000
+    ) {
+        val targetIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(targetTier).coerceAtLeast(0)
+        val (tq, tr) = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, spacingForHexMode(targetTier))
+        unmarkSpHexCleanly(keySet, targetTier, tq, tr, maxTotalKeys)
+
+        // Garante remoção de hexágonos mais finos (ex.: Bairro 500m / Micro) ou na borda que ainda cubram (lat, lng)
+        for (i in 0 until HEX_TIERS_FINE_TO_COARSE.size) {
+            val t = HEX_TIERS_FINE_TO_COARSE[i]
+            val (cq, cr) = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, spacingForHexMode(t))
+            val k = makeSpHexKey(t, cq, cr)
+            val ex = "!$k"
+            if (i <= targetIdx) {
+                keySet.remove(k)
+                keySet.remove(ex)
+            } else if (k in keySet || ex in keySet) {
+                unmarkSpHexCleanly(keySet, t, cq, cr, maxTotalKeys)
+            }
+        }
+    }
+
     fun toggleSpRegionPreset(
         currentKeys: Set<String>,
         preset: SpRegionPreset,
@@ -1377,7 +1403,7 @@ object RideStorage {
             if (nextSet.size < maxTotalKeys) nextSet.add(key)
             healAndJoinSpHexKeys(nextSet, maxTotalKeys)
         } else {
-            unmarkSpHexCleanly(nextSet, preset.tier, q, r, maxTotalKeys)
+            unmarkSpPointCompletely(nextSet, preset.lat, preset.lng, preset.tier, maxTotalKeys)
             nextSet
         }
     }
@@ -1406,14 +1432,7 @@ object RideStorage {
             healAndJoinSpHexKeys(nextSet, maxTotalKeys)
         } else {
             for (preset in presets) {
-                val (q, r) = latLngToHexAxial(
-                    preset.lat,
-                    preset.lng,
-                    SP_CENTER_LAT,
-                    SP_CENTER_LNG,
-                    spacingForHexMode(preset.tier)
-                )
-                unmarkSpHexCleanly(nextSet, preset.tier, q, r, maxTotalKeys)
+                unmarkSpPointCompletely(nextSet, preset.lat, preset.lng, preset.tier, maxTotalKeys)
             }
             nextSet
         }
