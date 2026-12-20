@@ -125,6 +125,14 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Limpar arquivos antigos removidos (evita erro AAPT2 no GitHub)
+        run: |
+          rm -f android/app/src/main/res/drawable/ic_launcher_foreground.xml
+          rm -f android/app/src/main/res/drawable/ic_notification_giro_certo.xml
+          rm -f android/app/src/main/res/drawable-nodpi/logo_giro_certo.png
+          rm -f android/app/src/main/res/layout/dialog_about_giro_certo.xml
+          rm -f android/app/src/main/java/com/rotalucro/app/BankModeTileService.kt
+
       - name: Compilar APK Release Assinado (ANDROID_KEYSTORE_BASE64)
         if: steps.check_signing.outputs.mode == 'release'
         working-directory: android
