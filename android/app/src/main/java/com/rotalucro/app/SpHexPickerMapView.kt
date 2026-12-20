@@ -3,6 +3,7 @@ package com.rotalucro.app
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
@@ -18,6 +19,7 @@ import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
@@ -45,7 +47,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
     private var initialized = false
     private var initFailed = false
 
-    private var gridMode: String = "a" // "a" = 500 m² exato | "z" = 500 m entre centros
+    private var gridMode: String = "auto" // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     private var brushRadius: Int = 0
     private var paintAddMode: Boolean = true
     private var preferredKeys: MutableSet<String> = linkedSetOf()
@@ -81,11 +83,11 @@ class SpHexPickerMapView @JvmOverloads constructor(
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 isTilesScaledToDpi = true
-                minZoomLevel = 10.0
+                minZoomLevel = 8.5
                 maxZoomLevel = 19.5
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
                 overlayManager.tilesOverlay.setColorFilter(null)
-                controller.setZoom(if (gridMode == "a") 17.0 else 12.5)
+                controller.setZoom(if (gridMode == "auto") 11.0 else RideStorage.idealZoomForHexTier(gridMode))
                 controller.setCenter(spCenter)
             }
 
@@ -116,7 +118,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
                             return false
                         }
                     },
-                    180L
+                    160L
                 )
             )
 
@@ -146,7 +148,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
             )
 
             zoomPromptBtn = Button(context).apply {
-                text = "Aproximar p/ ver 500 m²"
+                text = "Aproximar p/ ver grade"
                 isAllCaps = false
                 textSize = 11f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -162,7 +164,9 @@ class SpHexPickerMapView @JvmOverloads constructor(
                     setColor(Color.parseColor("#E6059669"))
                 }
                 setOnClickListener {
-                    mapView?.controller?.animateTo(mapView?.mapCenter ?: spCenter, 17.2, 260L)
+                    val mvCur = mapView ?: return@setOnClickListener
+                    val tier = RideStorage.resolveActiveHexTier(gridMode, mvCur.zoomLevelDouble)
+                    mvCur.controller.animateTo(mvCur.mapCenter ?: spCenter, RideStorage.idealZoomForHexTier(tier), 260L)
                 }
                 visibility = GONE
             }
@@ -184,34 +188,37 @@ class SpHexPickerMapView @JvmOverloads constructor(
     }
 
     fun setState(mode: String, keys: Set<String>, brush: Int, addMode: Boolean) {
-        val modeChanged = gridMode != mode
-        gridMode = if (mode == "z") "z" else "a"
+        val safeMode = if (mode == "auto" || mode in RideStorage.HEX_TIERS_FINE_TO_COARSE) mode else "auto"
+        val modeChanged = gridMode != safeMode
+        gridMode = safeMode
         preferredKeys = LinkedHashSet(keys)
         brushRadius = brush.coerceIn(0, 2)
         paintAddMode = addMode
         if (initialized) {
-            if (modeChanged) {
+            if (modeChanged && safeMode != "auto") {
                 val mv = mapView
                 if (mv != null) {
-                    if (gridMode == "a" && mv.zoomLevelDouble < 17.0) {
-                        mv.controller.setZoom(17.2)
-                    } else if (gridMode == "z" && mv.zoomLevelDouble > 14.5) {
-                        mv.controller.setZoom(12.5)
-                    }
+                    mv.controller.animateTo(mv.mapCenter ?: spCenter, RideStorage.idealZoomForHexTier(safeMode), 250L)
                 }
             }
             redraw()
         }
     }
 
-    fun jumpTo(lat: Double, lng: Double) {
+    fun jumpTo(lat: Double, lng: Double, preferredZoom: Double? = null) {
         val mv = mapView ?: return
-        val zoom = if (gridMode == "a") 17.2 else 13.0
+        val zoom = if (gridMode == "auto") {
+            preferredZoom ?: 12.5
+        } else {
+            RideStorage.idealZoomForHexTier(gridMode)
+        }
         mv.controller.animateTo(GeoPoint(lat, lng), zoom, 280L)
     }
 
     private fun handleMapTap(point: GeoPoint) {
-        val spacing = RideStorage.spacingForHexMode(gridMode)
+        val mv = mapView ?: return
+        val activeTier = RideStorage.resolveActiveHexTier(gridMode, mv.zoomLevelDouble)
+        val spacing = RideStorage.spacingForHexMode(activeTier)
         val (q, r) = RideStorage.latLngToHexAxial(
             point.latitude,
             point.longitude,
@@ -219,19 +226,17 @@ class SpHexPickerMapView @JvmOverloads constructor(
             RideStorage.SP_CENTER_LNG,
             spacing
         )
-        val centerKey = RideStorage.makeSpHexKey(gridMode, q, r)
-        val shouldAdd = if (brushRadius == 0) centerKey !in preferredKeys else paintAddMode
-        val affected = RideStorage.spBrushHexKeys(gridMode, q, r, brushRadius)
-        for (k in affected) {
-            if (shouldAdd) {
-                if (preferredKeys.size < 4000) preferredKeys.add(k)
-            } else {
-                preferredKeys.remove(k)
-            }
-        }
+        preferredKeys = RideStorage.applySpHexBrush(
+            preferredKeys,
+            activeTier,
+            q,
+            r,
+            brushRadius,
+            paintAddMode
+        )
         val snapshot = LinkedHashSet(preferredKeys)
         onPreferredKeysChanged?.invoke(snapshot)
-        mapView?.post { redraw() }
+        mv.post { redraw() }
     }
 
     private fun buildHexGeoVertices(center: GeoPoint, spacingMeters: Double): List<GeoPoint> {
@@ -248,12 +253,32 @@ class SpHexPickerMapView @JvmOverloads constructor(
         return pts
     }
 
+    private fun isHexNearBounds(box: BoundingBox, cLat: Double, cLng: Double, tier: String): Boolean {
+        val padMeters = RideStorage.spacingForHexMode(tier) * 0.75
+        val padLat = padMeters / 111_320.0
+        val padLng = padMeters / (111_320.0 * cos(Math.toRadians(RideStorage.SP_CENTER_LAT)).coerceAtLeast(0.1))
+        return cLat >= box.latSouth - padLat &&
+            cLat <= box.latNorth + padLat &&
+            cLng >= box.lonWest - padLng &&
+            cLng <= box.lonEast + padLng
+    }
+
+    private data class VisibleHex(
+        val tier: String,
+        val q: Int,
+        val r: Int,
+        val excluded: Boolean,
+        val cLat: Double,
+        val cLng: Double,
+        val order: Int
+    )
+
     private fun redraw() {
         val mv = mapView ?: return
         try {
             mv.overlays.clear()
 
-            // Receiver captura toques livres no mapa para marcar/desmarcar hexágonos
+            // Receiver captura toques livres no mapa para marcar/recortar hexágonos
             mv.overlays.add(
                 MapEventsOverlay(
                     object : MapEventsReceiver {
@@ -269,22 +294,24 @@ class SpHexPickerMapView @JvmOverloads constructor(
 
             val zoom = mv.zoomLevelDouble
             val box = mv.boundingBox
-            val minGridZoom = if (gridMode == "a") 16.5 else 11.2
-            zoomPromptBtn?.visibility = if (zoom < minGridZoom) VISIBLE else GONE
-            zoomPromptBtn?.text = if (gridMode == "a") "Aproximar p/ ver 500 m²" else "Aproximar p/ ver grade 500 m"
+            val activeTier = RideStorage.resolveActiveHexTier(gridMode, zoom)
+            val activeIdx = RideStorage.HEX_TIERS_FINE_TO_COARSE.indexOf(activeTier)
+            val minGridZoom = RideStorage.minZoomForHexTier(activeTier)
+            val needsZoomPrompt = gridMode != "auto" && zoom < minGridZoom
 
-            badgeView?.text = if (gridMode == "a") {
-                "SP · 500 m² · ${preferredKeys.size} sel."
-            } else {
-                "SP · 500 m · ${preferredKeys.size} sel."
-            }
+            zoomPromptBtn?.visibility = if (needsZoomPrompt) VISIBLE else GONE
+            zoomPromptBtn?.text = "Aproximar p/ ver ${RideStorage.labelForHexTier(activeTier)}"
 
-            // 1) Desenha hexágonos já selecionados dentro da janela visível
-            var drawnSelected = 0
-            for (key in preferredKeys) {
-                if (drawnSelected >= 320) break
-                val parsed = RideStorage.parseSpHexKey(key) ?: continue
-                val spacing = RideStorage.spacingForHexMode(parsed.first)
+            val posCount = preferredKeys.count { !RideStorage.isSpHexExclusion(it) }
+            val prefix = if (gridMode == "auto") "Auto · " else ""
+            badgeView?.text = "$prefix${RideStorage.labelForHexTier(activeTier)} · $posCount reg."
+
+            // 1) Desenha hexágonos selecionados de todas as escalas (macros abaixo, micros e recortes acima)
+            val visible = mutableListOf<VisibleHex>()
+            for (rawKey in preferredKeys) {
+                val parsed = RideStorage.parseSpHexKey(rawKey) ?: continue
+                val tier = parsed.first
+                val spacing = RideStorage.spacingForHexMode(tier)
                 val (cLat, cLng) = RideStorage.hexCenterLatLng(
                     parsed.second,
                     parsed.third,
@@ -292,12 +319,46 @@ class SpHexPickerMapView @JvmOverloads constructor(
                     RideStorage.SP_CENTER_LNG,
                     spacing
                 )
-                if (!box.contains(cLat, cLng)) continue
+                if (!isHexNearBounds(box, cLat, cLng, tier)) continue
+                val excluded = RideStorage.isSpHexExclusion(rawKey)
+                val tIdx = RideStorage.HEX_TIERS_FINE_TO_COARSE.indexOf(tier)
+                visible.add(
+                    VisibleHex(
+                        tier = tier,
+                        q = parsed.second,
+                        r = parsed.third,
+                        excluded = excluded,
+                        cLat = cLat,
+                        cLng = cLng,
+                        order = -tIdx * 2 + if (excluded) 1 else 0
+                    )
+                )
+            }
+            visible.sortBy { it.order }
+
+            var drawnSelected = 0
+            for (item in visible) {
+                if (drawnSelected >= 340) break
+                val itemIdx = RideStorage.HEX_TIERS_FINE_TO_COARSE.indexOf(item.tier)
+                val isCoarser = itemIdx > activeIdx
+                val isSame = item.tier == activeTier
+                val spacing = RideStorage.spacingForHexMode(item.tier)
                 val poly = Polygon(mv).apply {
-                    points = buildHexGeoVertices(GeoPoint(cLat, cLng), spacing)
-                    fillPaint.color = Color.parseColor("#6610B981")
-                    outlinePaint.color = Color.parseColor("#047857")
-                    outlinePaint.strokeWidth = 1.6f * density
+                    points = buildHexGeoVertices(GeoPoint(item.cLat, item.cLng), spacing)
+                    if (item.excluded) {
+                        fillPaint.color = Color.parseColor("#52F43F5E")
+                        outlinePaint.color = Color.parseColor("#BE123C")
+                        outlinePaint.strokeWidth = 1.5f * density
+                        outlinePaint.pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
+                    } else if (isCoarser) {
+                        fillPaint.color = Color.parseColor("#3634D399")
+                        outlinePaint.color = Color.parseColor("#B8059669")
+                        outlinePaint.strokeWidth = 1.4f * density
+                    } else {
+                        fillPaint.color = Color.parseColor(if (isSame) "#6B10B981" else "#5C10B981")
+                        outlinePaint.color = Color.parseColor("#047857")
+                        outlinePaint.strokeWidth = (if (isSame) 1.8f else 1.2f) * density
+                    }
                     setOnClickListener { _, _, eventPos ->
                         if (eventPos != null) handleMapTap(eventPos)
                         true
@@ -307,9 +368,9 @@ class SpHexPickerMapView @JvmOverloads constructor(
                 drawnSelected++
             }
 
-            // 2) Desenha a grade vazia visível somente em zoom adequado (fluidez total)
+            // 2) Desenha a grade vazia da escala ativa (cresce ao afastar zoom, diminui ao aproximar!)
             if (zoom >= minGridZoom) {
-                val spacing = RideStorage.spacingForHexMode(gridMode)
+                val spacing = RideStorage.spacingForHexMode(activeTier)
                 val nw = RideStorage.latLngToHexAxial(box.latNorth, box.lonWest, RideStorage.SP_CENTER_LAT, RideStorage.SP_CENTER_LNG, spacing)
                 val se = RideStorage.latLngToHexAxial(box.latSouth, box.lonEast, RideStorage.SP_CENTER_LAT, RideStorage.SP_CENTER_LNG, spacing)
                 val ne = RideStorage.latLngToHexAxial(box.latNorth, box.lonEast, RideStorage.SP_CENTER_LAT, RideStorage.SP_CENTER_LNG, spacing)
@@ -321,13 +382,13 @@ class SpHexPickerMapView @JvmOverloads constructor(
                 val maxR = maxOf(nw.second, se.second, ne.second, sw.second) + 1
 
                 var drawnGrid = 0
-                val maxCells = 280
+                val maxCells = 260
                 for (r in minR..maxR) {
                     if (drawnGrid >= maxCells) break
                     for (q in minQ..maxQ) {
                         if (drawnGrid >= maxCells) break
-                        val key = RideStorage.makeSpHexKey(gridMode, q, r)
-                        if (key in preferredKeys) continue
+                        val key = RideStorage.makeSpHexKey(activeTier, q, r)
+                        if (key in preferredKeys || "!$key" in preferredKeys) continue
                         val (cLat, cLng) = RideStorage.hexCenterLatLng(
                             q,
                             r,
@@ -335,12 +396,12 @@ class SpHexPickerMapView @JvmOverloads constructor(
                             RideStorage.SP_CENTER_LNG,
                             spacing
                         )
-                        if (!box.contains(cLat, cLng)) continue
+                        if (!isHexNearBounds(box, cLat, cLng, activeTier)) continue
                         val poly = Polygon(mv).apply {
                             points = buildHexGeoVertices(GeoPoint(cLat, cLng), spacing)
                             fillPaint.color = Color.parseColor("#0A64748B")
                             outlinePaint.color = Color.parseColor("#59334155")
-                            outlinePaint.strokeWidth = 0.85f * density
+                            outlinePaint.strokeWidth = (if (activeTier == "e" || activeTier == "d") 1.0f else 0.8f) * density
                             setOnClickListener { _, _, eventPos ->
                                 if (eventPos != null) handleMapTap(eventPos)
                                 true

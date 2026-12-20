@@ -417,8 +417,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val parsedRating = offer.passengerRating.replace(",", ".").toDoubleOrNull()
         if (parsedRating != null && parsedRating < settings.autoAcceptMinRating) return
 
-        if (settings.autoAcceptRequireRegion && settings.preferredHexKeys.isEmpty()) {
-            lastScanStatus = "Aceite auto pausado: marque hexágonos preferidos no mapa"
+        if (settings.autoAcceptRequireRegion && settings.preferredHexKeys.none { !RideStorage.isSpHexExclusion(it) }) {
+            lastScanStatus = "Aceite auto pausado: marque regiões preferidas no mapa"
             return
         }
 
@@ -428,40 +428,47 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val requireRegion = settings.autoAcceptRequireRegion
 
         ioExecutor.execute {
-            val regionOk = if (!requireRegion) {
-                true
+            val (regionOk, reasonLabel) = if (!requireRegion) {
+                true to "Sem restrição de região"
             } else {
                 val needOrigin = regionMode in setOf("origin", "either", "both")
                 val needDest = regionMode in setOf("dest", "either", "both")
+                val driverPt = if (regionMode == "either" || needOrigin) getLastKnownLocationSafe() else null
 
                 val originPt = if (needOrigin) {
                     resolveAddressLatLng(offer.originAddress)
-                        ?: if (offer.originLat != null && offer.originLng != null) offer.originLat to offer.originLng else null
+                        ?: (if (offer.originLat != null && offer.originLng != null) offer.originLat to offer.originLng else null)
+                        ?: driverPt
                 } else null
                 val destPt = if (needDest) {
                     resolveAddressLatLng(offer.destinationAddress)
                 } else null
 
+                val driverInHex = driverPt != null && RideStorage.isLatLngInPreferredHex(driverPt.first, driverPt.second, preferredKeysSnapshot)
                 val originInHex = originPt != null && RideStorage.isLatLngInPreferredHex(originPt.first, originPt.second, preferredKeysSnapshot)
                 val destInHex = destPt != null && RideStorage.isLatLngInPreferredHex(destPt.first, destPt.second, preferredKeysSnapshot)
 
                 when (regionMode) {
-                    "dest" -> destInHex
-                    "either" -> originInHex || destInHex
-                    "both" -> originInHex && destInHex
-                    else -> originInHex
+                    "dest" -> destInHex to "Indo para sua região"
+                    "origin" -> originInHex to "Embarque na região"
+                    "both" -> (originInHex && destInHex) to "Embarque e destino na região"
+                    else -> {
+                        val inside = driverInHex || originInHex
+                        val headingIn = destInHex
+                        (inside || headingIn) to if (inside) "Dentro da região" else "Indo para sua região"
+                    }
                 }
             }
 
             if (!regionOk) {
-                lastScanStatus = "Corrida boa, mas fora dos hexágonos preferidos"
+                lastScanStatus = "Corrida boa, mas fora e sem destino p/ sua região"
                 return@execute
             }
 
             handler.post {
                 val activePending = pendingOffers[pkg] ?: return@post
                 if (activePending.id != offerId) return@post
-                performAutoAcceptClick(pkg, offer.fareBRL, settings.voiceReadEnabled)
+                performAutoAcceptClick(pkg, offer.fareBRL, settings.voiceReadEnabled, reasonLabel)
             }
         }
     }
@@ -493,7 +500,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun performAutoAcceptClick(pkg: String, fareBRL: Double, speak: Boolean) {
+    private fun performAutoAcceptClick(
+        pkg: String,
+        fareBRL: Double,
+        speak: Boolean,
+        reasonLabel: String = "Região preferida"
+    ) {
         val now = System.currentTimeMillis()
         if ((now - lastAutoAcceptMs) < 3_000L) return
 
@@ -559,7 +571,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             markPendingOfferDecision(
                 pkg,
                 "ACCEPTED",
-                "ACEITA AUTOMATICAMENTE (${RideCalculator.formatBRL(fareBRL)}) · Região preferida"
+                "ACEITA AUTOMATICAMENTE (${RideCalculator.formatBRL(fareBRL)}) · $reasonLabel"
             )
             if (speak && ::voiceSpeaker.isInitialized) {
                 voiceSpeaker.speakRideVerdict(fareBRL, RideVerdict.GREEN)

@@ -91,7 +91,10 @@ export interface AnalyzedRideRecord {
   decision?: 'accepted' | 'rejected' | 'expired';
 }
 
-export type HexGridMode = 'a' | 'z'; // 'a' = exatamente 500 m² | 'z' = zona 500 m entre centros
+export type HexTierId = 'a' | 'b' | 'z' | 'c' | 'd' | 'e';
+// 'a' = 500 m² exato | 'b' = 150 m | 'z' = 500 m | 'c' = 1 km | 'd' = 2,5 km | 'e' = 6 km (Macro)
+
+export type HexGridMode = 'auto' | HexTierId;
 
 export type AutoAcceptRegionMode = 'origin' | 'dest' | 'either' | 'both';
 
@@ -119,13 +122,13 @@ export const DEFAULT_AUTO_ACCEPT_CONFIG: AutoAcceptConfig = {
   minFareBRL: 15,
   minRating: 4.7,
   requireRegion: true,
-  regionMode: 'origin',
+  regionMode: 'either',
   apps: {
     Uber: true,
     '99': true,
     InDrive: true,
   },
-  gridMode: 'a',
+  gridMode: 'auto',
   preferredHexKeys: [],
 };
 

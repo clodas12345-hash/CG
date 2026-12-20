@@ -92,11 +92,11 @@ data class DriverSettings(
     val autoAcceptMinFare: Double = 15.0,
     val autoAcceptMinRating: Double = 4.70,
     val autoAcceptRequireRegion: Boolean = true,
-    val autoAcceptRegionMode: String = "origin", // "origin" | "dest" | "either" | "both"
+    val autoAcceptRegionMode: String = "either", // "origin" | "dest" | "either" | "both"
     val autoAcceptUber: Boolean = true,
     val autoAccept99: Boolean = true,
     val autoAcceptInDrive: Boolean = true,
-    val preferredHexGridMode: String = "a", // "a" = exatamente 500 m² | "z" = 500 m entre centros
+    val preferredHexGridMode: String = "auto", // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     val preferredHexKeys: Set<String> = emptySet()
 ) {
     companion object {
@@ -368,13 +368,15 @@ object RideStorage {
                 autoAcceptMinFare = json.optDouble("autoAcceptMinFare", 15.0).coerceIn(3.0, 500.0),
                 autoAcceptMinRating = json.optDouble("autoAcceptMinRating", 4.70).coerceIn(3.0, 5.0),
                 autoAcceptRequireRegion = json.optBoolean("autoAcceptRequireRegion", true),
-                autoAcceptRegionMode = json.optString("autoAcceptRegionMode", "origin").let {
-                    if (it in setOf("origin", "dest", "either", "both")) it else "origin"
+                autoAcceptRegionMode = json.optString("autoAcceptRegionMode", "either").let {
+                    if (it in setOf("origin", "dest", "either", "both")) it else "either"
                 },
                 autoAcceptUber = json.optBoolean("autoAcceptUber", true),
                 autoAccept99 = json.optBoolean("autoAccept99", true),
                 autoAcceptInDrive = json.optBoolean("autoAcceptInDrive", true),
-                preferredHexGridMode = if (json.optString("preferredHexGridMode", "a") == "z") "z" else "a",
+                preferredHexGridMode = json.optString("preferredHexGridMode", "auto").let {
+                    if (it in setOf("auto", "a", "b", "z", "c", "d", "e")) it else "auto"
+                },
                 preferredHexKeys = parseStringSet(json.optJSONArray("preferredHexKeys"))
             )
         } catch (_: Exception) {
@@ -463,7 +465,7 @@ object RideStorage {
             put("autoAcceptUber", settings.autoAcceptUber)
             put("autoAccept99", settings.autoAccept99)
             put("autoAcceptInDrive", settings.autoAcceptInDrive)
-            put("preferredHexGridMode", if (settings.preferredHexGridMode == "z") "z" else "a")
+            put("preferredHexGridMode", if (settings.preferredHexGridMode in setOf("auto", "a", "b", "z", "c", "d", "e")) settings.preferredHexGridMode else "auto")
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
                 hexArr.put(k)
@@ -762,8 +764,60 @@ object RideStorage {
     // Hexágono regular de EXATAMENTE 500 m²: lado s = sqrt(2*500 / (3*sqrt(3))) ≈ 13,87 m -> espaçamento ≈ 24,03 m
     val HEX_500M2_SPACING_METERS: Double = sqrt((2.0 * 500.0) / (3.0 * sqrt(3.0))) * sqrt(3.0)
 
-    fun spacingForHexMode(mode: String): Double =
-        if (mode == "a") HEX_500M2_SPACING_METERS else HEX_SPACING_METERS
+    // Camadas do mais fino (micro 500 m²) até o mais amplo (macro 6 km / serra inteira)
+    val HEX_TIERS_FINE_TO_COARSE: List<String> = listOf("a", "b", "z", "c", "d", "e")
+
+    fun spacingForHexMode(mode: String): Double = when (mode) {
+        "a" -> HEX_500M2_SPACING_METERS
+        "b" -> 150.0
+        "z" -> HEX_SPACING_METERS
+        "c" -> 1000.0
+        "d" -> 2500.0
+        "e" -> 6000.0
+        else -> HEX_SPACING_METERS
+    }
+
+    fun labelForHexTier(tier: String): String = when (tier) {
+        "a" -> "500 m² exato"
+        "b" -> "150 m (Quarteirão)"
+        "z" -> "500 m (Bairro)"
+        "c" -> "1 km (Setor)"
+        "d" -> "2,5 km (Região)"
+        "e" -> "6 km (Macro / Serra)"
+        else -> "500 m"
+    }
+
+    fun resolveHexTierForZoom(zoom: Double): String = when {
+        zoom < 10.3 -> "e"
+        zoom < 11.7 -> "d"
+        zoom < 13.0 -> "c"
+        zoom < 14.3 -> "z"
+        zoom < 16.2 -> "b"
+        else -> "a"
+    }
+
+    fun resolveActiveHexTier(mode: String, zoom: Double): String =
+        if (mode in HEX_TIERS_FINE_TO_COARSE) mode else resolveHexTierForZoom(zoom)
+
+    fun minZoomForHexTier(tier: String): Double = when (tier) {
+        "e" -> 8.5
+        "d" -> 9.5
+        "c" -> 11.0
+        "z" -> 12.2
+        "b" -> 13.6
+        "a" -> 15.8
+        else -> 12.2
+    }
+
+    fun idealZoomForHexTier(tier: String): Double = when (tier) {
+        "e" -> 9.8
+        "d" -> 11.0
+        "c" -> 12.3
+        "z" -> 13.6
+        "b" -> 15.0
+        "a" -> 17.2
+        else -> 13.0
+    }
 
     fun latLngToHexAxial(
         lat: Double,
@@ -819,16 +873,25 @@ object RideStorage {
     fun hexCenterLatLng500m(q: Int, r: Int, refLat: Double, refLng: Double): Pair<Double, Double> =
         hexCenterLatLng(q, r, refLat, refLng, HEX_SPACING_METERS)
 
-    fun makeSpHexKey(mode: String, q: Int, r: Int): String = "${if (mode == "a") "a" else "z"}:$q:$r"
+    fun makeSpHexKey(mode: String, q: Int, r: Int): String {
+        val safeTier = if (mode in HEX_TIERS_FINE_TO_COARSE) mode else "z"
+        return "$safeTier:$q:$r"
+    }
 
-    fun parseSpHexKey(key: String): Triple<String, Int, Int>? {
-        val parts = key.split(":")
+    fun makeSpHexExclusionKey(baseKey: String): String =
+        if (baseKey.startsWith("!")) baseKey else "!$baseKey"
+
+    fun parseSpHexKey(rawKey: String): Triple<String, Int, Int>? {
+        val base = if (rawKey.startsWith("!")) rawKey.substring(1) else rawKey
+        val parts = base.split(":")
         if (parts.size != 3) return null
-        val mode = if (parts[0] == "a" || parts[0] == "z") parts[0] else return null
+        val mode = if (parts[0] in HEX_TIERS_FINE_TO_COARSE) parts[0] else return null
         val q = parts[1].toIntOrNull() ?: return null
         val r = parts[2].toIntOrNull() ?: return null
         return Triple(mode, q, r)
     }
+
+    fun isSpHexExclusion(rawKey: String): Boolean = rawKey.startsWith("!")
 
     fun spBrushHexKeys(mode: String, centerQ: Int, centerR: Int, ringRadius: Int): List<String> {
         val out = mutableListOf<String>()
@@ -842,12 +905,82 @@ object RideStorage {
         return out
     }
 
-    fun isLatLngInPreferredHex(lat: Double, lng: Double, preferredKeys: Set<String>): Boolean {
+    fun isLatLngInPreferredHex(
+        lat: Double,
+        lng: Double,
+        preferredKeys: Set<String>,
+        skipTierOrFiner: String? = null
+    ): Boolean {
         if (preferredKeys.isEmpty()) return false
-        val a = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, HEX_500M2_SPACING_METERS)
-        if (makeSpHexKey("a", a.first, a.second) in preferredKeys) return true
-        val z = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, HEX_SPACING_METERS)
-        return makeSpHexKey("z", z.first, z.second) in preferredKeys
+        val startIdx = if (skipTierOrFiner != null) {
+            val found = HEX_TIERS_FINE_TO_COARSE.indexOf(skipTierOrFiner)
+            if (found >= 0) found + 1 else 0
+        } else 0
+        for (i in startIdx until HEX_TIERS_FINE_TO_COARSE.size) {
+            val tier = HEX_TIERS_FINE_TO_COARSE[i]
+            val spacing = spacingForHexMode(tier)
+            val (q, r) = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+            val base = makeSpHexKey(tier, q, r)
+            if ("!$base" in preferredKeys) return false
+            if (base in preferredKeys) return true
+        }
+        return false
+    }
+
+    fun applySpHexBrush(
+        currentKeys: Set<String>,
+        tier: String,
+        centerQ: Int,
+        centerR: Int,
+        brushRadius: Int,
+        paintAdd: Boolean,
+        maxTotalKeys: Int = 4000
+    ): LinkedHashSet<String> {
+        val nextSet = LinkedHashSet(currentKeys)
+        val spacing = spacingForHexMode(tier)
+        val (tapLat, tapLng) = hexCenterLatLng(centerQ, centerR, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+        val shouldAdd = if (brushRadius == 0) {
+            !isLatLngInPreferredHex(tapLat, tapLng, nextSet)
+        } else paintAdd
+
+        val myIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(tier)
+        val affected = spBrushHexKeys(tier, centerQ, centerR, brushRadius)
+        for (key in affected) {
+            val parsed = parseSpHexKey(key) ?: continue
+            val (hcLat, hcLng) = hexCenterLatLng(parsed.second, parsed.third, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+            val exclKey = makeSpHexExclusionKey(key)
+            if (shouldAdd) {
+                nextSet.remove(exclKey)
+                if (myIdx > 0) {
+                    val toRemove = mutableListOf<String>()
+                    for (existing in nextSet) {
+                        if (!existing.startsWith("!")) continue
+                        val ep = parseSpHexKey(existing) ?: continue
+                        val epIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(ep.first)
+                        if (epIdx in 0 until myIdx) {
+                            val epSpacing = spacingForHexMode(ep.first)
+                            val (eLat, eLng) = hexCenterLatLng(ep.second, ep.third, SP_CENTER_LAT, SP_CENTER_LNG, epSpacing)
+                            val owner = latLngToHexAxial(eLat, eLng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+                            if (owner.first == parsed.second && owner.second == parsed.third) {
+                                toRemove.add(existing)
+                            }
+                        }
+                    }
+                    nextSet.removeAll(toRemove.toSet())
+                }
+                if (!isLatLngInPreferredHex(hcLat, hcLng, nextSet, tier)) {
+                    if (nextSet.size < maxTotalKeys) nextSet.add(key)
+                }
+            } else {
+                nextSet.remove(key)
+                if (isLatLngInPreferredHex(hcLat, hcLng, nextSet, tier)) {
+                    if (nextSet.size < maxTotalKeys) nextSet.add(exclKey)
+                } else {
+                    nextSet.remove(exclKey)
+                }
+            }
+        }
+        return nextSet
     }
 
     fun buildSummaryKpis(context: Context): RideSummaryKpis =

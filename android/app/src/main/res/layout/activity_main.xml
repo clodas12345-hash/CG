@@ -1821,11 +1821,11 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Toque no mapa para marcar suas regiões preferidas (500 m² exato por rua ou zona de 500 m)."
+                            android:text="No modo Auto (Zoom), afaste o zoom para marcar regiões inteiras (ex.: Serra) ou aproxime até 500 m² exatos."
                             android:textColor="#94A3B8"
                             android:textSize="11.5sp" />
 
-                        <!-- Mode: 500 m² vs 500 m -->
+                        <!-- Scale Mode: Auto (Zoom) | Macro 6km | Bairro 500m | Micro 500m² -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -1833,28 +1833,62 @@
                             android:orientation="horizontal">
 
                             <Button
-                                android:id="@+id/btnHexMode500m2"
+                                android:id="@+id/btnHexModeAuto"
                                 android:layout_width="0dp"
                                 android:layout_height="34dp"
-                                android:layout_weight="1"
+                                android:layout_weight="1.15"
                                 android:backgroundTint="#059669"
-                                android:text="500 m² (Exato)"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Auto (Zoom)"
                                 android:textAllCaps="false"
                                 android:textColor="#FFFFFF"
-                                android:textSize="11.5sp"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnHexModeMacro"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Macro 6 km"
+                                android:textAllCaps="false"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10.5sp"
                                 android:textStyle="bold" />
 
                             <Button
                                 android:id="@+id/btnHexMode500m"
                                 android:layout_width="0dp"
                                 android:layout_height="34dp"
-                                android:layout_marginStart="6dp"
+                                android:layout_marginStart="4dp"
                                 android:layout_weight="1"
                                 android:backgroundTint="#1E293B"
-                                android:text="500 m (Bairro)"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Bairro 500 m"
                                 android:textAllCaps="false"
                                 android:textColor="#CBD5E1"
-                                android:textSize="11.5sp"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnHexMode500m2"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Micro 500 m²"
+                                android:textAllCaps="false"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10.5sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
 
@@ -2000,7 +2034,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Aceita automaticamente apenas corridas verdes dentro das metas e da região marcada."
+                                    android:text="Aceita automaticamente corridas verdes dentro das metas quando você estiver dentro da região ou fora, levando para ela."
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
                             </LinearLayout>

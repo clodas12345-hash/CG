@@ -61,7 +61,7 @@ class MainActivity : AppCompatActivity() {
 
     // Auto-Accept & São Paulo preferred hex regions state
     private var calorSubTab: String = "heat" // "heat" | "auto"
-    private var selectedHexGridMode: String = "a" // "a" = 500 m² exato | "z" = 500 m
+    private var selectedHexGridMode: String = "auto" // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     private var selectedHexBrush: Int = 0
     private var selectedHexPaintAdd: Boolean = true
     private var selectedPreferredHexKeys: Set<String> = emptySet()
@@ -913,35 +913,39 @@ class MainActivity : AppCompatActivity() {
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, positions)
 
         val regionModes = listOf(
-            "Embarque na região",
-            "Destino na região",
-            "Embarque OU Destino na região",
-            "Embarque E Destino na região"
+            "Dentro da região OU levando para ela (Rec.)",
+            "Só embarque dentro da região",
+            "Só destino levando para a região",
+            "Embarque E destino na região"
         )
         binding.spinnerAutoAcceptRegionMode.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, regionModes)
     }
 
     private fun setupSpHexAndAutoAcceptControls() {
+        data class SpJump(val name: String, val lat: Double, val lng: Double, val zoom: Double)
         val neighborhoods = listOf(
-            Triple("Centro", -23.5505, -46.6333),
-            Triple("Paulista", -23.5614, -46.6559),
-            Triple("Pinheiros", -23.5673, -46.6939),
-            Triple("Tatuapé", -23.5401, -46.5766),
-            Triple("Penha", -23.5249, -46.5442),
-            Triple("Moema", -23.6012, -46.6657),
-            Triple("Vila Mariana", -23.5892, -46.6347),
-            Triple("Santana", -23.5028, -46.6258),
-            Triple("Barra Funda", -23.5256, -46.6673),
-            Triple("Itaquera", -23.5425, -46.4562),
-            Triple("Morumbi", -23.6001, -46.7165),
-            Triple("Congonhas", -23.6261, -46.6564)
+            SpJump("Centro", -23.5505, -46.6333, 12.0),
+            SpJump("Serra Cantareira", -23.4375, -46.6365, 10.0),
+            SpJump("Guarulhos", -23.4543, -46.5333, 10.5),
+            SpJump("Mairiporã", -23.3189, -46.5869, 10.0),
+            SpJump("Paulista", -23.5614, -46.6559, 13.5),
+            SpJump("Pinheiros", -23.5673, -46.6939, 13.5),
+            SpJump("Tatuapé", -23.5401, -46.5766, 13.0),
+            SpJump("Penha", -23.5249, -46.5442, 13.0),
+            SpJump("Moema", -23.6012, -46.6657, 13.5),
+            SpJump("Vila Mariana", -23.5892, -46.6347, 13.5),
+            SpJump("Santana", -23.5028, -46.6258, 13.0),
+            SpJump("Barra Funda", -23.5256, -46.6673, 13.0),
+            SpJump("Itaquera", -23.5425, -46.4562, 12.5),
+            SpJump("Morumbi", -23.6001, -46.7165, 13.0),
+            SpJump("Congonhas", -23.6261, -46.6564, 13.0)
         )
         val density = resources.displayMetrics.density
         binding.llSpNeighborhoodChips.removeAllViews()
-        for ((name, lat, lng) in neighborhoods) {
+        for (spot in neighborhoods) {
             val chip = Button(this).apply {
-                text = name
+                text = spot.name
                 isAllCaps = false
                 textSize = 11f
                 setTextColor(Color.parseColor("#E2E8F0"))
@@ -953,7 +957,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
                 setOnClickListener {
                     binding.spHexPickerMapView.ensureInitialized()
-                    binding.spHexPickerMapView.jumpTo(lat, lng)
+                    binding.spHexPickerMapView.jumpTo(spot.lat, spot.lng, spot.zoom)
                 }
             }
             binding.llSpNeighborhoodChips.addView(
@@ -1000,13 +1004,23 @@ class MainActivity : AppCompatActivity() {
             updateSubTabUi()
         }
 
-        binding.btnHexMode500m2.setOnClickListener {
-            selectedHexGridMode = "a"
+        binding.btnHexModeAuto.setOnClickListener {
+            selectedHexGridMode = "auto"
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        binding.btnHexModeMacro.setOnClickListener {
+            selectedHexGridMode = "e"
             updateHexToolbarUi()
             binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
         }
         binding.btnHexMode500m.setOnClickListener {
             selectedHexGridMode = "z"
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        binding.btnHexMode500m2.setOnClickListener {
+            selectedHexGridMode = "a"
             updateHexToolbarUi()
             binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
         }
@@ -1063,21 +1077,38 @@ class MainActivity : AppCompatActivity() {
     private fun updateHexToolbarUi() {
         val active = ColorStateList.valueOf(Color.parseColor("#059669"))
         val inactive = ColorStateList.valueOf(Color.parseColor("#1E293B"))
-        binding.btnHexMode500m2.backgroundTintList = if (selectedHexGridMode == "a") active else inactive
+        binding.btnHexModeAuto.backgroundTintList = if (selectedHexGridMode == "auto") active else inactive
+        binding.btnHexModeMacro.backgroundTintList = if (selectedHexGridMode == "e") active else inactive
         binding.btnHexMode500m.backgroundTintList = if (selectedHexGridMode == "z") active else inactive
+        binding.btnHexMode500m2.backgroundTintList = if (selectedHexGridMode == "a") active else inactive
         binding.btnHexBrush0.backgroundTintList = if (selectedHexBrush == 0) active else inactive
         binding.btnHexBrush1.backgroundTintList = if (selectedHexBrush == 1) active else inactive
         binding.btnHexBrush2.backgroundTintList = if (selectedHexBrush == 2) active else inactive
-        binding.btnHexPaintMode.text = if (selectedHexPaintAdd) "+ Marcar" else "− Apagar"
+        binding.btnHexPaintMode.text = if (selectedHexPaintAdd) "+ Marcar" else "− Recortar"
         binding.btnHexPaintMode.backgroundTintList = ColorStateList.valueOf(
             Color.parseColor(if (selectedHexPaintAdd) "#047857" else "#9F1239")
         )
-        val aCount = selectedPreferredHexKeys.count { it.startsWith("a:") }
-        val zCount = selectedPreferredHexKeys.count { it.startsWith("z:") }
+        var macro = 0
+        var bairro = 0
+        var micro = 0
+        var excl = 0
+        for (k in selectedPreferredHexKeys) {
+            if (RideStorage.isSpHexExclusion(k)) {
+                excl++
+                continue
+            }
+            val tier = RideStorage.parseSpHexKey(k)?.first ?: continue
+            when (tier) {
+                "e", "d" -> macro++
+                "c", "z" -> bairro++
+                else -> micro++
+            }
+        }
+        val posTotal = macro + bairro + micro
         binding.tvPreferredHexCount.text = when {
-            selectedPreferredHexKeys.isEmpty() -> "0 hexágonos selecionados"
-            aCount > 0 && zCount > 0 -> "${selectedPreferredHexKeys.size} selecionados ($aCount×500m² · $zCount×500m)"
-            else -> "${selectedPreferredHexKeys.size} hexágonos selecionados"
+            posTotal == 0 -> "0 regiões selecionadas"
+            excl > 0 -> "$posTotal regiões ($macro macro · $bairro bairro · $micro micro · $excl recortes)"
+            else -> "$posTotal regiões ($macro macro · $bairro bairro · $micro micro)"
         }
     }
 
@@ -1171,13 +1202,17 @@ class MainActivity : AppCompatActivity() {
         binding.cbAutoAccept99.isChecked = s.autoAccept99
         binding.cbAutoAcceptInDrive.isChecked = s.autoAcceptInDrive
         val regionModeIdx = when (s.autoAcceptRegionMode) {
-            "dest" -> 1
-            "either" -> 2
+            "origin" -> 1
+            "dest" -> 2
             "both" -> 3
-            else -> 0
+            else -> 0 // "either" (Dentro OU levando para a região)
         }
         binding.spinnerAutoAcceptRegionMode.setSelection(regionModeIdx)
-        selectedHexGridMode = if (s.preferredHexGridMode == "z") "z" else "a"
+        selectedHexGridMode = if (s.preferredHexGridMode == "auto" || s.preferredHexGridMode in RideStorage.HEX_TIERS_FINE_TO_COARSE) {
+            s.preferredHexGridMode
+        } else {
+            "auto"
+        }
         selectedPreferredHexKeys = s.preferredHexKeys
         updateHexToolbarUi()
     }
@@ -1232,10 +1267,10 @@ class MainActivity : AppCompatActivity() {
             autoAcceptMinRating = parseBrazilianNumber(binding.etAutoAcceptMinRating.text.toString(), 4.70).coerceIn(3.0, 5.0),
             autoAcceptRequireRegion = binding.cbAutoAcceptRequireRegion.isChecked,
             autoAcceptRegionMode = when (binding.spinnerAutoAcceptRegionMode.selectedItemPosition) {
-                1 -> "dest"
-                2 -> "either"
+                1 -> "origin"
+                2 -> "dest"
                 3 -> "both"
-                else -> "origin"
+                else -> "either"
             },
             autoAcceptUber = binding.cbAutoAcceptUber.isChecked,
             autoAccept99 = binding.cbAutoAccept99.isChecked,

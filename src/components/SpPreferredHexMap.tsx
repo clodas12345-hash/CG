@@ -10,17 +10,25 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AutoAcceptConfig, AutoAcceptRegionMode, HexGridMode } from '../types/ride';
+import type { AutoAcceptConfig, AutoAcceptRegionMode, HexGridMode, HexTierId } from '../types/ride';
 import {
+  applyBrushToPreferredKeys,
   axialToLatLng,
   buildHexVertices,
-  getBrushHexKeys,
+  getTierDef,
+  HEX_TIERS_FINE_TO_COARSE,
+  idealZoomForTier,
   latLngToAxial,
   makeHexKey,
+  minZoomForTier,
   parseHexKey,
+  resolveActiveTier,
   SP_CENTER_LAT,
   SP_CENTER_LNG,
   SP_NEIGHBORHOODS,
+  spacingForMode,
+  summarizePreferredKeys,
+  tierIndexFineToCoarse,
 } from '../utils/spHexGrid';
 
 interface SpPreferredHexMapProps {
@@ -29,11 +37,35 @@ interface SpPreferredHexMapProps {
 }
 
 const REGION_MODES: Array<{ id: AutoAcceptRegionMode; label: string }> = [
-  { id: 'origin', label: 'Embarque' },
-  { id: 'dest', label: 'Destino' },
-  { id: 'either', label: 'Embarque ou Destino' },
-  { id: 'both', label: 'Embarque e Destino' },
+  { id: 'either', label: 'Dentro OU indo p/ região' },
+  { id: 'origin', label: 'Só embarque na região' },
+  { id: 'dest', label: 'Só destino p/ região' },
+  { id: 'both', label: 'Embarque E destino' },
 ];
+
+const SCALE_BUTTONS: Array<{ mode: HexGridMode; label: string }> = [
+  { mode: 'auto', label: 'Auto (Zoom)' },
+  { mode: 'e', label: 'Macro 6 km' },
+  { mode: 'z', label: 'Bairro 500 m' },
+  { mode: 'a', label: 'Micro 500 m²' },
+];
+
+function isHexNearBounds(
+  bounds: L.LatLngBounds,
+  cLat: number,
+  cLng: number,
+  tier: HexTierId
+): boolean {
+  const padMeters = spacingForMode(tier) * 0.75;
+  const padLat = padMeters / 111320.0;
+  const padLng = padMeters / (111320.0 * Math.max(0.1, Math.cos((SP_CENTER_LAT * Math.PI) / 180)));
+  return (
+    cLat >= bounds.getSouth() - padLat &&
+    cLat <= bounds.getNorth() + padLat &&
+    cLng >= bounds.getWest() - padLng &&
+    cLng <= bounds.getEast() + padLng
+  );
+}
 
 export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -47,45 +79,38 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   const brushRef = useRef(brushRadius);
   brushRef.current = brushRadius;
 
-  const [currentZoom, setCurrentZoom] = useState<number>(12);
+  const [currentZoom, setCurrentZoom] = useState<number>(11);
   const [paintMode, setPaintMode] = useState<'add' | 'remove'>('add');
   const paintModeRef = useRef(paintMode);
   paintModeRef.current = paintMode;
 
-  const preferredSet = useMemo(
-    () => new Set(config.preferredHexKeys),
-    [config.preferredHexKeys]
+  const activeTier = useMemo(
+    () => resolveActiveTier(config.gridMode, currentZoom),
+    [config.gridMode, currentZoom]
   );
-
-  const count500m2 = useMemo(
-    () => config.preferredHexKeys.filter((k) => k.startsWith('a:')).length,
-    [config.preferredHexKeys]
-  );
-  const count500m = useMemo(
-    () => config.preferredHexKeys.filter((k) => k.startsWith('z:')).length,
+  const activeTierDef = useMemo(() => getTierDef(activeTier), [activeTier]);
+  const summary = useMemo(
+    () => summarizePreferredKeys(config.preferredHexKeys),
     [config.preferredHexKeys]
   );
 
   const applyHexClick = (lat: number, lng: number) => {
+    const map = mapRef.current;
     const cur = configRef.current;
-    const mode = cur.gridMode;
-    const { q, r } = latLngToAxial(lat, lng, mode);
-    const affected = getBrushHexKeys(mode, q, r, brushRef.current);
-    const nextSet = new Set(cur.preferredHexKeys);
-    const centerKey = makeHexKey(mode, q, r);
-    const shouldAdd =
-      brushRef.current === 0 ? !nextSet.has(centerKey) : paintModeRef.current === 'add';
-
-    for (const key of affected) {
-      if (shouldAdd) {
-        if (nextSet.size < 4000) nextSet.add(key);
-      } else {
-        nextSet.delete(key);
-      }
-    }
+    const zoom = map ? map.getZoom() : 11;
+    const tier = resolveActiveTier(cur.gridMode, zoom);
+    const { q, r } = latLngToAxial(lat, lng, tier);
+    const nextKeys = applyBrushToPreferredKeys(
+      cur.preferredHexKeys,
+      tier,
+      q,
+      r,
+      brushRef.current,
+      paintModeRef.current
+    );
     onChange({
       ...cur,
-      preferredHexKeys: Array.from(nextSet),
+      preferredHexKeys: nextKeys,
     });
   };
 
@@ -99,73 +124,115 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
     selectedLayer.clearLayers();
 
     const cur = configRef.current;
-    const mode = cur.gridMode;
     const zoom = map.getZoom();
     setCurrentZoom(zoom);
+    const tier = resolveActiveTier(cur.gridMode, zoom);
+    const activeIdx = tierIndexFineToCoarse(tier);
     const bounds = map.getBounds();
     const selSet = new Set(cur.preferredHexKeys);
 
-    // 1) Renderiza hexágonos selecionados visíveis (sempre visíveis mesmo em zoom baixo)
-    const minZoomForPoly = mode === 'a' ? 16.5 : 11;
-    let drawnSelected = 0;
-    for (const key of cur.preferredHexKeys) {
-      const parsed = parseHexKey(key);
-      if (!parsed) continue;
-      const [cLat, cLng] = axialToLatLng(parsed.q, parsed.r, parsed.mode);
-      if (!bounds.pad(0.25).contains([cLat, cLng])) continue;
+    // 1) Renderiza hexágonos selecionados de TODAS as escalas (macros por baixo, micros e recortes por cima)
+    const parsedVisible: Array<{
+      tier: HexTierId;
+      q: number;
+      r: number;
+      excluded: boolean;
+      cLat: number;
+      cLng: number;
+      order: number;
+    }> = [];
 
-      const isAreaMode = parsed.mode === 'a';
-      const showPoly = isAreaMode ? zoom >= 16.5 : zoom >= 11;
-      if (showPoly && drawnSelected < 450) {
-        L.polygon(buildHexVertices(cLat, cLng, parsed.mode), {
-          color: isAreaMode ? '#047857' : '#059669',
-          weight: isAreaMode ? 1.5 : 1.8,
-          fillColor: isAreaMode ? '#10B981' : '#34D399',
-          fillOpacity: isAreaMode ? 0.45 : 0.34,
-          interactive: false,
-        }).addTo(selectedLayer);
+    for (const rawKey of cur.preferredHexKeys) {
+      const parsed = parseHexKey(rawKey);
+      if (!parsed) continue;
+      const [cLat, cLng] = axialToLatLng(parsed.q, parsed.r, parsed.tier);
+      if (!isHexNearBounds(bounds, cLat, cLng, parsed.tier)) continue;
+      // Mais amplos (maior índice) primeiro; recortes (!) por cima dentro da mesma escala
+      const tIdx = tierIndexFineToCoarse(parsed.tier);
+      parsedVisible.push({
+        tier: parsed.tier,
+        q: parsed.q,
+        r: parsed.r,
+        excluded: parsed.excluded,
+        cLat,
+        cLng,
+        order: -tIdx * 2 + (parsed.excluded ? 1 : 0),
+      });
+    }
+
+    parsedVisible.sort((a, b) => a.order - b.order);
+
+    let drawnSelected = 0;
+    for (const item of parsedVisible) {
+      if (drawnSelected >= 480) break;
+      const itemIdx = tierIndexFineToCoarse(item.tier);
+      const isCoarserThanView = itemIdx > activeIdx;
+      const isSameScale = item.tier === tier;
+      const showPoly = zoom >= minZoomForTier(item.tier) || isCoarserThanView;
+
+      if (showPoly) {
+        if (item.excluded) {
+          L.polygon(buildHexVertices(item.cLat, item.cLng, item.tier), {
+            color: '#BE123C',
+            weight: 1.5,
+            dashArray: '4 3',
+            fillColor: '#F43F5E',
+            fillOpacity: 0.32,
+            interactive: false,
+          }).addTo(selectedLayer);
+        } else {
+          L.polygon(buildHexVertices(item.cLat, item.cLng, item.tier), {
+            color: isSameScale ? '#047857' : '#059669',
+            weight: isSameScale ? 1.8 : isCoarserThanView ? 1.4 : 1.1,
+            opacity: isCoarserThanView ? 0.72 : 0.92,
+            fillColor: isCoarserThanView ? '#34D399' : '#10B981',
+            fillOpacity: isSameScale ? 0.42 : isCoarserThanView ? 0.2 : 0.38,
+            interactive: false,
+          }).addTo(selectedLayer);
+        }
         drawnSelected++;
-      } else if (drawnSelected < 350) {
-        L.circleMarker([cLat, cLng], {
-          radius: isAreaMode ? 4 : 6,
-          color: '#065F46',
-          weight: 1.5,
-          fillColor: '#10B981',
-          fillOpacity: 0.78,
+      } else {
+        L.circleMarker([item.cLat, item.cLng], {
+          radius: item.excluded ? 3.5 : 5,
+          color: item.excluded ? '#9F1239' : '#065F46',
+          weight: 1.2,
+          fillColor: item.excluded ? '#F43F5E' : '#10B981',
+          fillOpacity: 0.82,
           interactive: false,
         }).addTo(selectedLayer);
         drawnSelected++;
       }
     }
 
-    // 2) Renderiza a grade hexagonal da área visível (com limite seguro para fluidez total)
-    if (zoom < minZoomForPoly) return;
+    // 2) Grade vazia do nível ativo (adaptativa ao zoom no modo Auto!)
+    const minGridZ = minZoomForTier(tier);
+    if (zoom < minGridZ) return;
 
-    const nw = latLngToAxial(bounds.getNorth(), bounds.getWest(), mode);
-    const se = latLngToAxial(bounds.getSouth(), bounds.getEast(), mode);
-    const ne = latLngToAxial(bounds.getNorth(), bounds.getEast(), mode);
-    const sw = latLngToAxial(bounds.getSouth(), bounds.getWest(), mode);
+    const nw = latLngToAxial(bounds.getNorth(), bounds.getWest(), tier);
+    const se = latLngToAxial(bounds.getSouth(), bounds.getEast(), tier);
+    const ne = latLngToAxial(bounds.getNorth(), bounds.getEast(), tier);
+    const sw = latLngToAxial(bounds.getSouth(), bounds.getWest(), tier);
 
     const minQ = Math.min(nw.q, se.q, ne.q, sw.q) - 1;
     const maxQ = Math.max(nw.q, se.q, ne.q, sw.q) + 1;
     const minR = Math.min(nw.r, se.r, ne.r, sw.r) - 1;
     const maxR = Math.max(nw.r, se.r, ne.r, sw.r) + 1;
 
-    const maxCells = 420;
+    const maxCells = 380;
     let count = 0;
     for (let r = minR; r <= maxR && count < maxCells; r++) {
       for (let q = minQ; q <= maxQ && count < maxCells; q++) {
-        const [cLat, cLng] = axialToLatLng(q, r, mode);
-        if (!bounds.pad(0.05).contains([cLat, cLng])) continue;
-        const key = makeHexKey(mode, q, r);
-        if (selSet.has(key)) continue;
+        const [cLat, cLng] = axialToLatLng(q, r, tier);
+        if (!isHexNearBounds(bounds, cLat, cLng, tier)) continue;
+        const key = makeHexKey(tier, q, r);
+        if (selSet.has(key) || selSet.has(`!${key}`)) continue;
 
-        L.polygon(buildHexVertices(cLat, cLng, mode), {
+        L.polygon(buildHexVertices(cLat, cLng, tier), {
           color: '#334155',
-          weight: mode === 'a' ? 0.75 : 0.9,
-          opacity: 0.35,
+          weight: tier === 'e' || tier === 'd' ? 1.0 : 0.75,
+          opacity: 0.36,
           fillColor: '#94A3B8',
-          fillOpacity: 0.04,
+          fillOpacity: 0.03,
           interactive: false,
         }).addTo(gridLayer);
         count++;
@@ -178,9 +245,10 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
 
     const map = L.map(containerRef.current, {
       center: [SP_CENTER_LAT, SP_CENTER_LNG],
-      zoom: 12,
-      minZoom: 10,
+      zoom: 11,
+      minZoom: 8.5,
       maxZoom: 19,
+      zoomSnap: 0.5,
       zoomControl: true,
     });
 
@@ -222,30 +290,27 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   const handleSwitchMode = (mode: HexGridMode) => {
     onChange({ ...config, gridMode: mode });
     const map = mapRef.current;
-    if (!map) return;
-    if (mode === 'a' && map.getZoom() < 17) {
-      map.setZoom(17, { animate: true });
-    } else if (mode === 'z' && map.getZoom() > 14) {
-      map.setZoom(12, { animate: true });
-    }
+    if (!map || mode === 'auto') return;
+    map.setZoom(idealZoomForTier(mode), { animate: true });
   };
 
-  const handleJumpNeighborhood = (lat: number, lng: number) => {
+  const handleJumpNeighborhood = (lat: number, lng: number, preferredZoom?: number) => {
     const map = mapRef.current;
     if (!map) return;
-    const targetZoom = config.gridMode === 'a' ? 17 : 13;
+    const targetZoom =
+      config.gridMode === 'auto'
+        ? preferredZoom ?? 12.5
+        : idealZoomForTier(config.gridMode);
     map.setView([lat, lng], targetZoom, { animate: true });
   };
 
-  const handleZoomFor500m2 = () => {
+  const handleZoomToActiveTier = () => {
     const map = mapRef.current;
     if (!map) return;
-    map.setZoom(17, { animate: true });
+    map.setZoom(idealZoomForTier(activeTier), { animate: true });
   };
 
-  const needsZoomIn =
-    (config.gridMode === 'a' && currentZoom < 16.5) ||
-    (config.gridMode === 'z' && currentZoom < 11);
+  const needsZoomIn = config.gridMode !== 'auto' && currentZoom < minZoomForTier(activeTier);
 
   return (
     <div className="space-y-5">
@@ -255,45 +320,56 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
           <div>
             <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-white flex items-center gap-2">
               <Hexagon className="w-5 h-5 text-emerald-500" />
-              Mapa Hexagonal de São Paulo
+              Mapa Hexagonal de São Paulo (Macro ↔ Micro)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Toque no mapa para marcar suas regiões preferidas de aceite automático.{' '}
-              {config.gridMode === 'a'
-                ? 'Modo 500 m² exato (lado ~13,9 m, precisão por rua).'
-                : 'Modo zona 500 m (fácil marcar bairros inteiros).'}
+              No modo <strong>Auto (Zoom)</strong>, afaste o zoom para marcar regiões inteiras (ex.: Serra da Cantareira) ou aproxime até <strong>500 m² exatos</strong> para escolher rua a rua.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold">
+            {SCALE_BUTTONS.map((btn) => (
               <button
+                key={btn.mode}
                 type="button"
-                onClick={() => handleSwitchMode('a')}
-                className={`px-3 py-1.5 rounded-lg transition-colors ${
-                  config.gridMode === 'a'
+                onClick={() => handleSwitchMode(btn.mode)}
+                className={`px-2.5 py-1.5 rounded-lg transition-colors ${
+                  config.gridMode === btn.mode
                     ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                500 m²
+                {btn.label}
               </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchMode('z')}
-                className={`px-3 py-1.5 rounded-lg transition-colors ${
-                  config.gridMode === 'z'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                500 m (Bairro)
-              </button>
-            </div>
+            ))}
           </div>
         </div>
 
-        {/* Toolbar: Brush + Action + Quick Jump */}
+        {/* Scale Legend Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="text-slate-500 dark:text-slate-400 font-medium">Escala ativa:</span>
+          {HEX_TIERS_FINE_TO_COARSE.slice()
+            .reverse()
+            .map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  const map = mapRef.current;
+                  if (map) map.setZoom(idealZoomForTier(t.id), { animate: true });
+                }}
+                className={`px-2 py-0.5 rounded-md font-mono transition-colors ${
+                  activeTier === t.id
+                    ? 'bg-emerald-600 text-white font-bold'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-emerald-500/15'
+                }`}
+              >
+                {t.shortLabel}
+              </button>
+            ))}
+        </div>
+
+        {/* Toolbar: Brush + Action + Counter */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-slate-500 dark:text-slate-400 font-medium mr-1">
@@ -340,28 +416,30 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                       : 'text-slate-500'
                   }`}
                 >
-                  Apagar
+                  Recortar
                 </button>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
-              {preferredSet.size} selecionados
-              {count500m2 > 0 && count500m > 0
-                ? ` (${count500m2}×500m² · ${count500m}×500m)`
+              {summary.positive} regiões
+              {summary.macro > 0 || summary.micro > 0 || summary.excluded > 0
+                ? ` (${summary.macro} macro · ${summary.bairro} bairro · ${summary.micro} micro${
+                    summary.excluded > 0 ? ` · ${summary.excluded} recortes` : ''
+                  })`
                 : ''}
             </span>
             <button
               type="button"
-              onClick={() => handleJumpNeighborhood(SP_CENTER_LAT, SP_CENTER_LNG)}
+              onClick={() => handleJumpNeighborhood(SP_CENTER_LAT, SP_CENTER_LNG, 11)}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Crosshair className="w-3.5 h-3.5" />
-              Centro SP
+              SP Geral
             </button>
-            {preferredSet.size > 0 && (
+            {config.preferredHexKeys.length > 0 && (
               <button
                 type="button"
                 onClick={() => onChange({ ...config, preferredHexKeys: [] })}
@@ -381,7 +459,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
             <button
               key={n.name}
               type="button"
-              onClick={() => handleJumpNeighborhood(n.lat, n.lng)}
+              onClick={() => handleJumpNeighborhood(n.lat, n.lng, n.zoom)}
               className="shrink-0 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-500/20 text-[11px] font-medium text-slate-700 dark:text-slate-300 transition-colors"
             >
               {n.name}
@@ -390,19 +468,20 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
         </div>
 
         {/* Map Container */}
-        <div className="relative rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 h-[380px] sm:h-[430px] bg-slate-100">
+        <div className="relative rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 h-[390px] sm:h-[440px] bg-slate-100">
           <div ref={containerRef} className="w-full h-full z-0" />
+
+          {/* Live Hex Scale Badge */}
+          <div className="absolute top-3 left-14 z-[400] px-2.5 py-1.5 rounded-lg bg-slate-900/85 text-white text-[11px] font-mono shadow-md border border-slate-700 pointer-events-none">
+            Hexágono atual: <strong className="text-emerald-400">{activeTierDef.label}</strong>
+          </div>
 
           {needsZoomIn && (
             <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[400] flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/90 text-white text-xs shadow-lg border border-slate-700">
-              <span>
-                {config.gridMode === 'a'
-                  ? 'Aproxime para ver a grade exata de 500 m²'
-                  : 'Aproxime um pouco para ver a grade de 500 m'}
-              </span>
+              <span>Aproxime para ver a grade de {activeTierDef.shortLabel}</span>
               <button
                 type="button"
-                onClick={handleZoomFor500m2}
+                onClick={handleZoomToActiveTier}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
@@ -431,7 +510,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                 Aceite Automático Inteligente
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                No app Android, aceita automaticamente corridas verdes que atingirem suas metas e estiverem nos hexágonos marcados.
+                No app Android, aceita automaticamente corridas verdes que atingirem suas metas quando você estiver <strong>dentro da região</strong> ou <strong>fora, indo para ela</strong>.
               </p>
             </div>
           </div>
@@ -536,7 +615,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                 }
                 className="rounded border-slate-400 text-emerald-600"
               />
-              Exigir hexágono preferido
+              Exigir região preferida
             </label>
 
             {config.requireRegion && (
@@ -582,11 +661,11 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
           </div>
         </div>
 
-        {config.enabled && config.requireRegion && preferredSet.size === 0 && (
+        {config.enabled && config.requireRegion && summary.positive === 0 && (
           <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>
-              Marque pelo menos 1 hexágono no mapa acima. Por segurança, o aceite automático não dispara sem nenhuma região selecionada.
+              Marque pelo menos 1 hexágono macro ou micro no mapa acima. Por segurança, o aceite automático não dispara sem nenhuma região selecionada.
             </span>
           </div>
         )}
