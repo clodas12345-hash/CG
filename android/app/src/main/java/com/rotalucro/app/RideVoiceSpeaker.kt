@@ -40,6 +40,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    private var lastSpokenMessage: String? = null
+    private var lastSpokenTimeMs: Long = 0L
+
     fun speakRideVerdict(fareBRL: Double, verdict: RideVerdict) {
         val valueSpeech = formatFareForSpeech(fareBRL)
         val message = when (verdict) {
@@ -47,6 +50,12 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             RideVerdict.YELLOW -> "Analisar corrida no valor de $valueSpeech"
             RideVerdict.RED -> "Recusar corrida no valor de $valueSpeech"
         }
+        val now = System.currentTimeMillis()
+        if (message == lastSpokenMessage && (now - lastSpokenTimeMs) < 12_000L) {
+            return
+        }
+        lastSpokenMessage = message
+        lastSpokenTimeMs = now
         speakRaw(message)
     }
 

@@ -290,13 +290,13 @@ object RideParser {
     )
 
     private val OFFER_BUTTON_REGEX = Regex(
-        "^\\s*(?:aceitar|aceita|aceito|corresponder|combinar|match|selecionar|confirmar|confirma|tenho\\s+interesse|tem\\s+interesse|solicitar|ofertar|oferecer|enviar\\s+oferta|recusar)" +
+        "^\\s*(?:aceitar|aceita|aceito|escolher|pegar|corresponder|combinar|match|selecionar|confirmar|confirma|tenho\\s+interesse|tem\\s+interesse|solicitar|ofertar|oferecer|enviar\\s+oferta|recusar|rejeitar)" +
             "(?:\\s+(?:corrida|viagem|agora|oferta|pedido|tarifa|por\\s+R\\$\\s*[\\d.,]+|[·•\\-]?\\s*\\(?\\d+(?::\\d+)?\\s*s?\\)?))*\\s*$",
         RegexOption.IGNORE_CASE
     )
 
     private val OFFER_BUTTON_CONTAINS_REGEX = Regex(
-        "\\b(?:tenho\\s+interesse|tem\\s+interesse|estou\\s+interessad[oa]|aceitar|aceita|corresponder|combinar|confirmar|selecionar|solicitar|ofertar|enviar\\s+oferta|match)\\b",
+        "\\b(?:tenho\\s+interesse|tem\\s+interesse|estou\\s+interessad[oa]|aceitar|aceita|escolher|pegar|corresponder|combinar|confirmar|selecionar|solicitar|ofertar|enviar\\s+oferta|match)\\b",
         RegexOption.IGNORE_CASE
     )
 

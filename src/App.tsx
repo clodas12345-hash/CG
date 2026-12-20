@@ -589,8 +589,8 @@ export default function App() {
   const navItems: Array<{ id: WorkspaceTab; label: string }> = [
     { id: 'simulator', label: 'Simulador' },
     { id: 'ocr', label: 'Leitor IA' },
-    { id: 'history', label: 'Histórico' },
     { id: 'heatmap', label: 'Mapa de Calor' },
+    { id: 'history', label: 'Histórico' },
     { id: 'android', label: 'Módulo Android' },
   ];
 
@@ -975,18 +975,6 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab('history')}
-          className={`flex flex-col items-center justify-center h-full text-[10px] font-medium ${
-            activeTab === 'history'
-              ? 'text-emerald-600 dark:text-emerald-400'
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <History className="w-4 h-4 mb-0.5" />
-          <span>Histórico</span>
-        </button>
-        <button
-          type="button"
           onClick={() => setActiveTab('heatmap')}
           className={`flex flex-col items-center justify-center h-full text-[10px] font-medium ${
             activeTab === 'heatmap'
@@ -996,6 +984,18 @@ export default function App() {
         >
           <Flame className="w-4 h-4 mb-0.5" />
           <span>Calor</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('history')}
+          className={`flex flex-col items-center justify-center h-full text-[10px] font-medium ${
+            activeTab === 'history'
+              ? 'text-emerald-600 dark:text-emerald-400'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <History className="w-4 h-4 mb-0.5" />
+          <span>Histórico</span>
         </button>
         <button
           type="button"

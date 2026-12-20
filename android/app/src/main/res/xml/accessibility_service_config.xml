@@ -9,5 +9,4 @@
     android:description="@string/accessibility_service_desc"
     android:isAccessibilityTool="true"
     android:notificationTimeout="0"
-    android:packageNames="com.ubercab.driver,com.app99.driver,com.taxis99.driver,com.didiglobal.driver,sinet.startup.inDriver"
     tools:targetApi="s" />

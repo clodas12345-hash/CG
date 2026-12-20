@@ -186,7 +186,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     )
 
     private fun isMonitoredPackage(pkg: String): Boolean {
-        return pkg in monitoredPackages
+        if (pkg in monitoredPackages) return true
+        val lower = pkg.lowercase(Locale.ROOT)
+        return lower.contains("ubercab") ||
+            DriverSettings.is99Package(pkg) ||
+            lower.contains("indriver") ||
+            lower.contains("indrive")
     }
 
     private fun isPackageEnabledForReading(pkg: String, settings: DriverSettings): Boolean {
@@ -258,13 +263,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         lastSettingsLoadMs = SystemClock.elapsedRealtime()
         serviceInfo = serviceInfo.apply {
             notificationTimeout = 0
-            packageNames = arrayOf(
-                DriverSettings.PACKAGE_UBER,
-                DriverSettings.PACKAGE_99,
-                DriverSettings.PACKAGE_99_LEGACY,
-                DriverSettings.PACKAGE_99_DIDI,
-                DriverSettings.PACKAGE_INDRIVE
-            )
+            packageNames = null
             flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
                 AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -335,7 +334,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val dismissedSig = dismissedOfferSignatures[pkg]
         val dismissedAt = dismissedOfferTimestamps[pkg] ?: 0L
         val recentlyDismissedSame = dismissedSig == signature && (now - dismissedAt) < sameOfferCooldownMs
-        if ((now - lastShownSame) < sameOfferCooldownMs || recentlyDismissedSame) {
+        val lastSig = lastOfferSignatures[pkg]
+        val lastFare = lastSig?.substringBefore("_")
+        val isSameFareRecent = lastFare == fareFormatted && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 8_000L
+        if (isSameFareRecent || (now - lastShownSame) < sameOfferCooldownMs || recentlyDismissedSame) {
             foundOfferPackages.add(pkg)
             return true
         }

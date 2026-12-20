@@ -108,7 +108,14 @@ data class DriverSettings(
 
         val PACKAGES_99 = setOf(PACKAGE_99, PACKAGE_99_LEGACY, PACKAGE_99_DIDI)
 
-        fun is99Package(pkg: String): Boolean = pkg in PACKAGES_99
+        fun is99Package(pkg: String): Boolean {
+            val p = pkg.lowercase(Locale.ROOT)
+            return p in PACKAGES_99 ||
+                p.contains("taxis99") ||
+                p.contains("app99") ||
+                p.contains("didiglobal") ||
+                (p.contains("didi") && p.contains("driver"))
+        }
 
         fun appNameFromPackage(pkg: String): String = when {
             pkg == PACKAGE_UBER -> "Uber"
