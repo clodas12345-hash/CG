@@ -255,9 +255,9 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
       zoomControl: true,
     });
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '© OpenStreetMap · © CARTO',
-      subdomains: 'abcd',
+    L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=pt-BR&x={x}&y={y}&z={z}', {
+      attribution: '© Google Maps',
+      subdomains: ['0', '1', '2', '3'],
       maxZoom: 20,
     }).addTo(map);
 

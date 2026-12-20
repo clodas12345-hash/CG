@@ -18,7 +18,6 @@ import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -115,20 +114,8 @@ class SpHexPickerMapView @JvmOverloads constructor(
             cfg.osmdroidBasePath = baseDir
             cfg.osmdroidTileCache = File(baseDir, "tiles").apply { mkdirs() }
 
-            // Tile claro estilo Google Maps (fundo branco, vias nítidas, sem bloqueio do OSM)
-            val brightTileSource = XYTileSource(
-                "CartoVoyagerLight",
-                0,
-                20,
-                256,
-                ".png",
-                arrayOf(
-                    "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-                    "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-                    "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-                    "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
-                )
-            )
+            // Mapa claro padrão Google Maps em português (ruas e avenidas nítidas, sem marca d'água)
+            val brightTileSource = createGoogleLightTileSource()
 
             desiredZoom = if (gridMode == "auto") 11.0 else RideStorage.idealZoomForHexTier(gridMode)
             desiredCenter = spCenter
@@ -219,7 +206,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
             )
 
             val attribution = TextView(context).apply {
-                text = "© OpenStreetMap · © CARTO"
+                text = "© Google Maps"
                 textSize = 9f
                 setTextColor(Color.parseColor("#334155"))
                 setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())

@@ -22,9 +22,10 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
@@ -34,6 +35,28 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+internal fun createGoogleLightTileSource(): OnlineTileSourceBase =
+    object : OnlineTileSourceBase(
+        "GoogleMapsLightPtBr",
+        0,
+        20,
+        256,
+        ".png",
+        arrayOf(
+            "https://mt0.google.com/vt/lyrs=m&hl=pt-BR",
+            "https://mt1.google.com/vt/lyrs=m&hl=pt-BR",
+            "https://mt2.google.com/vt/lyrs=m&hl=pt-BR",
+            "https://mt3.google.com/vt/lyrs=m&hl=pt-BR"
+        )
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            return "${getBaseUrl()}&x=$x&y=$y&z=$z"
+        }
+    }
 
 class RealHexMapView @JvmOverloads constructor(
     context: Context,
@@ -96,19 +119,7 @@ class RealHexMapView @JvmOverloads constructor(
         try {
             configureOsmdroid(context)
 
-            val brightTileSource = XYTileSource(
-                "CartoVoyagerLight",
-                0,
-                20,
-                256,
-                ".png",
-                arrayOf(
-                    "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-                    "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-                    "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-                    "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
-                )
-            )
+            val brightTileSource = createGoogleLightTileSource()
             val initialCenter = getDriverLocationGeoPoint() ?: defaultCityCenter
             val mv = MapView(context).apply {
                 setTileSource(brightTileSource)
@@ -198,7 +209,7 @@ class RealHexMapView @JvmOverloads constructor(
             )
 
             val attribution = TextView(context).apply {
-                text = "© OpenStreetMap · © CARTO"
+                text = "© Google Maps"
                 textSize = 9f
                 setTextColor(Color.parseColor("#1E293B"))
                 setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())
