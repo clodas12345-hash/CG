@@ -526,7 +526,7 @@ export function AutomationSettingsPanel({
           <p><strong>⤢ Adicionar Arraste</strong> — cria a faixa verde (1 → 1) para deslizar a tela.</p>
           <p><strong>− Remover</strong> — apaga o último alvo adicionado.</p>
           <p><strong>💾 Salvar</strong> — grava todas as posições e tempos no aparelho.</p>
-          <p><strong>⚙ Configurações</strong> — abre esta tela de parâmetros (ms e ciclos).</p>
+          <p><strong>⚙ Configurações</strong> — abre esta tela de parâmetros (s e ciclos).</p>
           <p><strong>👁 Olho</strong> — esconde ou mostra os alvos verdes sem parar o auto clique.</p>
           <p><strong>✕ Fechar</strong> — para a execução e fecha a barra flutuante.</p>
           <p><strong>⌃ Recolher</strong> — minimiza a barra para sobrar mais espaço na tela.</p>

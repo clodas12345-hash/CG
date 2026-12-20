@@ -1298,7 +1298,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Duração do clique (ms)"
+                                    android:text="Duração do clique (s)"
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
 
@@ -1326,7 +1326,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Duração do arraste (ms)"
+                                    android:text="Duração do arraste (s)"
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
 
@@ -1361,7 +1361,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Atraso antes do passo (ms)"
+                                    android:text="Atraso antes do passo (s)"
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
 
@@ -1389,7 +1389,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Espera entre ciclos (ms)"
+                                    android:text="Espera entre ciclos (s)"
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
 
