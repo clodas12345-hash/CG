@@ -314,7 +314,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val now = System.currentTimeMillis()
-        val sameOfferCooldownMs = 30_000L
+        val sameOfferCooldownMs = 3_000L
         val normalizedDest = offer.destinationAddress
             .trim()
             .lowercase(java.util.Locale.ROOT)

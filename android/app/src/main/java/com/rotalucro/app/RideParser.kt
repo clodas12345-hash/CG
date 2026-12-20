@@ -565,7 +565,7 @@ object RideParser {
         val isUber = packageName == DriverSettings.PACKAGE_UBER || pkgLower.contains("ubercab.driver")
         val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
         val isInDrive = packageName == DriverSettings.PACKAGE_INDRIVE || pkgLower.contains("indriver")
-        val minPreferredPairs = if (isUber || isInDrive || is99) 2 else 1
+        val minPreferredPairs = if (isUber || isInDrive) 2 else 1
 
         // No inDrive, os selos de tempo/km ("3 min"/"1,3 km" e "23 min"/"9,7 km") ficam no mapa acima do cartão
         if (isInDrive) {
