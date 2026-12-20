@@ -1,5 +1,6 @@
 package com.rotalucro.app
 
+import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
@@ -162,6 +163,12 @@ object RideParser {
         "isso e tudo",
         "parada(s)",
         "com parada",
+        "cpf e cartão",
+        "cpf e cartao",
+        "dinâmica incl",
+        "dinamica incl",
+        "isso é tudo por enquanto",
+        "isso e tudo por enquanto",
         "tenho interesse",
         "selecionar",
         "corresponder",
@@ -190,6 +197,9 @@ object RideParser {
         "ponto de embarque", "ponto de destino", "parada", "paradas",
         "uber", "uber →", "uberx", "uber x", "priority", "exclusivo",
         "comfort", "black", "green", "pop", "plus", "99pop", "99plus",
+        "prioritário", "prioritario", "valor",
+        "plus · dinheiro", "pop · dinheiro", "plus · cartão", "pop · cartão",
+        "plus · cartao", "pop · cartao", "plus · pgto. no app", "pop · pgto. no app",
         "dinheiro", "cartão", "cartao", "pix", "fechar", "pedido de viagem",
         "→", "»", "1", "a", "b", "x", "×", "✕", "✖"
     )
@@ -236,10 +246,19 @@ object RideParser {
         "chegue antes",
         "est. de",
         "tarifa base",
+        "dinâmica incl",
+        "dinamica incl",
+        "cpf e cartão",
+        "cpf e cartao",
         "cartão verif",
         "cartao verif",
         "perfil premium",
         "verificado",
+        "isso é tudo",
+        "isso e tudo",
+        "escolha uma",
+        "solicitações",
+        "solicitacoes",
         "tempo estimado",
         "distância estimada",
         "distancia estimada",
@@ -350,6 +369,11 @@ object RideParser {
         "/hr",
         "/h",
         "/min",
+        "tarifa base",
+        "base dinâmica",
+        "base dinamica",
+        "dinâmica",
+        "dinamica",
         "incluído",
         "incluido",
         "incluída",
@@ -429,7 +453,7 @@ object RideParser {
         out: MutableList<AccessibilityNodeInfo>,
         depth: Int = 0
     ) {
-        if (node == null || depth > 80 || out.size >= 10) return
+        if (node == null || depth > 80 || out.size >= 24) return
         val txt = node.text?.toString()?.let { normalizeSpaces(it) }
         val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
         if (isOfferButtonText(txt) || isOfferButtonText(desc)) {
@@ -441,6 +465,32 @@ object RideParser {
             val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
             findOfferButtonNodes(child, out, depth + 1)
         }
+    }
+
+    private fun is99OfferText(joinedLower: String): Boolean {
+        if (joinedLower.contains("solicitações") ||
+            joinedLower.contains("solicitacoes") ||
+            joinedLower.contains("escolha uma") ||
+            joinedLower.contains("isso é tudo por enquanto") ||
+            joinedLower.contains("isso e tudo por enquanto") ||
+            joinedLower.contains("tarifa base") ||
+            joinedLower.contains("cpf e cartão verif") ||
+            joinedLower.contains("cpf e cartao verif") ||
+            joinedLower.contains("cartão verif") ||
+            joinedLower.contains("cartao verif") ||
+            joinedLower.contains("perfil premium") ||
+            joinedLower.contains("pgto. no app") ||
+            joinedLower.contains("99pop") ||
+            joinedLower.contains("99plus") ||
+            joinedLower.contains("electric-pro") ||
+            joinedLower.contains("eletric-pro") ||
+            joinedLower.contains("eletric pro") ||
+            joinedLower.contains("pop express")
+        ) {
+            return true
+        }
+        return Regex("\\b(?:plus|pop)\\s*·\\s*(?:dinheiro|cart[ãa]o|pix|pgto)", RegexOption.IGNORE_CASE)
+            .containsMatchIn(joinedLower)
     }
 
     private fun hasStrongOfferHint(joinedLower: String, pairsCount: Int): Boolean {
@@ -460,10 +510,9 @@ object RideParser {
                     joinedLower.contains("uberx") ||
                     joinedLower.contains("uber x") ||
                     joinedLower.contains("comfort") ||
-                    joinedLower.contains("99pop") ||
                     joinedLower.contains("verificado") ||
-                    joinedLower.contains("solicitações") ||
-                    joinedLower.contains("solicitacoes")
+                    is99OfferText(joinedLower) ||
+                    (joinedLower.contains("corridas") && joinedLower.contains("/km"))
                 )
         ) {
             return true
@@ -471,9 +520,42 @@ object RideParser {
         return false
     }
 
+    private fun sliceTop99ListCard(lines: List<String>): List<String> {
+        if (lines.size < 6) return lines
+        val pairs = extractTimeDistancePairs(lines)
+        if (pairs.size < 2) return lines
+
+        val secondPairLine = pairs[1].lineIndex
+        val thirdPairLine = pairs.getOrNull(2)?.lineIndex ?: lines.size
+
+        // Na tela "< Solicitações" da 99, lê SEMPRE apenas o 1º card do topo (até o 1º botão "Escolher")
+        val firstEscolherIdx = (secondPairLine + 1 until thirdPairLine).firstOrNull { idx ->
+            val trimmed = lines[idx].trim().lowercase()
+            trimmed == "escolher" || OFFER_BUTTON_REGEX.matches(trimmed)
+        }
+        if (firstEscolherIdx != null) {
+            return lines.subList(0, firstEscolherIdx + 1)
+        }
+
+        if (pairs.size >= 3) {
+            val fares = extractMainFareOccurrences(lines)
+            val nextCardFareIdx = fares.firstOrNull { it.lineIndex > secondPairLine && it.lineIndex < thirdPairLine }?.lineIndex
+            val cutIdx = if (nextCardFareIdx != null) {
+                (nextCardFareIdx - 1).coerceIn(secondPairLine + 1, thirdPairLine)
+            } else {
+                thirdPairLine
+            }
+            if (cutIdx in (secondPairLine + 1)..lines.size) {
+                return lines.subList(0, cutIdx)
+            }
+        }
+        return lines
+    }
+
     /**
      * Isola APENAS o cartaz da oferta de corrida (container que possui o botão
      * Aceitar/Corresponder/Selecionar/Recusar/Ofertar/Tenho interesse + valor R$ + pares de tempo/km).
+     * Na tela "< Solicitações" da 99, prioriza sempre o 1º cartão do topo da tela.
      * No inDrive, os selos de tempo/km ("3 min"/"1,3 km" e "23 min"/"9,7 km") ficam no mapa acima do cartão,
      * por isso a varredura completa da tela garante ler ambos os trechos.
      */
@@ -481,8 +563,9 @@ object RideParser {
         if (root == null) return emptyList()
         val pkgLower = packageName.lowercase()
         val isUber = packageName == DriverSettings.PACKAGE_UBER || pkgLower.contains("ubercab.driver")
+        val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
         val isInDrive = packageName == DriverSettings.PACKAGE_INDRIVE || pkgLower.contains("indriver")
-        val minPreferredPairs = if (isUber || isInDrive) 2 else 1
+        val minPreferredPairs = if (isUber || isInDrive || is99) 2 else 1
 
         // No inDrive, os selos de tempo/km ("3 min"/"1,3 km" e "23 min"/"9,7 km") ficam no mapa acima do cartão
         if (isInDrive) {
@@ -506,6 +589,16 @@ object RideParser {
 
         val buttonNodes = mutableListOf<AccessibilityNodeInfo>()
         findOfferButtonNodes(root, buttonNodes)
+        if (is99 && buttonNodes.size > 1) {
+            buttonNodes.sortBy { node ->
+                val r = Rect()
+                try {
+                    node.getBoundsInScreen(r)
+                } catch (_: Exception) {
+                }
+                if (r.height() > 0 && r.bottom > 0) r.top else Int.MAX_VALUE
+            }
+        }
 
         var singlePairFallback: List<String>? = null
         for (btn in buttonNodes) {
@@ -518,7 +611,7 @@ object RideParser {
                     val fares = extractMainFareOccurrences(candidateLines)
                     val pairs = extractTimeDistancePairs(candidateLines)
                     if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
-                        return candidateLines
+                        return if (is99) sliceTop99ListCard(candidateLines) else candidateLines
                     }
                     if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
                         singlePairFallback = candidateLines
@@ -529,14 +622,21 @@ object RideParser {
             }
         }
 
-        // Fallback seguro no root quando o botão estiver em container irmão, Compose profundo ou só houver 1 par no sub-container
+        // Fallback seguro no root quando o botão estiver em container irmão, Compose profundo ou popup da 99 sem texto "Aceitar"
         val allLines = ArrayList<String>(120)
         collectNodes(root, allLines)
         if (allLines.isNotEmpty()) {
             val joined = allLines.joinToString(" ").lowercase()
             val hasOfferBtnInAll = allLines.any { isOfferButtonText(it) }
-            val is99List = (DriverSettings.is99Package(packageName) || pkgLower.contains("99")) &&
+            val is99List = is99 &&
                 (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
+            val has99RateOrBadge = is99 && (
+                is99OfferText(joined) ||
+                    joined.contains("prioritário") ||
+                    joined.contains("prioritario") ||
+                    (joined.contains("corridas") && joined.contains("/km")) ||
+                    joined.contains("/km")
+                )
             val hasUberRateOrBadge = isUber && (
                 joined.contains("est. de") ||
                     joined.contains("/km") ||
@@ -559,16 +659,16 @@ object RideParser {
             val fares = extractMainFareOccurrences(allLines)
             val pairs = extractTimeDistancePairs(allLines)
             if (fares.isNotEmpty()) {
-                if (pairs.size >= 2 && (hasOfferBtnInAll || is99List || hasStrongOfferHint(joined, pairs.size) || hasUberRateOrBadge)) {
-                    return allLines
+                if (pairs.size >= 2 && (hasOfferBtnInAll || is99List || hasStrongOfferHint(joined, pairs.size) || hasUberRateOrBadge || has99RateOrBadge)) {
+                    return if (is99) sliceTop99ListCard(allLines) else allLines
                 }
                 if (singlePairFallback != null) {
                     return singlePairFallback
                 }
-                if ((pairs.isNotEmpty() || (hasUberRateOrBadge && joined.contains("/km"))) &&
-                    (hasOfferBtnInAll || is99List || hasStrongOfferHint(joined, pairs.size) || hasUberRateOrBadge)
+                if ((pairs.isNotEmpty() || ((hasUberRateOrBadge || has99RateOrBadge) && joined.contains("/km"))) &&
+                    (hasOfferBtnInAll || is99List || hasStrongOfferHint(joined, pairs.size) || hasUberRateOrBadge || has99RateOrBadge)
                 ) {
-                    return allLines
+                    return if (is99) sliceTop99ListCard(allLines) else allLines
                 }
             }
         }
@@ -599,6 +699,7 @@ object RideParser {
             .replace(LEADING_BULLET_REGEX, "")
             .replace(TRAILING_COUNTRY_REGEX, "")
             .replace(TRAILING_PUNCT_REGEX, "")
+            .replace(Regex("\\s+,"), ",")
             .replace(Regex("\\s{2,}"), " ")
             .trim()
     }
@@ -704,7 +805,16 @@ object RideParser {
             if (prevTrim == "+" || prevTrim.endsWith("+")) {
                 continue
             }
-            if (fareMatches.size <= 1 && FARE_NEXT_LINE_SKIP.any { nextLower.startsWith(it) || nextLower.contains("incluíd") || nextLower.contains("incluid") || nextLower.contains("para retirada") }) {
+            if (fareMatches.size <= 1 && FARE_NEXT_LINE_SKIP.any {
+                    nextLower.startsWith(it) ||
+                        nextLower.contains("tarifa base") ||
+                        nextLower.contains("dinâmic") ||
+                        nextLower.contains("dinamic") ||
+                        nextLower.contains("incluíd") ||
+                        nextLower.contains("incluid") ||
+                        nextLower.contains("para retirada")
+                }
+            ) {
                 if (!nextLower.contains("r$")) {
                     continue
                 }
@@ -714,7 +824,20 @@ object RideParser {
             if ((lower == "r$" || lower == "r$ ") && i + 1 < lines.size) {
                 val nextLine = lines[i + 1].trim()
                 val nextLineLower = nextLine.lowercase()
-                if (!nextLineLower.contains("/km") && !nextLineLower.contains("/h") && !nextLineLower.contains("/min")) {
+                val afterNumLower = if (i + 2 < lines.size) lines[i + 2].lowercase().trim() else ""
+                val nextIsTrap = nextLineLower.contains("/km") ||
+                    nextLineLower.contains("/h") ||
+                    nextLineLower.contains("/min") ||
+                    FARE_NEXT_LINE_SKIP.any {
+                        afterNumLower.startsWith(it) ||
+                            afterNumLower.contains("tarifa base") ||
+                            afterNumLower.contains("dinâmic") ||
+                            afterNumLower.contains("dinamic") ||
+                            afterNumLower.contains("incluíd") ||
+                            afterNumLower.contains("incluid") ||
+                            afterNumLower.contains("para retirada")
+                    }
+                if (!nextIsTrap) {
                     val numMatch = Regex("^(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?)").find(nextLine)
                     if (numMatch != null) {
                         val value = parseFareValue(numMatch.groupValues[1])
@@ -883,6 +1006,21 @@ object RideParser {
 
     private fun extractCategory(packageName: String, lines: List<String>): String {
         val joined = lines.joinToString(" ").lowercase()
+        val pkgLower = packageName.lowercase()
+        val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
+        if (is99) {
+            return when {
+                joined.contains("electric-pro") ||
+                    joined.contains("electric pro") ||
+                    joined.contains("eletric pro") ||
+                    joined.contains("eletric-pro") ||
+                    joined.contains("99 eletric") -> "99 Eletric Pro"
+                joined.contains("pop express") || joined.contains("99pop express") -> "Pop Express"
+                joined.contains("plus") || joined.contains("99plus") -> "Plus"
+                joined.contains("99pop") || Regex("\\bpop\\b").containsMatchIn(joined) -> "Pop"
+                else -> "Pop"
+            }
+        }
         // Ordem importa: checar nomes compostos antes dos simples
         return when {
             (joined.contains("priority") || joined.contains("prioritário") || joined.contains("prioritario")) &&
@@ -904,7 +1042,6 @@ object RideParser {
             joined.contains("plus") || joined.contains("99plus") -> "Plus"
             joined.contains("99pop") || Regex("\\bpop\\b").containsMatchIn(joined) -> "Pop"
             packageName == DriverSettings.PACKAGE_UBER -> "Uber X"
-            DriverSettings.is99Package(packageName) -> "Pop"
             else -> "Padrão"
         }
     }
@@ -964,9 +1101,9 @@ object RideParser {
 
         var merged = firstPart ?: return null
 
-        // Junta até 2 linhas de continuação quebradas (ex: "Avenida Manuel Antônio Gonçalves, 560," + "Vila Medeiros, São Paulo" ou "Av. Amador Bueno da Veiga, Penha de" + "França, São Paulo")
+        // Junta até 3 linhas de continuação quebradas (ex: "Sushi Amador Bueno, Avenida" + "Amador Bueno da Veiga, 2652 - Penha de" + "França")
         var curLineIdx = firstPartLineIdx
-        repeat(2) {
+        repeat(3) {
             val nextIdx = curLineIdx + 1
             if (nextIdx >= stopBeforeIndex || nextIdx >= lines.size) return@repeat
             val nextRaw = lines[nextIdx]
@@ -984,11 +1121,11 @@ object RideParser {
                 !nextClean.equals(merged, ignoreCase = true) &&
                 !merged.lowercase().contains(nextClean.lowercase()) &&
                 (prevEndsWithBreak || !looksLikeNewThoroughfare(nextClean)) &&
-                (merged.length + nextClean.length) <= 135
+                (merged.length + nextClean.length) <= 150
             if (isContinuation) {
                 val sep = if (rawPrevTrim.endsWith(",")) ", " else " "
                 val baseNoTrailingComma = merged.trimEnd(',')
-                merged = "$baseNoTrailingComma$sep$nextClean".replace(Regex("\\s{2,}"), " ").trim()
+                merged = "$baseNoTrailingComma$sep$nextClean".replace(Regex("\\s+,"), ",").replace(Regex("\\s{2,}"), " ").trim()
                 curLineIdx = nextIdx
             }
         }
@@ -996,18 +1133,21 @@ object RideParser {
         return merged
     }
 
-    fun parseRideOffer(packageName: String, lines: List<String>): RideOffer? {
-        if (lines.isEmpty()) return null
+    fun parseRideOffer(packageName: String, rawLines: List<String>): RideOffer? {
+        if (rawLines.isEmpty()) return null
 
         val pkgLower = packageName.lowercase()
         val isUber = packageName == DriverSettings.PACKAGE_UBER || pkgLower.contains("ubercab.driver")
         val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
         val isInDrive = packageName == DriverSettings.PACKAGE_INDRIVE || pkgLower.contains("indriver")
+
+        // Na tela "< Solicitações" da 99, garante ler SEMPRE apenas a 1ª corrida do topo da tela
+        val lines = if (is99) sliceTop99ListCard(rawLines) else rawLines
         val joinedAll = lines.joinToString(" ").lowercase()
         val structuredPairs = extractTimeDistancePairs(lines)
 
-        // Taxa R$/km exibida pelo próprio inDrive (ex.: "R$ 2,7/km") ou Uber (ex.: "Est. de R$3,54/km")
-        val appDisplayedRatePerKm: Double? = if (isInDrive || isUber) {
+        // Taxa R$/km exibida pelo próprio app (ex.: "R$ 2,7/km" inDrive, "Est. de R$3,54/km" Uber, "R$6,78/km" / "R$6,80/km" 99)
+        val appDisplayedRatePerKm: Double? = if (isInDrive || isUber || is99) {
             Regex("R\\$\\s*(\\d+(?:[.,]\\d+)?)\\s*/\\s*km", RegexOption.IGNORE_CASE)
                 .find(joinedAll)
                 ?.groupValues?.getOrNull(1)
@@ -1047,6 +1187,13 @@ object RideParser {
                 joinedAll.contains("solicitacoes") ||
                 joinedAll.contains("escolha uma")
             )
+        val has99PopupHeader = is99 && (
+            is99OfferText(joinedAll) ||
+                joinedAll.contains("prioritário") ||
+                joinedAll.contains("prioritario") ||
+                (joinedAll.contains("corridas") && joinedAll.contains("/km")) ||
+                (appDisplayedRatePerKm != null && structuredPairs.size >= 2)
+            )
 
         // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas sem oferta)
         if (isUber) {
@@ -1058,7 +1205,7 @@ object RideParser {
                 (structuredPairs.isNotEmpty() || appDisplayedRatePerKm != null)
             if (!validInDrive) return null
         } else {
-            val validNonUberCard = ((hasOfferButton || hasStrongCard) && structuredPairs.isNotEmpty()) ||
+            val validNonUberCard = ((hasOfferButton || hasStrongCard || has99PopupHeader) && structuredPairs.isNotEmpty()) ||
                 (has99ListHeader && structuredPairs.size >= 2)
             if (!validNonUberCard) return null
         }

@@ -537,7 +537,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private data class AcceptNodeCandidate(
         val node: AccessibilityNodeInfo,
         val clickableTarget: AccessibilityNodeInfo?,
-        val score: Int
+        val score: Int,
+        val top: Int,
+        val normalizedLabel: String
     )
 
     private fun collectAcceptCandidates(
@@ -594,10 +596,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     if (normalized == "aceitar" || normalized == "tenho interesse" || normalized == "confirmar" || normalized == "corresponder") {
                         score += 30
                     }
-                    if (windowBounds.height() > 0 && rect.centerY() >= windowBounds.top + (windowBounds.height() * 0.42f)) {
+                    if (normalized != "escolher" && windowBounds.height() > 0 && rect.centerY() >= windowBounds.top + (windowBounds.height() * 0.42f)) {
                         score += 20
                     }
-                    out.add(AcceptNodeCandidate(node = node, clickableTarget = clickableTarget, score = score))
+                    out.add(
+                        AcceptNodeCandidate(
+                            node = node,
+                            clickableTarget = clickableTarget,
+                            score = score,
+                            top = rect.top,
+                            normalizedLabel = normalized
+                        )
+                    )
                 }
             }
         }
@@ -618,7 +628,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
             collectAcceptCandidates(root, wBounds, candidates)
         }
-        return candidates.maxByOrNull { it.score }
+        // Na lista "< Solicitações" da 99 ("Escolher"), prioriza sempre o 1º cartão do TOPO da tela (menor rect.top)
+        return candidates.maxWithOrNull(
+            compareBy<AcceptNodeCandidate> { it.score }
+                .thenBy { -it.top }
+        )
     }
 
     private fun performAutoAcceptClick(

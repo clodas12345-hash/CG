@@ -173,11 +173,16 @@ class FloatingClickerController(
             barParams = null
             collapsibleButtons.clear()
             isVisible = false
+            isPlaying = false
         }
     }
 
     fun togglePlay() {
         handler.post {
+            if (isPlaying) {
+                stopPlayingImmediate()
+                return@post
+            }
             if (!isVisible) {
                 if (!Settings.canDrawOverlays(context)) {
                     Toast.makeText(context, "Libere a permissão Sobrepor Tela primeiro", Toast.LENGTH_LONG).show()
@@ -189,21 +194,17 @@ class FloatingClickerController(
                 createFloatingBar()
                 isVisible = true
             }
-            if (isPlaying) {
-                stopPlayingImmediate()
-            } else {
-                if (steps.isEmpty()) {
-                    Toast.makeText(context, "Adicione ao menos 1 clique (+) ou arraste (⤢)", Toast.LENGTH_SHORT).show()
-                    return@post
-                }
-                stopRecordingOverlay()
-                currentStepIndex = 0
-                completedCycles = 0
-                isPlaying = true
-                updateHandlesTouchability()
-                updateBarVisualState()
-                handler.post(sequenceRunnable)
+            if (steps.isEmpty()) {
+                Toast.makeText(context, "Adicione ao menos 1 clique (+) ou arraste (⤢)", Toast.LENGTH_SHORT).show()
+                return@post
             }
+            stopRecordingOverlay()
+            currentStepIndex = 0
+            completedCycles = 0
+            isPlaying = true
+            updateHandlesTouchability()
+            updateBarVisualState()
+            handler.post(sequenceRunnable)
         }
     }
 

@@ -68,7 +68,7 @@ const SINGLE_RIDE_PROPERTIES = {
   },
   paymentBadge: {
     type: "string",
-    description: "Payment or profile verification badge if visible (e.g., 'Verificado', 'Cartão verif.', 'Perfil Premium', 'Plus · Pgto. no app', 'Prioritário'). Empty string if absent.",
+    description: "Payment or profile verification badge if visible (e.g., 'Verificado', 'Cartão verif.', 'CPF e Cartão verif.', 'Perfil Premium', 'Plus · Dinheiro', 'Plus · Pgto. no app', 'Prioritário'). Empty string if absent.",
   },
   stopsCount: {
     type: "number",
@@ -76,15 +76,15 @@ const SINGLE_RIDE_PROPERTIES = {
   },
   appDisplayedPerKm: {
     type: "number",
-    description: "Estimated R$/km shown by the app itself (e.g., 'Est. de R$4,05/km' -> 4.05, 'R$4,24/km' -> 4.24). Do NOT put this value in fareBRL. 0 if not shown.",
+    description: "Estimated R$/km shown by the app itself (e.g., 'Est. de R$4,05/km' -> 4.05, 'R$4,24/km' -> 4.24, 'R$6,78/km' -> 6.78, 'R$6,80/km' -> 6.80). Do NOT put this value in fareBRL. 0 if not shown.",
   },
   dynamicBoost: {
     type: "string",
-    description: "Dynamic pricing / surge / bonus text if visible (e.g., '+R$ 30,00 incluído', '+R$ 12,00 incluído', '1,8x', 'x1,5', 'x1,4'). Empty string if absent.",
+    description: "Dynamic pricing / surge / bonus text if visible (e.g., '+R$ 30,00 incluído', '+R$ 12,00 incluído', '1,9x', '1,8x', 'x1,9', 'x1,5', 'x1,4'). Empty string if absent.",
   },
   confidenceNote: {
     type: "string",
-    description: "Short note in Brazilian Portuguese explaining what was read (including any extra visible card on 99 'Solicitações' list, stops, or floating bubbles ignored).",
+    description: "Short note in Brazilian Portuguese explaining what was read (always prioritizing the 1st card at the top of 99 'Solicitações' list, stops, or floating pills ignored).",
   },
 };
 
@@ -150,24 +150,27 @@ const REAL_APP_TRAINING_RULES =
   "   - PEGADINHA 'Viagem longa (mais de 45 min)': NÃO é o tempo da viagem! Ignore o '45 min' desse selo.\n" +
   "   - Passageiro: '★ 4,91 (827)' + selo 'Verificado' -> passengerRating='4.91', passengerTrips='827', paymentBadge='Verificado'; '★ 4,90 (897)' + selo 'Verificado' -> passengerRating='4.90', passengerTrips='897', paymentBadge='Verificado'; '★ 4,83 (77)' -> passengerRating='4.83', passengerTrips='77', paymentBadge=''.\n" +
   "   - Fundo de mapa/navegação atrás do cartão (ex: nomes de bairros em azul 'BURGO PAULISTA', 'CIDADE PATRIARCA', 'JARDIM COIMBRA', 'ARTUR ALVIM', 'VILA BEATRIZ', 'VILA LAÍS', 'MARANHÃO', 'Parque Ecológico do Tietê', 'Praça da Toco', rodovias 'BR-381', 'BR-116', 'RODOVIA AYRTON', comércios 'Smart Fit', 'Lavoisier Medicina Diagnóstica', 'Atacadão Vila Maria', 'RUA EVANS', cabeçalho '▲ Ir', '1,0 km • 15:13', 'Chegue antes de 16:14'): IGNORE completamente!\n" +
-  "2) 99 MOTORISTA — MODELO A: Popup escuro de chamada (ex: 'Plus · Pgto. no app', 'Prioritário'):\n" +
-  "   - Valor (fareBRL): número maior em branco (ex: 'R$199,60' -> 199.60). Multiplicador '⚡1,8x' vai em dynamicBoost.\n" +
-  "   - PEGADINHAS 99 (NUNCA usar como fareBRL): 'R$2,23 Tarifa base dinâmica incl.' é apenas info da tarifa base; '4,88/km' (às vezes cortado como '88/km' pela bolha flutuante) é R$/km exibido.\n" +
-  "   - Passageiro: '★ 4,90 · 482 corridas · Cartão verif.' -> passengerRating='4.90', passengerTrips='482 corridas', paymentBadge='Cartão verif.'.\n" +
-  "   - Embarque (ícone verde ↑): '10 min (1,7 km)' -> pickupTimeMin=10, pickupDistanceKm=1.7. Endereços podem começar com 'Viaduto', 'Rua', 'Avenida', 'Alameda', 'Praça'.\n" +
-  "   - Destino (ícone laranja ↓): '87 min (39,2 km)' -> tripTimeMin=87, tripDistanceKm=39.2. A 99 usa VÍRGULA decimal.\n" +
-  "3) 99 MOTORISTA — MODELO B: Tela de lista '< Solicitações / Escolha uma' (botão amarelo 'Escolher', ex: categoria 'electric-Pro'):\n" +
-  "   - Valor (fareBRL): ex: 'R$19,51', 'R$45,40', 'R$35,71'. Dinâmico 'x1,5' ou 'x1,4' vai em dynamicBoost. 'R$4,24/km', 'R$4,11/km', 'R$2,97/km' vão em appDisplayedPerKm.\n" +
-  "   - Passageiro: '4,58 · +999 corridas · Perfil Premium' -> passengerRating='4.58', passengerTrips='+999 corridas', paymentBadge='Perfil Premium'.\n" +
+  "2) 99 MOTORISTA — MODELO A: Popup escuro de chamada (ex: 'Plus · Dinheiro' + 'Prioritário', ou 'Plus · Pgto. no app', com ou sem botão 'Aceitar' visível — às vezes só aparece o 'X' no topo direito e o cartão escuro termina após o destino):\n" +
+  "   - Valor (fareBRL): número grande em branco no topo (ex: 'R$18,70' -> 18.70; 'R$199,60' -> 199.60). Multiplicador '⚡1,9x' ou '⚡1,8x' vai em dynamicBoost.\n" +
+  "   - ATENÇÃO À CATEGORIA NA 99: se aparecer selo 'Plus · Dinheiro' (ou 'Pop · Cartão') junto com selo verde 'Prioritário', a categoria da corrida é 'Plus' (ou 'Pop'), NUNCA confunda 'Prioritário' da 99 com 'Priority' da Uber!\n" +
+  "   - PEGADINHAS 99 (NUNCA usar como fareBRL): 'R$2,46 Tarifa base dinâmica incl.' ou 'R$2,23 Tarifa base dinâmica incl.' é apenas info da tarifa base já incluída; 'R$6,78/km' ou '4,88/km' (às vezes cortado como '88/km' pela bolha flutuante) vai em appDisplayedPerKm.\n" +
+  "   - Passageiro e verificação: '★ 4,83 · 27 corridas ·' + 'CPF e Cartão verif.' -> passengerRating='4.83', passengerTrips='27 corridas', paymentBadge='CPF e Cartão verif.'; '★ 4,90 · 482 corridas · Cartão verif.' -> passengerRating='4.90', passengerTrips='482 corridas', paymentBadge='Cartão verif.'.\n" +
+  "   - Embarque (ícone verde ↑): pode vir em km OU metros com vírgula decimal, ex: '5 min (843 m)' -> pickupTimeMin=5, pickupDistanceKm=0.843; '10 min (1,7 km)' -> pickupTimeMin=10, pickupDistanceKm=1.7.\n" +
+  "   - Destino (ícone laranja ↓): '6 min (1,9 km)' -> tripTimeMin=6, tripDistanceKm=1.9; '87 min (39,2 km)' -> tripTimeMin=87, tripDistanceKm=39.2.\n" +
+  "   - Endereços quebrados em 2 ou 3 linhas com ponto comercial + rua/bairro: junte tudo numa única string limpa (ex: 'Sushi Amador Bueno, Avenida Amador Bueno da Veiga, 2652 - Penha de França' e 'Rua Cel. João Rodrigues Bio, 144, Vila Costa Melo').\n" +
+  "3) 99 MOTORISTA — MODELO B: Tela clara de lista '< Solicitações' / 'Escolha uma' / filtro 'Valor ▾' (botão amarelo 'Escolher', ícone de mapa no topo direito do card, rodapé 'Isso é tudo por enquanto', ex: 'Plus', 'Pop', 'electric-Pro'):\n" +
+  "   - RECONHECIMENTO OBRIGATÓRIO: toda tela com cabeçalho '< Solicitações', 'Escolha uma' ou botão amarelo 'Escolher' É da 99 (app='99', hasRideOffer=true).\n" +
+  "   - REGRA DE OURO (LER SEMPRE A 1ª DO TOPO DA TELA): se houver 1, 2 ou mais cartões visíveis na lista '< Solicitações', extraia SEMPRE e EXCLUSIVAMENTE o 1º cartão do TOPO da tela (logo abaixo de 'Escolha uma') nos campos principais do JSON! Ignore os cards abaixo nos campos principais (se quiser, resuma o 2º card apenas em confidenceNote).\n" +
+  "   - Valor (fareBRL) do 1º card do topo: ex: 'R$18,70' -> 18.70; 'R$19,51', 'R$45,40', 'R$35,71'. Dinâmico em pílula amarela '⚡x1,9', 'x1,5' ou 'x1,4' vai em dynamicBoost. Pílula 'R$6,80/km', 'R$4,24/km', 'R$4,11/km', 'R$2,97/km' vai em appDisplayedPerKm.\n" +
+  "   - Passageiro: '4,83 • 27 corridas • Cartão verif.' -> passengerRating='4.83', passengerTrips='27 corridas', paymentBadge='Cartão verif.'; '4,58 · +999 corridas · Perfil Premium' -> passengerRating='4.58', passengerTrips='+999 corridas', paymentBadge='Perfil Premium'.\n" +
   "   - Paradas intermediárias: '1 parada(s)' -> stopsCount=1.\n" +
-  "   - Embarque/Destino: formato '(8 min 1,9 km) Rua...' e '(13 min 2,7 km) Alameda...'. Ignore rodapé 'Isso é tudo por enquanto' e filtro 'Km até o embarque'.\n" +
-  "   - Se houver 2 ou mais cartões visíveis na lista 'Solicitações', extraia o cartão SUPERIOR completo nos campos principais e resuma brevemente o(s) outro(s) cartão(ões) visível(is) (valor, km total, tempo total, R$/km e R$/h) em confidenceNote.\n" +
-  "   - Categorias 99 (normalize EXATAMENTE para): 'Pop', 'Pop Express', 'Plus', '99 Eletric Pro' (ex: 'electric-Pro' / 'Eletric Pro' -> '99 Eletric Pro'; '99Pop' -> 'Pop').\n" +
+  "   - Embarque/Destino: formato '(5 min 835 m) Sushi Amador Bueno, Avenida Amador Bueno da Veiga, 2652 - Penha de França' -> pickupTimeMin=5, pickupDistanceKm=0.835; '(6 min 1,9 km) Rua Cel. João Rodrigues Bio, 144, Vila Costa Melo' -> tripTimeMin=6, tripDistanceKm=1.9; '(8 min 1,9 km) Rua...' e '(13 min 2,7 km) Alameda...'. Ignore rodapé 'Isso é tudo por enquanto', filtro 'Valor ▾' / 'Km até o embarque' e o ícone de mapa.\n" +
+  "   - Categorias 99 (normalize EXATAMENTE para): 'Pop', 'Pop Express', 'Plus', '99 Eletric Pro' (ex: 'electric-Pro' / 'Eletric Pro' -> '99 Eletric Pro'; '99Pop' -> 'Pop'; 'Plus' + 'Prioritário' -> 'Plus').\n" +
   "   - Categorias Uber (normalize EXATAMENTE para): 'Uber X', 'Priority', 'Comfort', 'Black', 'Green' (ex: 'UberX' -> 'Uber X'; 'Priority' + 'Exclusivo' -> 'Priority').\n" +
-  "4) BOLHAS E SOBREPOSIÇÕES FLUTUANTES (IGNORAR SEMPRE):\n" +
-  "   - Bolha preta flutuante 'Uber →', pílula cinza '»', mira azul com número '1', ícones da barra de status (ex: '210 m', '10 m', '99', bateria, relógio) são sobreposições de outros apps/sistema. NUNCA classifique uma tela da 99 como 'Uber' só por causa da bolha flutuante 'Uber →'!\n" +
-  "   - Se a bolha sobrepuser parte de um endereço ou símbolo 'R$', leia os dígitos visíveis e o contexto numérico ao redor com precisão.\n" +
-  "5) UNIDADES: converta sempre metros para km (ex: 600 m = 0.6). Use ponto decimal nos campos numéricos JSON. Nunca invente valores ausentes (use 0).";
+  "4) BOLHAS, PÍLULAS E SOBREPOSIÇÕES FLUTUANTES (IGNORAR SEMPRE):\n" +
+  "   - Pílula vertical escura do Click Certo no canto direito (com ícone amarelo de pausa '⏸' e setinha '⌄'), bolha preta flutuante 'Uber →', pílula cinza '»', mira azul com número '1', ícones da barra de status (ex: '210 m', '10 m', '99', bateria, relógio) são sobreposições de outros apps/sistema. NUNCA classifique uma tela da 99 como 'Uber' por causa de bolha flutuante!\n" +
+  "   - Se uma bolha/pílula sobrepor parte do card (como o ícone de mapa do card na 99), ignore a pílula e leia normalmente todos os valores e textos do cartão.\n" +
+  "5) UNIDADES: converta sempre metros para km (ex: 843 m = 0.843, 835 m = 0.835, 600 m = 0.6). Use ponto decimal nos campos numéricos JSON. Nunca invente valores ausentes (use 0).";
 
 async function startServer() {
   const app = express();
@@ -207,7 +210,7 @@ async function startServer() {
           "Se uma das 3 janelas estiver ociosa sem chamada de corrida, marque hasRideOffer=false apenas nessa janela.\n\n" +
           REAL_APP_TRAINING_RULES
         : "Você é um leitor OCR especializado em telas de aplicativos de transporte no Brasil (Uber Driver, 99 Motorista e InDrive). " +
-          "Analise a captura de tela com precisão máxima. Se houver um cartão de oferta/chamada de corrida (ou lista 'Solicitações' da 99), defina hasRideOffer=true e extraia todos os valores em Reais (R$), quilômetros (km) e minutos (min). " +
+          "Analise a captura de tela com precisão máxima. Se houver um cartão de oferta/chamada de corrida (ou lista '< Solicitações' da 99 — neste caso, leia SEMPRE o 1º cartão do topo da tela), defina hasRideOffer=true e extraia todos os valores em Reais (R$), quilômetros (km) e minutos (min). " +
           "Se a tela estiver apenas buscando corridas / mapa ocioso sem oferta, defina hasRideOffer=false.\n\n" +
           REAL_APP_TRAINING_RULES;
 
@@ -217,8 +220,8 @@ async function startServer() {
           : "";
 
       const promptText = isTabletSplit
-        ? `Analise as 3 partes da tela dividida do tablet (left, center, right) seguindo as regras reais da Uber, 99 e InDrive e retorne os dados independentes de cada janela para cálculo de R$/km e R$/hora.${zoneHint}`
-        : "Extraia com precisão os dados da chamada de corrida (Uber, 99 ou InDrive) visível nesta foto/print para cálculo de R$/km, R$/hora e lucro líquido. Atenção a durações com horas ('1 h e 3 min' = 63 min), decimais com ponto (Uber) ou vírgula (99), bônus 'incluído', 'Tarifa base dinâmica incl.', 'R$/km' e bolhas flutuantes. Retorne apenas o JSON estruturado.";
+        ? `Analise as 3 partes da tela dividida do tablet (left, center, right) seguindo as regras reais da Uber, 99 e InDrive (na lista Solicitações da 99, leia sempre a 1ª corrida do topo) e retorne os dados independentes de cada janela para cálculo de R$/km e R$/hora.${zoneHint}`
+        : "Extraia com precisão os dados da chamada de corrida (Uber, 99 ou InDrive) visível nesta foto/print para cálculo de R$/km, R$/hora e lucro líquido. Na tela '< Solicitações' / 'Escolha uma' da 99, reconheça sempre como app='99' e leia SEMPRE o 1º cartão do topo da tela. Atenção a metros (ex: '843 m' = 0.843 km, '835 m' = 0.835 km), durações com horas ('1 h e 3 min' = 63 min), bônus 'incluído', 'Tarifa base dinâmica incl.', 'R$/km' e bolhas flutuantes. Retorne apenas o JSON estruturado.";
 
       const interaction = await ai.interactions.create({
         model: "gemini-4-hydrogen",
