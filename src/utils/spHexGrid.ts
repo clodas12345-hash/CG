@@ -282,14 +282,272 @@ export function isPointInPreferredHexes(
     const tier = HEX_TIERS_FINE_TO_COARSE[i].id;
     const { q, r } = latLngToAxial(lat, lng, tier);
     const base = makeHexKey(tier, q, r);
-    if (preferredKeys.has(`!${base}`)) return false;
-    if (preferredKeys.has(base)) return true;
+    if (preferredKeys.has(base) || preferredKeys.has(`!${base}`)) return true;
   }
   return false;
 }
 
+const HEX_AXIAL_DIRS: ReadonlyArray<[number, number]> = [
+  [1, 0],
+  [1, -1],
+  [0, -1],
+  [-1, 0],
+  [-1, 1],
+  [0, 1],
+];
+
+function hexAxialDistance(q1: number, r1: number, q2: number, r2: number): number {
+  const dq = q1 - q2;
+  const dr = r1 - r2;
+  return (Math.abs(dq) + Math.abs(dq + dr) + Math.abs(dr)) / 2;
+}
+
+function maxBridgeStepsForTier(tier: HexTierId): number {
+  switch (tier) {
+    case 'a':
+      return 10;
+    case 'b':
+      return 8;
+    case 'z':
+      return 6;
+    case 'c':
+      return 5;
+    case 'd':
+      return 4;
+    case 'e':
+      return 3;
+  }
+}
+
+function isCoveredByCoarserGreen(
+  q: number,
+  r: number,
+  tier: HexTierId,
+  keySet: Set<string>
+): boolean {
+  const idx = tierIndexFineToCoarse(tier);
+  if (idx < 0 || idx >= HEX_TIERS_FINE_TO_COARSE.length - 1) return false;
+  const [lat, lng] = axialToLatLng(q, r, tier);
+  for (let i = idx + 1; i < HEX_TIERS_FINE_TO_COARSE.length; i++) {
+    const ct = HEX_TIERS_FINE_TO_COARSE[i].id;
+    const { q: cq, r: cr } = latLngToAxial(lat, lng, ct);
+    if (keySet.has(makeHexKey(ct, cq, cr))) return true;
+  }
+  return false;
+}
+
+function buildHexComponents(cells: Map<string, [number, number]>): Array<Array<[number, number]>> {
+  const visited = new Set<string>();
+  const comps: Array<Array<[number, number]>> = [];
+  for (const [k, start] of cells.entries()) {
+    if (visited.has(k)) continue;
+    visited.add(k);
+    const comp: Array<[number, number]> = [];
+    const queue: Array<[number, number]> = [start];
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      comp.push(cur);
+      for (const [dq, dr] of HEX_AXIAL_DIRS) {
+        const nq = cur[0] + dq;
+        const nr = cur[1] + dr;
+        const nk = `${nq},${nr}`;
+        if (cells.has(nk) && !visited.has(nk)) {
+          visited.add(nk);
+          queue.push([nq, nr]);
+        }
+      }
+    }
+    comps.push(comp);
+  }
+  return comps;
+}
+
 /**
- * Aplica pintura/recorte de forma inteligente entre camadas macro e micro.
+ * 1) Ativa todos os pontos vermelhos (!tier:q:r) como área verde ativa.
+ * 2) Junta hexágonos não colados (na mesma escala ou encostando na área macro próxima)
+ *    e fecha lacunas cercadas por verde.
+ */
+export function healAndJoinPreferredHexKeys(
+  rawKeys: string[],
+  maxTotalKeys = 4000
+): string[] {
+  const keySet = new Set<string>();
+  for (const rk of rawKeys) {
+    const parsed = parseHexKey(rk);
+    if (!parsed) continue;
+    keySet.add(makeHexKey(parsed.tier, parsed.q, parsed.r));
+  }
+  if (keySet.size === 0) return [];
+
+  for (let tIdx = HEX_TIERS_FINE_TO_COARSE.length - 1; tIdx >= 0; tIdx--) {
+    if (keySet.size >= maxTotalKeys) break;
+    const tier = HEX_TIERS_FINE_TO_COARSE[tIdx].id;
+    const cells = new Map<string, [number, number]>();
+    for (const k of keySet) {
+      const p = parseHexKey(k);
+      if (p && p.tier === tier) {
+        cells.set(`${p.q},${p.r}`, [p.q, p.r]);
+      }
+    }
+    if (cells.size === 0) continue;
+
+    // A) Juntar componentes separados na mesma escala dentro do alcance local
+    const maxBridge = maxBridgeStepsForTier(tier);
+    let comps = buildHexComponents(cells);
+    while (comps.length > 1 && keySet.size < maxTotalKeys) {
+      let bestA: [number, number] | null = null;
+      let bestB: [number, number] | null = null;
+      let bestDist = maxBridge + 1;
+      for (let i = 0; i < comps.length; i++) {
+        const c1 = comps[i];
+        for (let j = i + 1; j < comps.length; j++) {
+          const c2 = comps[j];
+          for (const a of c1) {
+            for (const b of c2) {
+              const d = hexAxialDistance(a[0], a[1], b[0], b[1]);
+              if (d < bestDist) {
+                bestDist = d;
+                bestA = a;
+                bestB = b;
+                if (d <= 2) break;
+              }
+            }
+            if (bestDist <= 2) break;
+          }
+        }
+      }
+      if (!bestA || !bestB || bestDist <= 1) break;
+      const [aq, ar] = bestA;
+      const [bq, br] = bestB;
+      const aS = -aq - ar;
+      const bS = -bq - br;
+      for (let step = 1; step < bestDist; step++) {
+        const frac = step / bestDist;
+        const fq = aq + (bq - aq) * frac + 1e-6;
+        const fr = ar + (br - ar) * frac + 1e-6;
+        const fs = aS + (bS - aS) * frac - 2e-6;
+        let rq = Math.round(fq);
+        let rr = Math.round(fr);
+        const rs = Math.round(fs);
+        const qd = Math.abs(rq - fq);
+        const rd = Math.abs(rr - fr);
+        const sd = Math.abs(rs - fs);
+        if (qd > rd && qd > sd) {
+          rq = -rr - rs;
+        } else if (rd > sd) {
+          rr = -rq - rs;
+        }
+        const cellKey = `${rq},${rr}`;
+        if (!cells.has(cellKey)) {
+          cells.set(cellKey, [rq, rr]);
+          if (!isCoveredByCoarserGreen(rq, rr, tier, keySet) && keySet.size < maxTotalKeys) {
+            keySet.add(makeHexKey(tier, rq, rr));
+          }
+        }
+      }
+      comps = buildHexComponents(cells);
+    }
+
+    // B) Colar grupos finos até a borda da área macro próxima (até 4 hexágonos)
+    if (tIdx < HEX_TIERS_FINE_TO_COARSE.length - 1) {
+      for (const comp of buildHexComponents(cells)) {
+        if (keySet.size >= maxTotalKeys) break;
+        const alreadyTouchesCoarser = comp.some(
+          ([cq, cr]) =>
+            isCoveredByCoarserGreen(cq, cr, tier, keySet) ||
+            HEX_AXIAL_DIRS.some(([dq, dr]) =>
+              isCoveredByCoarserGreen(cq + dq, cr + dr, tier, keySet)
+            )
+        );
+        if (alreadyTouchesCoarser) continue;
+
+        const parent = new Map<string, [number, number] | null>();
+        const distMap = new Map<string, number>();
+        const queue: Array<[number, number]> = [];
+        for (const c of comp) {
+          const ck = `${c[0]},${c[1]}`;
+          parent.set(ck, null);
+          distMap.set(ck, 0);
+          queue.push(c);
+        }
+        let bridgeEnd: [number, number] | null = null;
+        let head = 0;
+        while (head < queue.length && !bridgeEnd) {
+          const cur = queue[head++];
+          const dist = distMap.get(`${cur[0]},${cur[1]}`) ?? 0;
+          if (dist >= 4) continue;
+          for (const [dq, dr] of HEX_AXIAL_DIRS) {
+            const nq = cur[0] + dq;
+            const nr = cur[1] + dr;
+            const nk = `${nq},${nr}`;
+            if (parent.has(nk)) continue;
+            parent.set(nk, cur);
+            distMap.set(nk, dist + 1);
+            if (isCoveredByCoarserGreen(nq, nr, tier, keySet)) {
+              bridgeEnd = cur;
+              break;
+            }
+            queue.push([nq, nr]);
+          }
+        }
+        let walk = bridgeEnd;
+        while (walk) {
+          const wk = `${walk[0]},${walk[1]}`;
+          if (cells.has(wk)) break;
+          cells.set(wk, walk);
+          if (keySet.size < maxTotalKeys) {
+            keySet.add(makeHexKey(tier, walk[0], walk[1]));
+          }
+          walk = parent.get(wk) ?? null;
+        }
+      }
+    }
+
+    // C) Preencher lacunas cercadas por >= 4 vizinhos verdes
+    for (let pass = 0; pass < 2; pass++) {
+      if (keySet.size >= maxTotalKeys) break;
+      const candidates = new Map<string, [number, number]>();
+      for (const [cq, cr] of cells.values()) {
+        for (const [dq, dr] of HEX_AXIAL_DIRS) {
+          const nq = cq + dq;
+          const nr = cr + dr;
+          const nk = `${nq},${nr}`;
+          if (!cells.has(nk) && !isCoveredByCoarserGreen(nq, nr, tier, keySet)) {
+            candidates.set(nk, [nq, nr]);
+          }
+        }
+      }
+      let added = false;
+      for (const [ck, [cq, cr]] of candidates.entries()) {
+        let greenNeighbors = 0;
+        for (const [dq, dr] of HEX_AXIAL_DIRS) {
+          const nq = cq + dq;
+          const nr = cr + dr;
+          if (
+            cells.has(`${nq},${nr}`) ||
+            isCoveredByCoarserGreen(nq, nr, tier, keySet)
+          ) {
+            greenNeighbors++;
+          }
+        }
+        if (greenNeighbors >= 4) {
+          cells.set(ck, [cq, cr]);
+          if (keySet.size < maxTotalKeys) {
+            keySet.add(makeHexKey(tier, cq, cr));
+          }
+          added = true;
+        }
+      }
+      if (!added) break;
+    }
+  }
+
+  return Array.from(keySet);
+}
+
+/**
+ * Aplica pintura (+ Marcar -> ativa verde e junta áreas) ou remoção (- Remover) sem gerar recortes vermelhos.
  */
 export function applyBrushToPreferredKeys(
   currentKeys: string[],
@@ -300,28 +558,33 @@ export function applyBrushToPreferredKeys(
   paintMode: 'add' | 'remove',
   maxTotalKeys = 4000
 ): string[] {
-  const nextSet = new Set(currentKeys);
-  const [tapLat, tapLng] = axialToLatLng(centerQ, centerR, tier);
-  const shouldAdd =
-    brushRadius === 0
-      ? !isPointInPreferredHexes(tapLat, tapLng, nextSet)
-      : paintMode === 'add';
+  const nextSet = new Set<string>();
+  for (const rk of currentKeys) {
+    const parsed = parseHexKey(rk);
+    if (parsed) nextSet.add(makeHexKey(parsed.tier, parsed.q, parsed.r));
+  }
 
   const affected = getBrushHexKeys(tier, centerQ, centerR, brushRadius);
   const myIdx = tierIndexFineToCoarse(tier);
 
-  for (const key of affected) {
-    const parsed = parseHexKey(key);
-    if (!parsed) continue;
-    const [hcLat, hcLng] = axialToLatLng(parsed.q, parsed.r, tier);
-    const exclKey = makeExclusionKey(key);
-
-    if (shouldAdd) {
-      nextSet.delete(exclKey);
-      // Limpa recortes mais finos dentro deste hexágono recém-pintado
+  if (paintMode === 'add') {
+    for (const key of affected) {
+      const parsed = parseHexKey(key);
+      if (!parsed) continue;
+      const [hcLat, hcLng] = axialToLatLng(parsed.q, parsed.r, tier);
+      if (!isPointInPreferredHexes(hcLat, hcLng, nextSet, tier)) {
+        if (nextSet.size < maxTotalKeys) nextSet.add(key);
+      }
+    }
+    return healAndJoinPreferredHexKeys(Array.from(nextSet), maxTotalKeys);
+  } else {
+    for (const key of affected) {
+      nextSet.delete(key);
+      const parsed = parseHexKey(key);
+      if (!parsed) continue;
+      const [hcLat, hcLng] = axialToLatLng(parsed.q, parsed.r, tier);
       if (myIdx > 0) {
         for (const existing of Array.from(nextSet)) {
-          if (!existing.startsWith('!')) continue;
           const ep = parseHexKey(existing);
           if (!ep) continue;
           if (tierIndexFineToCoarse(ep.tier) < myIdx) {
@@ -333,21 +596,14 @@ export function applyBrushToPreferredKeys(
           }
         }
       }
-      if (!isPointInPreferredHexes(hcLat, hcLng, nextSet, tier)) {
-        if (nextSet.size < maxTotalKeys) nextSet.add(key);
-      }
-    } else {
-      nextSet.delete(key);
-      // Se um hexágono macro maior ainda cobrir esta área, cria um recorte fino (!chave)
-      if (isPointInPreferredHexes(hcLat, hcLng, nextSet, tier)) {
-        if (nextSet.size < maxTotalKeys) nextSet.add(exclKey);
-      } else {
-        nextSet.delete(exclKey);
+      for (let i = myIdx + 1; i < HEX_TIERS_FINE_TO_COARSE.length; i++) {
+        const ct = HEX_TIERS_FINE_TO_COARSE[i].id;
+        const { q: cq, r: cr } = latLngToAxial(hcLat, hcLng, ct);
+        nextSet.delete(makeHexKey(ct, cq, cr));
       }
     }
+    return Array.from(nextSet);
   }
-
-  return Array.from(nextSet);
 }
 
 export function summarizePreferredKeys(keys: string[]): {

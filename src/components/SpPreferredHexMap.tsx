@@ -16,6 +16,7 @@ import {
   axialToLatLng,
   buildHexVertices,
   getTierDef,
+  healAndJoinPreferredHexKeys,
   HEX_TIERS_FINE_TO_COARSE,
   idealZoomForTier,
   latLngToAxial,
@@ -150,16 +151,16 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
       if (!parsed) continue;
       const [cLat, cLng] = axialToLatLng(parsed.q, parsed.r, parsed.tier);
       if (!isHexNearBounds(bounds, cLat, cLng, parsed.tier)) continue;
-      // Mais amplos (maior índice) primeiro; recortes (!) por cima dentro da mesma escala
+      // Mais amplos (maior índice) primeiro; todos ativos em verde
       const tIdx = tierIndexFineToCoarse(parsed.tier);
       parsedVisible.push({
         tier: parsed.tier,
         q: parsed.q,
         r: parsed.r,
-        excluded: parsed.excluded,
+        excluded: false,
         cLat,
         cLng,
-        order: -tIdx * 2 + (parsed.excluded ? 1 : 0),
+        order: -tIdx * 2,
       });
     }
 
@@ -174,32 +175,21 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
       const showPoly = zoom >= minZoomForTier(item.tier) || isCoarserThanView;
 
       if (showPoly) {
-        if (item.excluded) {
-          L.polygon(buildHexVertices(item.cLat, item.cLng, item.tier), {
-            color: '#BE123C',
-            weight: 1.5,
-            dashArray: '4 3',
-            fillColor: '#F43F5E',
-            fillOpacity: 0.32,
-            interactive: false,
-          }).addTo(selectedLayer);
-        } else {
-          L.polygon(buildHexVertices(item.cLat, item.cLng, item.tier), {
-            color: isSameScale ? '#047857' : '#059669',
-            weight: isSameScale ? 1.8 : isCoarserThanView ? 1.4 : 1.1,
-            opacity: isCoarserThanView ? 0.72 : 0.92,
-            fillColor: isCoarserThanView ? '#34D399' : '#10B981',
-            fillOpacity: isSameScale ? 0.42 : isCoarserThanView ? 0.2 : 0.38,
-            interactive: false,
-          }).addTo(selectedLayer);
-        }
+        L.polygon(buildHexVertices(item.cLat, item.cLng, item.tier), {
+          color: isSameScale ? '#047857' : '#059669',
+          weight: isSameScale ? 1.8 : isCoarserThanView ? 1.4 : 1.1,
+          opacity: isCoarserThanView ? 0.72 : 0.92,
+          fillColor: isCoarserThanView ? '#34D399' : '#10B981',
+          fillOpacity: isSameScale ? 0.42 : isCoarserThanView ? 0.2 : 0.38,
+          interactive: false,
+        }).addTo(selectedLayer);
         drawnSelected++;
       } else {
         L.circleMarker([item.cLat, item.cLng], {
-          radius: item.excluded ? 3.5 : 5,
-          color: item.excluded ? '#9F1239' : '#065F46',
+          radius: 5,
+          color: '#065F46',
           weight: 1.2,
-          fillColor: item.excluded ? '#F43F5E' : '#10B981',
+          fillColor: '#10B981',
           fillOpacity: 0.82,
           interactive: false,
         }).addTo(selectedLayer);
@@ -690,41 +680,45 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
               </button>
             ))}
 
-            {brushRadius > 0 && (
-              <div className="inline-flex ml-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setPaintMode('add')}
-                  className={`px-2 py-0.5 rounded font-medium ${
-                    paintMode === 'add'
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  Marcar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaintMode('remove')}
-                  className={`px-2 py-0.5 rounded font-medium ${
-                    paintMode === 'remove'
-                      ? 'bg-rose-600 text-white'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  Recortar
-                </button>
-              </div>
-            )}
+            <div className="inline-flex ml-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setPaintMode('add');
+                  if (config.preferredHexKeys.length > 0) {
+                    onChange({
+                      ...config,
+                      preferredHexKeys: healAndJoinPreferredHexKeys(config.preferredHexKeys),
+                    });
+                  }
+                }}
+                className={`px-2 py-0.5 rounded font-medium ${
+                  paintMode === 'add'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-500'
+                }`}
+              >
+                + Marcar
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaintMode('remove')}
+                className={`px-2 py-0.5 rounded font-medium ${
+                  paintMode === 'remove'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-slate-500'
+                }`}
+              >
+                − Remover
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
               {summary.positive} regiões
-              {summary.macro > 0 || summary.micro > 0 || summary.excluded > 0
-                ? ` (${summary.macro} macro · ${summary.bairro} bairro · ${summary.micro} micro${
-                    summary.excluded > 0 ? ` · ${summary.excluded} recortes` : ''
-                  })`
+              {summary.macro > 0 || summary.micro > 0 || summary.bairro > 0
+                ? ` (${summary.macro} macro · ${summary.bairro} bairro · ${summary.micro} micro)`
                 : ''}
             </span>
             <button

@@ -3,7 +3,6 @@ package com.rotalucro.app
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
@@ -269,7 +268,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
         val safeMode = if (mode == "auto" || mode in RideStorage.HEX_TIERS_FINE_TO_COARSE) mode else "auto"
         val modeChanged = gridMode != safeMode
         gridMode = safeMode
-        preferredKeys = LinkedHashSet(keys)
+        preferredKeys = RideStorage.healAndJoinSpHexKeys(keys)
         brushRadius = brush.coerceIn(0, 2)
         paintAddMode = addMode
         if (initialized) {
@@ -401,7 +400,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
                 return
             }
 
-            // 1) Desenha hexágonos selecionados de todas as escalas (macros abaixo, micros e recortes acima)
+            // 1) Desenha hexágonos selecionados de todas as escalas (macros abaixo, micros acima — sempre verdes!)
             val visible = mutableListOf<VisibleHex>()
             for (rawKey in preferredKeys) {
                 val parsed = RideStorage.parseSpHexKey(rawKey) ?: continue
@@ -415,17 +414,16 @@ class SpHexPickerMapView @JvmOverloads constructor(
                     spacing
                 )
                 if (!isHexNearBounds(box, cLat, cLng, tier)) continue
-                val excluded = RideStorage.isSpHexExclusion(rawKey)
                 val tIdx = RideStorage.HEX_TIERS_FINE_TO_COARSE.indexOf(tier)
                 visible.add(
                     VisibleHex(
                         tier = tier,
                         q = parsed.second,
                         r = parsed.third,
-                        excluded = excluded,
+                        excluded = false,
                         cLat = cLat,
                         cLng = cLng,
-                        order = -tIdx * 2 + if (excluded) 1 else 0
+                        order = -tIdx * 2
                     )
                 )
             }
@@ -440,12 +438,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
                 val spacing = RideStorage.spacingForHexMode(item.tier)
                 val poly = Polygon(mv).apply {
                     points = buildHexGeoVertices(GeoPoint(item.cLat, item.cLng), spacing)
-                    if (item.excluded) {
-                        fillPaint.color = Color.parseColor("#52F43F5E")
-                        outlinePaint.color = Color.parseColor("#BE123C")
-                        outlinePaint.strokeWidth = 1.5f * density
-                        outlinePaint.pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
-                    } else if (isCoarser) {
+                    if (isCoarser) {
                         fillPaint.color = Color.parseColor("#3634D399")
                         outlinePaint.color = Color.parseColor("#B8059669")
                         outlinePaint.strokeWidth = 1.4f * density

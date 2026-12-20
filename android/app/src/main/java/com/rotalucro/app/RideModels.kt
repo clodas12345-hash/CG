@@ -377,7 +377,7 @@ object RideStorage {
                 preferredHexGridMode = json.optString("preferredHexGridMode", "auto").let {
                     if (it in setOf("auto", "a", "b", "z", "c", "d", "e")) it else "auto"
                 },
-                preferredHexKeys = parseStringSet(json.optJSONArray("preferredHexKeys"))
+                preferredHexKeys = healAndJoinSpHexKeys(parseStringSet(json.optJSONArray("preferredHexKeys")))
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -921,10 +921,242 @@ object RideStorage {
             val spacing = spacingForHexMode(tier)
             val (q, r) = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
             val base = makeSpHexKey(tier, q, r)
-            if ("!$base" in preferredKeys) return false
-            if (base in preferredKeys) return true
+            if (base in preferredKeys || "!$base" in preferredKeys) return true
         }
         return false
+    }
+
+    private val HEX_AXIAL_DIRS = arrayOf(
+        1 to 0,
+        1 to -1,
+        0 to -1,
+        -1 to 0,
+        -1 to 1,
+        0 to 1
+    )
+
+    private fun hexAxialDistance(q1: Int, r1: Int, q2: Int, r2: Int): Int {
+        val dq = q1 - q2
+        val dr = r1 - r2
+        return (kotlin.math.abs(dq) + kotlin.math.abs(dq + dr) + kotlin.math.abs(dr)) / 2
+    }
+
+    private fun maxBridgeStepsForTier(tier: String): Int = when (tier) {
+        "a" -> 10
+        "b" -> 8
+        "z" -> 6
+        "c" -> 5
+        "d" -> 4
+        "e" -> 3
+        else -> 6
+    }
+
+    private fun isCoveredByCoarserGreen(
+        q: Int,
+        r: Int,
+        tier: String,
+        keySet: Set<String>
+    ): Boolean {
+        val idx = HEX_TIERS_FINE_TO_COARSE.indexOf(tier)
+        if (idx < 0 || idx >= HEX_TIERS_FINE_TO_COARSE.size - 1) return false
+        val (lat, lng) = hexCenterLatLng(q, r, SP_CENTER_LAT, SP_CENTER_LNG, spacingForHexMode(tier))
+        for (i in (idx + 1) until HEX_TIERS_FINE_TO_COARSE.size) {
+            val ct = HEX_TIERS_FINE_TO_COARSE[i]
+            val (cq, cr) = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, spacingForHexMode(ct))
+            if (makeSpHexKey(ct, cq, cr) in keySet) return true
+        }
+        return false
+    }
+
+    private fun buildHexComponents(cells: Set<Pair<Int, Int>>): List<List<Pair<Int, Int>>> {
+        val visited = HashSet<Pair<Int, Int>>(cells.size * 2)
+        val comps = mutableListOf<List<Pair<Int, Int>>>()
+        val queue = java.util.ArrayDeque<Pair<Int, Int>>()
+        for (start in cells) {
+            if (!visited.add(start)) continue
+            val comp = mutableListOf<Pair<Int, Int>>()
+            queue.clear()
+            queue.add(start)
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                comp.add(cur)
+                for (d in HEX_AXIAL_DIRS) {
+                    val nb = (cur.first + d.first) to (cur.second + d.second)
+                    if (nb in cells && visited.add(nb)) {
+                        queue.add(nb)
+                    }
+                }
+            }
+            comps.add(comp)
+        }
+        return comps
+    }
+
+    /**
+     * 1) Ativa todos os pontos/hexágonos vermelhos (!tier:q:r) como área verde ativa.
+     * 2) Junta hexágonos não colados (mesma escala ou encostando na área macro próxima)
+     *    e fecha lacunas internas cercadas por verde.
+     */
+    fun healAndJoinSpHexKeys(
+        rawKeys: Set<String>,
+        maxTotalKeys: Int = 4000
+    ): LinkedHashSet<String> {
+        val keySet = LinkedHashSet<String>()
+        for (rk in rawKeys) {
+            val parsed = parseSpHexKey(rk) ?: continue
+            keySet.add(makeSpHexKey(parsed.first, parsed.second, parsed.third))
+        }
+        if (keySet.isEmpty()) return keySet
+
+        for (tIdx in (HEX_TIERS_FINE_TO_COARSE.size - 1) downTo 0) {
+            if (keySet.size >= maxTotalKeys) break
+            val tier = HEX_TIERS_FINE_TO_COARSE[tIdx]
+            val cells = LinkedHashSet<Pair<Int, Int>>()
+            for (k in keySet) {
+                val parsed = parseSpHexKey(k) ?: continue
+                if (parsed.first == tier) cells.add(parsed.second to parsed.third)
+            }
+            if (cells.isEmpty()) continue
+
+            // A) Juntar componentes separados na mesma escala dentro do alcance local
+            val maxBridge = maxBridgeStepsForTier(tier)
+            var comps = buildHexComponents(cells)
+            while (comps.size > 1 && keySet.size < maxTotalKeys) {
+                var bestA: Pair<Int, Int>? = null
+                var bestB: Pair<Int, Int>? = null
+                var bestDist = maxBridge + 1
+                for (i in comps.indices) {
+                    val c1 = comps[i]
+                    for (j in (i + 1) until comps.size) {
+                        val c2 = comps[j]
+                        for (a in c1) {
+                            for (b in c2) {
+                                val d = hexAxialDistance(a.first, a.second, b.first, b.second)
+                                if (d < bestDist) {
+                                    bestDist = d
+                                    bestA = a
+                                    bestB = b
+                                    if (d <= 2) break
+                                }
+                            }
+                            if (bestDist <= 2) break
+                        }
+                    }
+                }
+                if (bestA == null || bestB == null || bestDist <= 1) break
+                val aq = bestA.first
+                val ar = bestA.second
+                val bq = bestB.first
+                val br = bestB.second
+                val aS = -aq - ar
+                val bS = -bq - br
+                for (step in 1 until bestDist) {
+                    val frac = step.toDouble() / bestDist.toDouble()
+                    val fq = aq + (bq - aq) * frac + 1e-6
+                    val fr = ar + (br - ar) * frac + 1e-6
+                    val fs = aS + (bS - aS) * frac - 2e-6
+                    var rq = fq.roundToInt()
+                    var rr = fr.roundToInt()
+                    val rs = fs.roundToInt()
+                    val qd = kotlin.math.abs(rq - fq)
+                    val rd = kotlin.math.abs(rr - fr)
+                    val sd = kotlin.math.abs(rs - fs)
+                    if (qd > rd && qd > sd) {
+                        rq = -rr - rs
+                    } else if (rd > sd) {
+                        rr = -rq - rs
+                    }
+                    val cell = rq to rr
+                    if (cells.add(cell)) {
+                        if (!isCoveredByCoarserGreen(rq, rr, tier, keySet) && keySet.size < maxTotalKeys) {
+                            keySet.add(makeSpHexKey(tier, rq, rr))
+                        }
+                    }
+                }
+                comps = buildHexComponents(cells)
+            }
+
+            // B) Colar grupos finos até a borda da área macro próxima (até 4 hexágonos)
+            if (tIdx < HEX_TIERS_FINE_TO_COARSE.size - 1) {
+                for (comp in buildHexComponents(cells)) {
+                    if (keySet.size >= maxTotalKeys) break
+                    val alreadyTouchesCoarser = comp.any { c ->
+                        isCoveredByCoarserGreen(c.first, c.second, tier, keySet) ||
+                            HEX_AXIAL_DIRS.any { d ->
+                                isCoveredByCoarserGreen(c.first + d.first, c.second + d.second, tier, keySet)
+                            }
+                    }
+                    if (alreadyTouchesCoarser) continue
+
+                    val parent = HashMap<Pair<Int, Int>, Pair<Int, Int>?>()
+                    val distMap = HashMap<Pair<Int, Int>, Int>()
+                    val queue = java.util.ArrayDeque<Pair<Int, Int>>()
+                    for (c in comp) {
+                        parent[c] = null
+                        distMap[c] = 0
+                        queue.add(c)
+                    }
+                    var bridgeEnd: Pair<Int, Int>? = null
+                    while (queue.isNotEmpty() && bridgeEnd == null) {
+                        val cur = queue.removeFirst()
+                        val dist = distMap[cur] ?: 0
+                        if (dist >= 4) continue
+                        for (d in HEX_AXIAL_DIRS) {
+                            val nb = (cur.first + d.first) to (cur.second + d.second)
+                            if (nb in parent) continue
+                            parent[nb] = cur
+                            distMap[nb] = dist + 1
+                            if (isCoveredByCoarserGreen(nb.first, nb.second, tier, keySet)) {
+                                bridgeEnd = cur
+                                break
+                            }
+                            queue.add(nb)
+                        }
+                    }
+                    var walk = bridgeEnd
+                    while (walk != null && walk !in cells) {
+                        cells.add(walk)
+                        if (keySet.size < maxTotalKeys) {
+                            keySet.add(makeSpHexKey(tier, walk.first, walk.second))
+                        }
+                        walk = parent[walk]
+                    }
+                }
+            }
+
+            // C) Preencher lacunas cercadas por >= 4 vizinhos verdes
+            repeat(2) {
+                if (keySet.size >= maxTotalKeys) return@repeat
+                val candidates = LinkedHashSet<Pair<Int, Int>>()
+                for (c in cells) {
+                    for (d in HEX_AXIAL_DIRS) {
+                        val nb = (c.first + d.first) to (c.second + d.second)
+                        if (nb !in cells && !isCoveredByCoarserGreen(nb.first, nb.second, tier, keySet)) {
+                            candidates.add(nb)
+                        }
+                    }
+                }
+                var added = false
+                for (cand in candidates) {
+                    var greenNeighbors = 0
+                    for (d in HEX_AXIAL_DIRS) {
+                        val nb = (cand.first + d.first) to (cand.second + d.second)
+                        if (nb in cells || isCoveredByCoarserGreen(nb.first, nb.second, tier, keySet)) {
+                            greenNeighbors++
+                        }
+                    }
+                    if (greenNeighbors >= 4) {
+                        cells.add(cand)
+                        if (keySet.size < maxTotalKeys) {
+                            keySet.add(makeSpHexKey(tier, cand.first, cand.second))
+                        }
+                        added = true
+                    }
+                }
+                if (!added) return@repeat
+            }
+        }
+        return keySet
     }
 
     fun applySpHexBrush(
@@ -936,25 +1168,32 @@ object RideStorage {
         paintAdd: Boolean,
         maxTotalKeys: Int = 4000
     ): LinkedHashSet<String> {
-        val nextSet = LinkedHashSet(currentKeys)
+        val nextSet = LinkedHashSet<String>()
+        for (rk in currentKeys) {
+            val parsed = parseSpHexKey(rk) ?: continue
+            nextSet.add(makeSpHexKey(parsed.first, parsed.second, parsed.third))
+        }
         val spacing = spacingForHexMode(tier)
-        val (tapLat, tapLng) = hexCenterLatLng(centerQ, centerR, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
-        val shouldAdd = if (brushRadius == 0) {
-            !isLatLngInPreferredHex(tapLat, tapLng, nextSet)
-        } else paintAdd
-
         val myIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(tier)
         val affected = spBrushHexKeys(tier, centerQ, centerR, brushRadius)
-        for (key in affected) {
-            val parsed = parseSpHexKey(key) ?: continue
-            val (hcLat, hcLng) = hexCenterLatLng(parsed.second, parsed.third, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
-            val exclKey = makeSpHexExclusionKey(key)
-            if (shouldAdd) {
-                nextSet.remove(exclKey)
+
+        if (paintAdd) {
+            for (key in affected) {
+                val parsed = parseSpHexKey(key) ?: continue
+                val (hcLat, hcLng) = hexCenterLatLng(parsed.second, parsed.third, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+                if (!isLatLngInPreferredHex(hcLat, hcLng, nextSet, tier)) {
+                    if (nextSet.size < maxTotalKeys) nextSet.add(key)
+                }
+            }
+            return healAndJoinSpHexKeys(nextSet, maxTotalKeys)
+        } else {
+            for (key in affected) {
+                nextSet.remove(key)
+                val parsed = parseSpHexKey(key) ?: continue
+                val (hcLat, hcLng) = hexCenterLatLng(parsed.second, parsed.third, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
                 if (myIdx > 0) {
                     val toRemove = mutableListOf<String>()
                     for (existing in nextSet) {
-                        if (!existing.startsWith("!")) continue
                         val ep = parseSpHexKey(existing) ?: continue
                         val epIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(ep.first)
                         if (epIdx in 0 until myIdx) {
@@ -968,19 +1207,14 @@ object RideStorage {
                     }
                     nextSet.removeAll(toRemove.toSet())
                 }
-                if (!isLatLngInPreferredHex(hcLat, hcLng, nextSet, tier)) {
-                    if (nextSet.size < maxTotalKeys) nextSet.add(key)
-                }
-            } else {
-                nextSet.remove(key)
-                if (isLatLngInPreferredHex(hcLat, hcLng, nextSet, tier)) {
-                    if (nextSet.size < maxTotalKeys) nextSet.add(exclKey)
-                } else {
-                    nextSet.remove(exclKey)
+                for (i in (myIdx + 1) until HEX_TIERS_FINE_TO_COARSE.size) {
+                    val ct = HEX_TIERS_FINE_TO_COARSE[i]
+                    val (cq, cr) = latLngToHexAxial(hcLat, hcLng, SP_CENTER_LAT, SP_CENTER_LNG, spacingForHexMode(ct))
+                    nextSet.remove(makeSpHexKey(ct, cq, cr))
                 }
             }
+            return nextSet
         }
-        return nextSet
     }
 
     fun buildSummaryKpis(context: Context): RideSummaryKpis =

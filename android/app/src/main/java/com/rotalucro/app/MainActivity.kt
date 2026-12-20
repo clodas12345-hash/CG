@@ -1042,6 +1042,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnHexPaintMode.setOnClickListener {
             selectedHexPaintAdd = !selectedHexPaintAdd
+            if (selectedHexPaintAdd && selectedPreferredHexKeys.isNotEmpty()) {
+                selectedPreferredHexKeys = RideStorage.healAndJoinSpHexKeys(selectedPreferredHexKeys)
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
             updateHexToolbarUi()
             binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
         }
@@ -1283,19 +1287,15 @@ class MainActivity : AppCompatActivity() {
         binding.btnHexBrush0.backgroundTintList = if (selectedHexBrush == 0) active else inactive
         binding.btnHexBrush1.backgroundTintList = if (selectedHexBrush == 1) active else inactive
         binding.btnHexBrush2.backgroundTintList = if (selectedHexBrush == 2) active else inactive
-        binding.btnHexPaintMode.text = if (selectedHexPaintAdd) "+ Marcar" else "− Recortar"
+        binding.btnHexPaintMode.text = if (selectedHexPaintAdd) "+ Marcar" else "− Remover"
         binding.btnHexPaintMode.backgroundTintList = ColorStateList.valueOf(
             Color.parseColor(if (selectedHexPaintAdd) "#047857" else "#9F1239")
         )
         var macro = 0
         var bairro = 0
         var micro = 0
-        var excl = 0
         for (k in selectedPreferredHexKeys) {
-            if (RideStorage.isSpHexExclusion(k)) {
-                excl++
-                continue
-            }
+            if (RideStorage.isSpHexExclusion(k)) continue
             val tier = RideStorage.parseSpHexKey(k)?.first ?: continue
             when (tier) {
                 "e", "d" -> macro++
@@ -1306,7 +1306,6 @@ class MainActivity : AppCompatActivity() {
         val posTotal = macro + bairro + micro
         binding.tvPreferredHexCount.text = when {
             posTotal == 0 -> "0 regiões selecionadas"
-            excl > 0 -> "$posTotal regiões ($macro macro · $bairro bairro · $micro micro · $excl recortes)"
             else -> "$posTotal regiões ($macro macro · $bairro bairro · $micro micro)"
         }
     }
