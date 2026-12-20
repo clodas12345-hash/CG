@@ -90,3 +90,42 @@ export interface AnalyzedRideRecord {
   calc: RideCalculation;
   decision?: 'accepted' | 'rejected' | 'expired';
 }
+
+export type HexGridMode = 'a' | 'z'; // 'a' = exatamente 500 m² | 'z' = zona 500 m entre centros
+
+export type AutoAcceptRegionMode = 'origin' | 'dest' | 'either' | 'both';
+
+export interface AutoAcceptConfig {
+  enabled: boolean;
+  minPerKm: number;
+  minPerHour: number;
+  minFareBRL: number;
+  minRating: number;
+  requireRegion: boolean;
+  regionMode: AutoAcceptRegionMode;
+  apps: {
+    Uber: boolean;
+    '99': boolean;
+    InDrive: boolean;
+  };
+  gridMode: HexGridMode;
+  preferredHexKeys: string[];
+}
+
+export const DEFAULT_AUTO_ACCEPT_CONFIG: AutoAcceptConfig = {
+  enabled: false,
+  minPerKm: 2.5,
+  minPerHour: 60,
+  minFareBRL: 15,
+  minRating: 4.7,
+  requireRegion: true,
+  regionMode: 'origin',
+  apps: {
+    Uber: true,
+    '99': true,
+    InDrive: true,
+  },
+  gridMode: 'a',
+  preferredHexKeys: [],
+};
+

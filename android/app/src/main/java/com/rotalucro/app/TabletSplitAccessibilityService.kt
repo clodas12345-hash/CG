@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.os.Handler
@@ -17,6 +18,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class TabletSplitAccessibilityService : AccessibilityService() {
@@ -79,6 +81,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val dismissRunnables = mutableMapOf<String, Runnable>()
     private var alternateSwipe = false
     private var lastFullWindowScanMs: Long = 0L
+    private var lastAutoAcceptMs: Long = 0L
+    private val geocodeCache = object : LinkedHashMap<String, Pair<Double, Double>?>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Double, Double>?>?): Boolean = size > 120
+    }
     private var cachedLocation: Pair<Double, Double>? = null
     private var cachedLocationMs: Long = 0L
 
@@ -348,7 +354,217 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
             }
         }
+
+        // 4) Aceite automático inteligente (opcional, desligado por padrão)
+        maybeTriggerAutoAccept(pkg, offer, calc, settings)
         return true
+    }
+
+    private fun isAppAllowedForAutoAccept(pkg: String, settings: DriverSettings): Boolean = when {
+        pkg == DriverSettings.PACKAGE_UBER -> settings.autoAcceptUber
+        DriverSettings.is99Package(pkg) -> settings.autoAccept99
+        pkg == DriverSettings.PACKAGE_INDRIVE -> settings.autoAcceptInDrive
+        else -> false
+    }
+
+    private fun resolveAddressLatLng(rawAddress: String): Pair<Double, Double>? {
+        val cleaned = rawAddress.trim()
+        if (cleaned.length < 6) return null
+        val lower = cleaned.lowercase(Locale.ROOT)
+        if (lower.startsWith("embarque detectado") || lower.startsWith("destino detectado")) return null
+        val key = lower.replace(Regex("\\s+"), " ")
+        synchronized(geocodeCache) {
+            if (geocodeCache.containsKey(key)) return geocodeCache[key]
+        }
+        val query = if (lower.contains("são paulo") || lower.contains("sao paulo") || lower.contains("brasil")) {
+            cleaned
+        } else {
+            "$cleaned, São Paulo - SP, Brasil"
+        }
+        val result: Pair<Double, Double>? = try {
+            @Suppress("DEPRECATION")
+            val geocoder = Geocoder(applicationContext, Locale("pt", "BR"))
+            val hits = geocoder.getFromLocationName(query, 1)
+            val first = hits?.firstOrNull()
+            if (first != null) first.latitude to first.longitude else null
+        } catch (_: Throwable) {
+            null
+        }
+        synchronized(geocodeCache) {
+            geocodeCache[key] = result
+        }
+        return result
+    }
+
+    private fun maybeTriggerAutoAccept(
+        pkg: String,
+        offer: RideOffer,
+        calc: RideCalculation,
+        settings: DriverSettings
+    ) {
+        if (!settings.autoAcceptEnabled) return
+        if (!isAppAllowedForAutoAccept(pkg, settings)) return
+
+        val now = System.currentTimeMillis()
+        if ((now - lastAutoAcceptMs) < 3_000L) return
+
+        // Precisa ser corrida excelente (verde) e superar todas as metas configuradas
+        if (calc.verdict != RideVerdict.GREEN) return
+        if (calc.grossPerKm < settings.autoAcceptMinPerKm) return
+        if (calc.grossPerHour < settings.autoAcceptMinPerHour) return
+        if (offer.fareBRL < settings.autoAcceptMinFare) return
+
+        val parsedRating = offer.passengerRating.replace(",", ".").toDoubleOrNull()
+        if (parsedRating != null && parsedRating < settings.autoAcceptMinRating) return
+
+        if (settings.autoAcceptRequireRegion && settings.preferredHexKeys.isEmpty()) {
+            lastScanStatus = "Aceite auto pausado: marque hexágonos preferidos no mapa"
+            return
+        }
+
+        val offerId = offer.id
+        val preferredKeysSnapshot = HashSet(settings.preferredHexKeys)
+        val regionMode = settings.autoAcceptRegionMode
+        val requireRegion = settings.autoAcceptRequireRegion
+
+        ioExecutor.execute {
+            val regionOk = if (!requireRegion) {
+                true
+            } else {
+                val needOrigin = regionMode in setOf("origin", "either", "both")
+                val needDest = regionMode in setOf("dest", "either", "both")
+
+                val originPt = if (needOrigin) {
+                    resolveAddressLatLng(offer.originAddress)
+                        ?: if (offer.originLat != null && offer.originLng != null) offer.originLat to offer.originLng else null
+                } else null
+                val destPt = if (needDest) {
+                    resolveAddressLatLng(offer.destinationAddress)
+                } else null
+
+                val originInHex = originPt != null && RideStorage.isLatLngInPreferredHex(originPt.first, originPt.second, preferredKeysSnapshot)
+                val destInHex = destPt != null && RideStorage.isLatLngInPreferredHex(destPt.first, destPt.second, preferredKeysSnapshot)
+
+                when (regionMode) {
+                    "dest" -> destInHex
+                    "either" -> originInHex || destInHex
+                    "both" -> originInHex && destInHex
+                    else -> originInHex
+                }
+            }
+
+            if (!regionOk) {
+                lastScanStatus = "Corrida boa, mas fora dos hexágonos preferidos"
+                return@execute
+            }
+
+            handler.post {
+                val activePending = pendingOffers[pkg] ?: return@post
+                if (activePending.id != offerId) return@post
+                performAutoAcceptClick(pkg, offer.fareBRL, settings.voiceReadEnabled)
+            }
+        }
+    }
+
+    private fun findAcceptActionNode(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
+        if (node == null || depth > 40) return null
+        val txt = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val label = if (txt.isNotEmpty()) txt else desc
+        if (label.isNotEmpty() && label.length <= 60) {
+            val lower = label.lowercase(Locale.ROOT)
+            val blocked = acceptFalsePositiveRegex.containsMatchIn(label) ||
+                lower.contains("ofereça") ||
+                lower.contains("ofereca") ||
+                lower.contains("ofertar") ||
+                lower.contains("enviar oferta") ||
+                lower.contains("fechar") ||
+                lower.contains("pular")
+            if (!blocked && acceptClickRegex.containsMatchIn(label)) {
+                return node
+            }
+        }
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        for (i in count - 1 downTo 0) {
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            val hit = findAcceptActionNode(child, depth + 1)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun performAutoAcceptClick(pkg: String, fareBRL: Double, speak: Boolean) {
+        val now = System.currentTimeMillis()
+        if ((now - lastAutoAcceptMs) < 3_000L) return
+
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            rootInActiveWindow?.let { if (it.packageName?.toString() == pkg) roots.add(it) }
+        } catch (_: Exception) {
+        }
+        try {
+            windows?.forEach { w ->
+                val r = try { w.root } catch (_: Exception) { null }
+                if (r != null && r.packageName?.toString() == pkg) roots.add(r)
+            }
+        } catch (_: Exception) {
+        }
+
+        var acceptNode: AccessibilityNodeInfo? = null
+        for (root in roots) {
+            acceptNode = findAcceptActionNode(root)
+            if (acceptNode != null) break
+        }
+        if (acceptNode == null) {
+            lastScanStatus = "Aceite auto: botão Aceitar não encontrado"
+            return
+        }
+
+        var clicked = false
+        var cur: AccessibilityNodeInfo? = acceptNode
+        var up = 0
+        while (cur != null && up < 4) {
+            if (cur.isClickable) {
+                clicked = try {
+                    cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } catch (_: Exception) {
+                    false
+                }
+                if (clicked) break
+            }
+            cur = try { cur.parent } catch (_: Exception) { null }
+            up++
+        }
+
+        if (!clicked) {
+            val rect = Rect()
+            acceptNode.getBoundsInScreen(rect)
+            if (rect.width() > 4 && rect.height() > 4) {
+                val path = Path().apply {
+                    moveTo(rect.exactCenterX(), rect.exactCenterY())
+                }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+                    .build()
+                clicked = try {
+                    dispatchGesture(gesture, null, null)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+
+        if (clicked) {
+            lastAutoAcceptMs = now
+            markPendingOfferDecision(
+                pkg,
+                "ACCEPTED",
+                "ACEITA AUTOMATICAMENTE (${RideCalculator.formatBRL(fareBRL)}) · Região preferida"
+            )
+            if (speak && ::voiceSpeaker.isInitialized) {
+                voiceSpeaker.speakRideVerdict(fareBRL, RideVerdict.GREEN)
+            }
+        }
     }
 
     private fun getLastKnownLocationSafe(): Pair<Double, Double>? {

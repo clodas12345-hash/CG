@@ -85,7 +85,19 @@ data class DriverSettings(
     val clickerStepDelayMs: Long = 300L,
     val clickerLoopDelayMs: Long = 2000L,
     val clickerStopMode: String = "infinite", // "infinite" | "cycles"
-    val clickerMaxCycles: Int = 50
+    val clickerMaxCycles: Int = 50,
+    val autoAcceptEnabled: Boolean = false,
+    val autoAcceptMinPerKm: Double = 2.50,
+    val autoAcceptMinPerHour: Double = 60.0,
+    val autoAcceptMinFare: Double = 15.0,
+    val autoAcceptMinRating: Double = 4.70,
+    val autoAcceptRequireRegion: Boolean = true,
+    val autoAcceptRegionMode: String = "origin", // "origin" | "dest" | "either" | "both"
+    val autoAcceptUber: Boolean = true,
+    val autoAccept99: Boolean = true,
+    val autoAcceptInDrive: Boolean = true,
+    val preferredHexGridMode: String = "a", // "a" = exatamente 500 m² | "z" = 500 m entre centros
+    val preferredHexKeys: Set<String> = emptySet()
 ) {
     companion object {
         const val PACKAGE_UBER = "com.ubercab.driver"
@@ -349,11 +361,36 @@ object RideStorage {
                 clickerStepDelayMs = json.optLong("clickerStepDelayMs", 300L).coerceIn(50L, 10_000L),
                 clickerLoopDelayMs = json.optLong("clickerLoopDelayMs", 2000L).coerceIn(200L, 30_000L),
                 clickerStopMode = if (json.optString("clickerStopMode", "infinite") == "cycles") "cycles" else "infinite",
-                clickerMaxCycles = json.optInt("clickerMaxCycles", 50).coerceIn(1, 9999)
+                clickerMaxCycles = json.optInt("clickerMaxCycles", 50).coerceIn(1, 9999),
+                autoAcceptEnabled = json.optBoolean("autoAcceptEnabled", false),
+                autoAcceptMinPerKm = json.optDouble("autoAcceptMinPerKm", 2.50).coerceIn(0.5, 25.0),
+                autoAcceptMinPerHour = json.optDouble("autoAcceptMinPerHour", 60.0).coerceIn(10.0, 500.0),
+                autoAcceptMinFare = json.optDouble("autoAcceptMinFare", 15.0).coerceIn(3.0, 500.0),
+                autoAcceptMinRating = json.optDouble("autoAcceptMinRating", 4.70).coerceIn(3.0, 5.0),
+                autoAcceptRequireRegion = json.optBoolean("autoAcceptRequireRegion", true),
+                autoAcceptRegionMode = json.optString("autoAcceptRegionMode", "origin").let {
+                    if (it in setOf("origin", "dest", "either", "both")) it else "origin"
+                },
+                autoAcceptUber = json.optBoolean("autoAcceptUber", true),
+                autoAccept99 = json.optBoolean("autoAccept99", true),
+                autoAcceptInDrive = json.optBoolean("autoAcceptInDrive", true),
+                preferredHexGridMode = if (json.optString("preferredHexGridMode", "a") == "z") "z" else "a",
+                preferredHexKeys = parseStringSet(json.optJSONArray("preferredHexKeys"))
             )
         } catch (_: Exception) {
             DriverSettings()
         }
+    }
+
+    private fun parseStringSet(arr: JSONArray?): Set<String> {
+        if (arr == null || arr.length() == 0) return emptySet()
+        val out = LinkedHashSet<String>()
+        val limit = minOf(arr.length(), 4000)
+        for (i in 0 until limit) {
+            val v = arr.optString(i, "").trim()
+            if (v.isNotEmpty()) out.add(v)
+        }
+        return out
     }
 
     private fun parseClickerSteps(arr: JSONArray?): List<ClickerStep> {
@@ -416,6 +453,22 @@ object RideStorage {
             put("clickerLoopDelayMs", settings.clickerLoopDelayMs.coerceIn(200L, 30_000L))
             put("clickerStopMode", if (settings.clickerStopMode == "cycles") "cycles" else "infinite")
             put("clickerMaxCycles", settings.clickerMaxCycles.coerceIn(1, 9999))
+            put("autoAcceptEnabled", settings.autoAcceptEnabled)
+            put("autoAcceptMinPerKm", settings.autoAcceptMinPerKm)
+            put("autoAcceptMinPerHour", settings.autoAcceptMinPerHour)
+            put("autoAcceptMinFare", settings.autoAcceptMinFare)
+            put("autoAcceptMinRating", settings.autoAcceptMinRating)
+            put("autoAcceptRequireRegion", settings.autoAcceptRequireRegion)
+            put("autoAcceptRegionMode", settings.autoAcceptRegionMode)
+            put("autoAcceptUber", settings.autoAcceptUber)
+            put("autoAccept99", settings.autoAccept99)
+            put("autoAcceptInDrive", settings.autoAcceptInDrive)
+            put("preferredHexGridMode", if (settings.preferredHexGridMode == "z") "z" else "a")
+            val hexArr = JSONArray()
+            for (k in settings.preferredHexKeys.take(4000)) {
+                hexArr.put(k)
+            }
+            put("preferredHexKeys", hexArr)
             val stepsArr = JSONArray()
             for (step in settings.clickerSteps) {
                 stepsArr.put(
@@ -704,14 +757,26 @@ object RideStorage {
     }
 
     const val HEX_SPACING_METERS = 500.0
+    const val SP_CENTER_LAT = -23.5505
+    const val SP_CENTER_LNG = -46.6333
+    // Hexágono regular de EXATAMENTE 500 m²: lado s = sqrt(2*500 / (3*sqrt(3))) ≈ 13,87 m -> espaçamento ≈ 24,03 m
+    val HEX_500M2_SPACING_METERS: Double = sqrt((2.0 * 500.0) / (3.0 * sqrt(3.0))) * sqrt(3.0)
 
-    fun latLngToHex500m(lat: Double, lng: Double, refLat: Double, refLng: Double): Pair<Int, Int> {
+    fun spacingForHexMode(mode: String): Double =
+        if (mode == "a") HEX_500M2_SPACING_METERS else HEX_SPACING_METERS
+
+    fun latLngToHexAxial(
+        lat: Double,
+        lng: Double,
+        refLat: Double,
+        refLng: Double,
+        spacingMeters: Double
+    ): Pair<Int, Int> {
         val metersPerDegLat = 111_320.0
         val metersPerDegLng = 111_320.0 * cos(Math.toRadians(refLat)).coerceAtLeast(0.1)
         val x = (lng - refLng) * metersPerDegLng
         val y = (lat - refLat) * metersPerDegLat
-        // Pointy-top hex com distância exata de 500m entre centros vizinhos
-        val size = HEX_SPACING_METERS / sqrt(3.0)
+        val size = spacingMeters / sqrt(3.0)
         val fracQ = (sqrt(3.0) / 3.0 * x - 1.0 / 3.0 * y) / size
         val fracR = (2.0 / 3.0 * y) / size
         val fracS = -fracQ - fracR
@@ -731,15 +796,58 @@ object RideStorage {
         return q to r
     }
 
-    fun hexCenterLatLng500m(q: Int, r: Int, refLat: Double, refLng: Double): Pair<Double, Double> {
+    fun hexCenterLatLng(
+        q: Int,
+        r: Int,
+        refLat: Double,
+        refLng: Double,
+        spacingMeters: Double
+    ): Pair<Double, Double> {
         val metersPerDegLat = 111_320.0
         val metersPerDegLng = 111_320.0 * cos(Math.toRadians(refLat)).coerceAtLeast(0.1)
-        val size = HEX_SPACING_METERS / sqrt(3.0)
+        val size = spacingMeters / sqrt(3.0)
         val x = size * (sqrt(3.0) * q + sqrt(3.0) / 2.0 * r)
         val y = size * (1.5 * r)
         val lat = refLat + (y / metersPerDegLat)
         val lng = refLng + (x / metersPerDegLng)
         return lat to lng
+    }
+
+    fun latLngToHex500m(lat: Double, lng: Double, refLat: Double, refLng: Double): Pair<Int, Int> =
+        latLngToHexAxial(lat, lng, refLat, refLng, HEX_SPACING_METERS)
+
+    fun hexCenterLatLng500m(q: Int, r: Int, refLat: Double, refLng: Double): Pair<Double, Double> =
+        hexCenterLatLng(q, r, refLat, refLng, HEX_SPACING_METERS)
+
+    fun makeSpHexKey(mode: String, q: Int, r: Int): String = "${if (mode == "a") "a" else "z"}:$q:$r"
+
+    fun parseSpHexKey(key: String): Triple<String, Int, Int>? {
+        val parts = key.split(":")
+        if (parts.size != 3) return null
+        val mode = if (parts[0] == "a" || parts[0] == "z") parts[0] else return null
+        val q = parts[1].toIntOrNull() ?: return null
+        val r = parts[2].toIntOrNull() ?: return null
+        return Triple(mode, q, r)
+    }
+
+    fun spBrushHexKeys(mode: String, centerQ: Int, centerR: Int, ringRadius: Int): List<String> {
+        val out = mutableListOf<String>()
+        for (dq in -ringRadius..ringRadius) {
+            val rMin = maxOf(-ringRadius, -dq - ringRadius)
+            val rMax = minOf(ringRadius, -dq + ringRadius)
+            for (dr in rMin..rMax) {
+                out.add(makeSpHexKey(mode, centerQ + dq, centerR + dr))
+            }
+        }
+        return out
+    }
+
+    fun isLatLngInPreferredHex(lat: Double, lng: Double, preferredKeys: Set<String>): Boolean {
+        if (preferredKeys.isEmpty()) return false
+        val a = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, HEX_500M2_SPACING_METERS)
+        if (makeSpHexKey("a", a.first, a.second) in preferredKeys) return true
+        val z = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, HEX_SPACING_METERS)
+        return makeSpHexKey("z", z.first, z.second) in preferredKeys
     }
 
     fun buildSummaryKpis(context: Context): RideSummaryKpis =

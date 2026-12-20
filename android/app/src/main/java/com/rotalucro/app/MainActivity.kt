@@ -59,6 +59,13 @@ class MainActivity : AppCompatActivity() {
     private var selectedPauseSec: Int = 10
     private var selectedStopMode: String = "infinite"
 
+    // Auto-Accept & São Paulo preferred hex regions state
+    private var calorSubTab: String = "heat" // "heat" | "auto"
+    private var selectedHexGridMode: String = "a" // "a" = 500 m² exato | "z" = 500 m
+    private var selectedHexBrush: Int = 0
+    private var selectedHexPaintAdd: Boolean = true
+    private var selectedPreferredHexKeys: Set<String> = emptySet()
+
     // History filters matching preview
     private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
     private var historyDecisionFilter: String = "ALL" // ALL | ACCEPTED | REJECTED
@@ -93,6 +100,7 @@ class MainActivity : AppCompatActivity() {
         binding.hexHeatmapView.onZoneSelected = { zone ->
             showSelectedHexZoneDetail(zone)
         }
+        setupSpHexAndAutoAcceptControls()
         refreshHistoryAndHeatmap()
         voiceSpeaker = RideVoiceSpeaker(this)
 
@@ -206,7 +214,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (activeTab == 4) {
-            binding.hexHeatmapView.onResume()
+            if (calorSubTab == "auto") {
+                binding.spHexPickerMapView.onResume()
+            } else {
+                binding.hexHeatmapView.onResume()
+            }
         }
         updatePermissionStatus()
         updateFloatingBarButtonLabel()
@@ -216,6 +228,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         binding.hexHeatmapView.onPause()
+        binding.spHexPickerMapView.onPause()
         super.onPause()
     }
 
@@ -866,12 +879,23 @@ class MainActivity : AppCompatActivity() {
                 renderHistoryCards(cachedCards)
             }
             if (tab == 4) {
-                binding.hexHeatmapView.ensureInitialized()
-                binding.hexHeatmapView.onResume()
-                if (heatmapDirty) {
-                    renderHeatmapSection(cachedHeatmapCards)
+                if (calorSubTab == "auto") {
+                    binding.spHexPickerMapView.ensureInitialized()
+                    binding.spHexPickerMapView.onResume()
+                    binding.spHexPickerMapView.setState(
+                        selectedHexGridMode,
+                        selectedPreferredHexKeys,
+                        selectedHexBrush,
+                        selectedHexPaintAdd
+                    )
+                } else {
+                    binding.hexHeatmapView.ensureInitialized()
+                    binding.hexHeatmapView.onResume()
+                    if (heatmapDirty) {
+                        renderHeatmapSection(cachedHeatmapCards)
+                    }
+                    binding.hexHeatmapView.post { binding.hexHeatmapView.centerOnDriverOrZones() }
                 }
-                binding.hexHeatmapView.post { binding.hexHeatmapView.centerOnDriverOrZones() }
             }
         }
 
@@ -887,6 +911,174 @@ class MainActivity : AppCompatActivity() {
         val positions = listOf("Lado esquerdo", "Centro", "Lado direito")
         binding.spinnerPopupPosition.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, positions)
+
+        val regionModes = listOf(
+            "Embarque na região",
+            "Destino na região",
+            "Embarque OU Destino na região",
+            "Embarque E Destino na região"
+        )
+        binding.spinnerAutoAcceptRegionMode.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, regionModes)
+    }
+
+    private fun setupSpHexAndAutoAcceptControls() {
+        val neighborhoods = listOf(
+            Triple("Centro", -23.5505, -46.6333),
+            Triple("Paulista", -23.5614, -46.6559),
+            Triple("Pinheiros", -23.5673, -46.6939),
+            Triple("Tatuapé", -23.5401, -46.5766),
+            Triple("Penha", -23.5249, -46.5442),
+            Triple("Moema", -23.6012, -46.6657),
+            Triple("Vila Mariana", -23.5892, -46.6347),
+            Triple("Santana", -23.5028, -46.6258),
+            Triple("Barra Funda", -23.5256, -46.6673),
+            Triple("Itaquera", -23.5425, -46.4562),
+            Triple("Morumbi", -23.6001, -46.7165),
+            Triple("Congonhas", -23.6261, -46.6564)
+        )
+        val density = resources.displayMetrics.density
+        binding.llSpNeighborhoodChips.removeAllViews()
+        for ((name, lat, lng) in neighborhoods) {
+            val chip = Button(this).apply {
+                text = name
+                isAllCaps = false
+                textSize = 11f
+                setTextColor(Color.parseColor("#E2E8F0"))
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+                minimumWidth = 0
+                minWidth = 0
+                minimumHeight = (30 * density).toInt()
+                minHeight = (30 * density).toInt()
+                setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+                setOnClickListener {
+                    binding.spHexPickerMapView.ensureInitialized()
+                    binding.spHexPickerMapView.jumpTo(lat, lng)
+                }
+            }
+            binding.llSpNeighborhoodChips.addView(
+                chip,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (30 * density).toInt()
+                ).apply { marginEnd = (6 * density).toInt() }
+            )
+        }
+
+        fun updateSubTabUi() {
+            val isAuto = calorSubTab == "auto"
+            binding.llCalorHeatmapSection.visibility = if (isAuto) View.GONE else View.VISIBLE
+            binding.llCalorAutoAcceptSection.visibility = if (isAuto) View.VISIBLE else View.GONE
+            binding.btnCalorSubHeat.backgroundTintList =
+                ColorStateList.valueOf(Color.parseColor(if (!isAuto) "#059669" else "#1E293B"))
+            binding.btnCalorSubHeat.setTextColor(Color.parseColor(if (!isAuto) "#FFFFFF" else "#CBD5E1"))
+            binding.btnCalorSubAuto.backgroundTintList =
+                ColorStateList.valueOf(Color.parseColor(if (isAuto) "#059669" else "#1E293B"))
+            binding.btnCalorSubAuto.setTextColor(Color.parseColor(if (isAuto) "#FFFFFF" else "#CBD5E1"))
+            if (isAuto) {
+                binding.spHexPickerMapView.ensureInitialized()
+                binding.spHexPickerMapView.onResume()
+                binding.spHexPickerMapView.setState(
+                    selectedHexGridMode,
+                    selectedPreferredHexKeys,
+                    selectedHexBrush,
+                    selectedHexPaintAdd
+                )
+            } else {
+                binding.hexHeatmapView.ensureInitialized()
+                binding.hexHeatmapView.onResume()
+                if (heatmapDirty) renderHeatmapSection(cachedHeatmapCards)
+            }
+        }
+
+        binding.btnCalorSubHeat.setOnClickListener {
+            calorSubTab = "heat"
+            updateSubTabUi()
+        }
+        binding.btnCalorSubAuto.setOnClickListener {
+            calorSubTab = "auto"
+            updateSubTabUi()
+        }
+
+        binding.btnHexMode500m2.setOnClickListener {
+            selectedHexGridMode = "a"
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        binding.btnHexMode500m.setOnClickListener {
+            selectedHexGridMode = "z"
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        binding.btnHexBrush0.setOnClickListener {
+            selectedHexBrush = 0
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        binding.btnHexBrush1.setOnClickListener {
+            selectedHexBrush = 1
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        binding.btnHexBrush2.setOnClickListener {
+            selectedHexBrush = 2
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        binding.btnHexPaintMode.setOnClickListener {
+            selectedHexPaintAdd = !selectedHexPaintAdd
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        binding.btnHexClearAll.setOnClickListener {
+            selectedPreferredHexKeys = emptySet()
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            Toast.makeText(this, "Regiões limpas", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.spHexPickerMapView.onPreferredKeysChanged = { keys ->
+            selectedPreferredHexKeys = keys
+            updateHexToolbarUi()
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+
+        binding.btnSaveAutoAccept.setOnClickListener {
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            val msg = when {
+                updated.autoAcceptEnabled && updated.autoAcceptRequireRegion && updated.preferredHexKeys.isEmpty() ->
+                    "Salvo! Marque ao menos 1 hexágono no mapa para ativar o aceite."
+                updated.autoAcceptEnabled ->
+                    "Aceite automático ATIVO (${updated.preferredHexKeys.size} hexágonos)"
+                else ->
+                    "Regiões e parâmetros salvos (aceite auto desligado)"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun updateHexToolbarUi() {
+        val active = ColorStateList.valueOf(Color.parseColor("#059669"))
+        val inactive = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+        binding.btnHexMode500m2.backgroundTintList = if (selectedHexGridMode == "a") active else inactive
+        binding.btnHexMode500m.backgroundTintList = if (selectedHexGridMode == "z") active else inactive
+        binding.btnHexBrush0.backgroundTintList = if (selectedHexBrush == 0) active else inactive
+        binding.btnHexBrush1.backgroundTintList = if (selectedHexBrush == 1) active else inactive
+        binding.btnHexBrush2.backgroundTintList = if (selectedHexBrush == 2) active else inactive
+        binding.btnHexPaintMode.text = if (selectedHexPaintAdd) "+ Marcar" else "− Apagar"
+        binding.btnHexPaintMode.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (selectedHexPaintAdd) "#047857" else "#9F1239")
+        )
+        val aCount = selectedPreferredHexKeys.count { it.startsWith("a:") }
+        val zCount = selectedPreferredHexKeys.count { it.startsWith("z:") }
+        binding.tvPreferredHexCount.text = when {
+            selectedPreferredHexKeys.isEmpty() -> "0 hexágonos selecionados"
+            aCount > 0 && zCount > 0 -> "${selectedPreferredHexKeys.size} selecionados ($aCount×500m² · $zCount×500m)"
+            else -> "${selectedPreferredHexKeys.size} hexágonos selecionados"
+        }
     }
 
     private fun formatCompactDecimal(value: Double): String {
@@ -968,6 +1160,26 @@ class MainActivity : AppCompatActivity() {
             PopupPosition.RIGHT -> 2
         }
         binding.spinnerPopupPosition.setSelection(posIdx)
+
+        binding.switchAutoAcceptEnabled.isChecked = s.autoAcceptEnabled
+        binding.etAutoAcceptMinKm.setText(formatCompactDecimal(s.autoAcceptMinPerKm))
+        binding.etAutoAcceptMinHour.setText(formatCompactDecimal(s.autoAcceptMinPerHour))
+        binding.etAutoAcceptMinFare.setText(formatCompactDecimal(s.autoAcceptMinFare))
+        binding.etAutoAcceptMinRating.setText(formatCompactDecimal(s.autoAcceptMinRating))
+        binding.cbAutoAcceptRequireRegion.isChecked = s.autoAcceptRequireRegion
+        binding.cbAutoAcceptUber.isChecked = s.autoAcceptUber
+        binding.cbAutoAccept99.isChecked = s.autoAccept99
+        binding.cbAutoAcceptInDrive.isChecked = s.autoAcceptInDrive
+        val regionModeIdx = when (s.autoAcceptRegionMode) {
+            "dest" -> 1
+            "either" -> 2
+            "both" -> 3
+            else -> 0
+        }
+        binding.spinnerAutoAcceptRegionMode.setSelection(regionModeIdx)
+        selectedHexGridMode = if (s.preferredHexGridMode == "z") "z" else "a"
+        selectedPreferredHexKeys = s.preferredHexKeys
+        updateHexToolbarUi()
     }
 
     private fun collectSettingsFromUi(): DriverSettings {
@@ -1012,7 +1224,24 @@ class MainActivity : AppCompatActivity() {
             clickerStepDelayMs = binding.etStepDelayMs.text.toString().toLongOrNull()?.coerceIn(50L, 10_000L) ?: 300L,
             clickerLoopDelayMs = binding.etLoopDelayMs.text.toString().toLongOrNull()?.coerceIn(200L, 30_000L) ?: 2000L,
             clickerStopMode = if (selectedStopMode == "cycles") "cycles" else "infinite",
-            clickerMaxCycles = binding.etMaxCycles.text.toString().toIntOrNull()?.coerceIn(1, 9999) ?: 50
+            clickerMaxCycles = binding.etMaxCycles.text.toString().toIntOrNull()?.coerceIn(1, 9999) ?: 50,
+            autoAcceptEnabled = binding.switchAutoAcceptEnabled.isChecked,
+            autoAcceptMinPerKm = parseBrazilianNumber(binding.etAutoAcceptMinKm.text.toString(), 2.50).coerceIn(0.5, 25.0),
+            autoAcceptMinPerHour = parseBrazilianNumber(binding.etAutoAcceptMinHour.text.toString(), 60.0).coerceIn(10.0, 500.0),
+            autoAcceptMinFare = parseBrazilianNumber(binding.etAutoAcceptMinFare.text.toString(), 15.0).coerceIn(3.0, 500.0),
+            autoAcceptMinRating = parseBrazilianNumber(binding.etAutoAcceptMinRating.text.toString(), 4.70).coerceIn(3.0, 5.0),
+            autoAcceptRequireRegion = binding.cbAutoAcceptRequireRegion.isChecked,
+            autoAcceptRegionMode = when (binding.spinnerAutoAcceptRegionMode.selectedItemPosition) {
+                1 -> "dest"
+                2 -> "either"
+                3 -> "both"
+                else -> "origin"
+            },
+            autoAcceptUber = binding.cbAutoAcceptUber.isChecked,
+            autoAccept99 = binding.cbAutoAccept99.isChecked,
+            autoAcceptInDrive = binding.cbAutoAcceptInDrive.isChecked,
+            preferredHexGridMode = selectedHexGridMode,
+            preferredHexKeys = selectedPreferredHexKeys
         )
     }
 

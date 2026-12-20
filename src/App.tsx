@@ -24,6 +24,7 @@ import { ScreenReaderPanel } from './components/ScreenReaderPanel';
 import { TabletSplitSimulator } from './components/TabletSplitSimulator';
 import type {
   AnalyzedRideRecord,
+  AutoAcceptConfig,
   AutomationConfig,
   DeviceLayoutMode,
   DriverSettings,
@@ -32,6 +33,7 @@ import type {
   RideOffer,
   SplitZoneId,
 } from './types/ride';
+import { DEFAULT_AUTO_ACCEPT_CONFIG } from './types/ride';
 import {
   calculateRideMetrics,
   createSimulatedRide,
@@ -44,6 +46,7 @@ type WorkspaceTab = 'simulator' | 'ocr' | 'history' | 'heatmap' | 'android';
 const STORAGE_SETTINGS_KEY = 'rotalucro_settings_v1';
 const STORAGE_HISTORY_KEY = 'rotalucro_history_v1';
 const STORAGE_THEME_KEY = 'rotalucro_theme_v1';
+const STORAGE_AUTO_ACCEPT_KEY = 'rotalucro_auto_accept_v1';
 
 const DEFAULT_AUTOMATION: AutomationConfig = {
   enabled: false,
@@ -95,6 +98,21 @@ export default function App() {
   });
 
   const [settings, setSettings] = useState<DriverSettings>(loadInitialSettings);
+  const [autoAcceptConfig, setAutoAcceptConfig] = useState<AutoAcceptConfig>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_AUTO_ACCEPT_KEY);
+      if (!raw) return DEFAULT_AUTO_ACCEPT_CONFIG;
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_AUTO_ACCEPT_CONFIG,
+        ...parsed,
+        apps: { ...DEFAULT_AUTO_ACCEPT_CONFIG.apps, ...(parsed?.apps ?? {}) },
+        preferredHexKeys: Array.isArray(parsed?.preferredHexKeys) ? parsed.preferredHexKeys : [],
+      };
+    } catch {
+      return DEFAULT_AUTO_ACCEPT_CONFIG;
+    }
+  });
   const [automation, setAutomation] = useState<AutomationConfig>(DEFAULT_AUTOMATION);
   const [history, setHistory] = useState<AnalyzedRideRecord[]>(loadInitialHistory);
 
@@ -885,6 +903,15 @@ export default function App() {
           <HeatmapPanel
             records={history}
             onSeedSampleHistory={handleSeedSampleHistory}
+            autoAcceptConfig={autoAcceptConfig}
+            onAutoAcceptChange={(next) => {
+              setAutoAcceptConfig(next);
+              try {
+                localStorage.setItem(STORAGE_AUTO_ACCEPT_KEY, JSON.stringify(next));
+              } catch {
+                // ignore storage quota errors
+              }
+            }}
           />
         )}
 

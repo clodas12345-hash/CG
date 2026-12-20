@@ -1,11 +1,15 @@
-import { Flame, TrendingUp } from 'lucide-react';
+import { Flame, Hexagon, TrendingUp } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { AnalyzedRideRecord, RideApp } from '../types/ride';
+import type { AnalyzedRideRecord, AutoAcceptConfig, RideApp } from '../types/ride';
+import { DEFAULT_AUTO_ACCEPT_CONFIG } from '../types/ride';
 import { extractRegion, formatBRL } from '../utils/rideCalculator';
+import { SpPreferredHexMap } from './SpPreferredHexMap';
 
 interface HeatmapPanelProps {
   records: AnalyzedRideRecord[];
   onSeedSampleHistory: () => void;
+  autoAcceptConfig?: AutoAcceptConfig;
+  onAutoAcceptChange?: (next: AutoAcceptConfig) => void;
 }
 
 const TIME_SLOTS = [
@@ -33,7 +37,10 @@ interface CellStats {
 export function HeatmapPanel({
   records,
   onSeedSampleHistory,
+  autoAcceptConfig = DEFAULT_AUTO_ACCEPT_CONFIG,
+  onAutoAcceptChange,
 }: HeatmapPanelProps) {
+  const [subView, setSubView] = useState<'heat' | 'auto_regions'>('auto_regions');
   const [scope, setScope] = useState<'accepted' | 'all'>('accepted');
   const [appFilter, setAppFilter] = useState<'Todas' | RideApp>('Todas');
   const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
@@ -138,8 +145,41 @@ export function HeatmapPanel({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header & Controls */}
+    <div className="space-y-5">
+      {/* Mode switcher: Heat Matrix vs São Paulo Hexagonal Preferred Regions & Auto-Accept */}
+      <div className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700">
+        <button
+          type="button"
+          onClick={() => setSubView('auto_regions')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            subView === 'auto_regions'
+              ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          <Hexagon className="w-3.5 h-3.5" />
+          Regiões SP & Aceite Auto
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubView('heat')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            subView === 'heat'
+              ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          <Flame className="w-3.5 h-3.5" />
+          Mapa de Calor
+        </button>
+      </div>
+
+      {subView === 'auto_regions' ? (
+        <SpPreferredHexMap
+          config={autoAcceptConfig}
+          onChange={(next) => onAutoAcceptChange?.(next)}
+        />
+      ) : (
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -390,6 +430,7 @@ export function HeatmapPanel({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }
