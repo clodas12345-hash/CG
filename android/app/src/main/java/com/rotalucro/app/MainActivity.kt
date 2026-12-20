@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private var suppressAutoAcceptDialog: Boolean = false
     private var selectedSpZoneFilter: String = "Todas"
     private var spRegionSearchQuery: String = ""
+    private var isSpRegionsExpanded: Boolean = false
 
     // History filters matching preview
     private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
@@ -1371,13 +1372,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateSpRegionAccordionUi(selectedNames: List<String>, totalPresets: Int) {
+        binding.llSpRegionExpandableBody.visibility = if (isSpRegionsExpanded) View.VISIBLE else View.GONE
+        binding.tvSpRegionToggleChevron.text = if (isSpRegionsExpanded) "Recolher ▴" else "Selecionar ▾"
+        binding.tvSpRegionListCount.text = "${selectedNames.size} / $totalPresets"
+        binding.tvSpRegionToggleSubtitle.text = when {
+            isSpRegionsExpanded -> "Marque ou desmarque bairros e toque em Salvar"
+            selectedNames.isEmpty() -> "Toque para abrir a lista e selecionar bairros"
+            selectedNames.size <= 3 -> "Selecionados: ${selectedNames.joinToString(", ")}"
+            else -> "Selecionados: ${selectedNames.take(3).joinToString(", ")} +${selectedNames.size - 3}"
+        }
+    }
+
     private fun renderSpRegionChecklist() {
         val prevScrollY = binding.svSpRegionChecklist.scrollY
         val totalPresets = RideStorage.SP_REGION_PRESETS.size
-        val activeCount = RideStorage.SP_REGION_PRESETS.count {
-            RideStorage.isSpRegionPresetSelected(it, selectedPreferredHexKeys)
-        }
-        binding.tvSpRegionListCount.text = "$activeCount / $totalPresets ativas"
+        val activeNames = RideStorage.SP_REGION_PRESETS
+            .filter { RideStorage.isSpRegionPresetSelected(it, selectedPreferredHexKeys) }
+            .map { it.name }
+        updateSpRegionAccordionUi(activeNames, totalPresets)
 
         val container = binding.llSpRegionChecklistContainer
         container.removeAllViews()
@@ -1475,6 +1488,11 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("ClickableViewAccessibility")
     private fun setupSpRegionChecklistControls() {
         renderSpZoneFilterChips()
+
+        binding.layoutSpRegionToggleHeader.setOnClickListener {
+            isSpRegionsExpanded = !isSpRegionsExpanded
+            renderSpRegionChecklist()
+        }
 
         binding.svSpRegionChecklist.setOnTouchListener { v, event ->
             when (event.actionMasked) {

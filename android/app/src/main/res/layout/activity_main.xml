@@ -2407,7 +2407,7 @@
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
 
-                        <!-- Lista completa de Regiões de São Paulo (2-way sync com o mapa) -->
+                        <!-- Lista completa de Regiões de São Paulo (retraída por padrão, expansível para selecionar) -->
                         <View
                             android:layout_width="match_parent"
                             android:layout_height="1dp"
@@ -2415,124 +2415,169 @@
                             android:background="#1E293B" />
 
                         <LinearLayout
+                            android:id="@+id/layoutSpRegionToggleHeader"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_dark_input"
+                            android:clickable="true"
+                            android:focusable="true"
                             android:gravity="center_vertical"
-                            android:orientation="horizontal">
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="10dp">
 
-                            <TextView
+                            <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="Escolher por Região (Todas de SP)"
-                                android:textColor="#FFFFFF"
-                                android:textSize="13.5sp"
-                                android:textStyle="bold" />
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Escolher por Região (Todas de SP)"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvSpRegionToggleSubtitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:text="Toque para abrir a lista e selecionar bairros"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11sp" />
+                            </LinearLayout>
 
                             <TextView
                                 android:id="@+id/tvSpRegionListCount"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
                                 android:fontFamily="monospace"
-                                android:text="0 / 66 ativas"
+                                android:text="0 / 66"
                                 android:textColor="#34D399"
                                 android:textSize="11sp"
                                 android:textStyle="bold" />
-                        </LinearLayout>
 
-                        <EditText
-                            android:id="@+id/etSpRegionSearch"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_dark_input"
-                            android:hint="Buscar bairro ou região (ex.: Moema, Serra, Tatuapé)..."
-                            android:imeOptions="actionDone"
-                            android:inputType="text"
-                            android:paddingHorizontal="10dp"
-                            android:singleLine="true"
-                            android:textColor="#FFFFFF"
-                            android:textColorHint="#64748B"
-                            android:textSize="12sp" />
-
-                        <HorizontalScrollView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:overScrollMode="never"
-                            android:scrollbars="none">
-
-                            <LinearLayout
-                                android:id="@+id/llSpZoneFilterChips"
+                            <TextView
+                                android:id="@+id/tvSpRegionToggleChevron"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:orientation="horizontal" />
-                        </HorizontalScrollView>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnSpRegionsSelectFiltered"
-                                android:layout_width="0dp"
-                                android:layout_height="32dp"
-                                android:layout_weight="1"
-                                android:backgroundTint="#047857"
-                                android:minWidth="0dp"
+                                android:layout_marginStart="8dp"
+                                android:background="@drawable/bg_chip_selected"
                                 android:paddingHorizontal="8dp"
-                                android:text="Marcar visíveis"
-                                android:textAllCaps="false"
-                                android:textColor="#FFFFFF"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnSpRegionsClearFiltered"
-                                android:layout_width="0dp"
-                                android:layout_height="32dp"
-                                android:layout_marginStart="6dp"
-                                android:layout_weight="1"
-                                android:backgroundTint="#1E293B"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="8dp"
-                                android:text="Desmarcar visíveis"
-                                android:textAllCaps="false"
-                                android:textColor="#FDA4AF"
+                                android:paddingVertical="4dp"
+                                android:text="Selecionar ▾"
+                                android:textColor="#6EE7B7"
                                 android:textSize="11sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
 
-                        <ScrollView
-                            android:id="@+id/svSpRegionChecklist"
+                        <LinearLayout
+                            android:id="@+id/llSpRegionExpandableBody"
                             android:layout_width="match_parent"
-                            android:layout_height="240dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:background="#0B1220"
-                            android:fadeScrollbars="false"
-                            android:padding="6dp">
+                            android:orientation="vertical"
+                            android:visibility="gone">
 
-                            <LinearLayout
-                                android:id="@+id/llSpRegionChecklistContainer"
+                            <EditText
+                                android:id="@+id/etSpRegionSearch"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:background="@drawable/bg_dark_input"
+                                android:hint="Buscar bairro ou região (ex.: Moema, Serra, Tatuapé)..."
+                                android:imeOptions="actionDone"
+                                android:inputType="text"
+                                android:paddingHorizontal="10dp"
+                                android:singleLine="true"
+                                android:textColor="#FFFFFF"
+                                android:textColorHint="#64748B"
+                                android:textSize="12sp" />
+
+                            <HorizontalScrollView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:orientation="vertical" />
-                        </ScrollView>
+                                android:layout_marginTop="8dp"
+                                android:overScrollMode="never"
+                                android:scrollbars="none">
 
-                        <Button
-                            android:id="@+id/btnSaveSpRegions"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginTop="10dp"
-                            android:backgroundTint="#059669"
-                            android:text="Salvar Regiões Selecionadas"
-                            android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
+                                <LinearLayout
+                                    android:id="@+id/llSpZoneFilterChips"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="horizontal" />
+                            </HorizontalScrollView>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal">
+
+                                <Button
+                                    android:id="@+id/btnSpRegionsSelectFiltered"
+                                    android:layout_width="0dp"
+                                    android:layout_height="32dp"
+                                    android:layout_weight="1"
+                                    android:backgroundTint="#047857"
+                                    android:minWidth="0dp"
+                                    android:paddingHorizontal="8dp"
+                                    android:text="Marcar visíveis"
+                                    android:textAllCaps="false"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="11sp"
+                                    android:textStyle="bold" />
+
+                                <Button
+                                    android:id="@+id/btnSpRegionsClearFiltered"
+                                    android:layout_width="0dp"
+                                    android:layout_height="32dp"
+                                    android:layout_marginStart="6dp"
+                                    android:layout_weight="1"
+                                    android:backgroundTint="#1E293B"
+                                    android:minWidth="0dp"
+                                    android:paddingHorizontal="8dp"
+                                    android:text="Desmarcar visíveis"
+                                    android:textAllCaps="false"
+                                    android:textColor="#FDA4AF"
+                                    android:textSize="11sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <ScrollView
+                                android:id="@+id/svSpRegionChecklist"
+                                android:layout_width="match_parent"
+                                android:layout_height="240dp"
+                                android:layout_marginTop="8dp"
+                                android:background="#0B1220"
+                                android:fadeScrollbars="false"
+                                android:padding="6dp">
+
+                                <LinearLayout
+                                    android:id="@+id/llSpRegionChecklistContainer"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="vertical" />
+                            </ScrollView>
+
+                            <Button
+                                android:id="@+id/btnSaveSpRegions"
+                                android:layout_width="match_parent"
+                                android:layout_height="44dp"
+                                android:layout_marginTop="10dp"
+                                android:backgroundTint="#059669"
+                                android:text="Salvar Regiões Selecionadas"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
