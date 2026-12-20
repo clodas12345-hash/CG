@@ -2045,6 +2045,83 @@
                                 android:layout_height="wrap_content" />
                         </LinearLayout>
 
+                        <!-- Seleção de apps diretamente dentro do bloco do Aceite Automático -->
+                        <LinearLayout
+                            android:id="@+id/llAutoAcceptAppsBox"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_dark_input"
+                            android:orientation="vertical"
+                            android:padding="10dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Apps com aceite automático:"
+                                    android:textColor="#E2E8F0"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvAutoAcceptAppsStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="monospace"
+                                    android:text="Uber, 99, InDrive"
+                                    android:textColor="#34D399"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:orientation="horizontal">
+
+                                <CheckBox
+                                    android:id="@+id/cbAutoAcceptUber"
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_weight="1"
+                                    android:checked="true"
+                                    android:text="Uber"
+                                    android:textColor="#E2E8F0"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+
+                                <CheckBox
+                                    android:id="@+id/cbAutoAccept99"
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_weight="1"
+                                    android:checked="true"
+                                    android:text="99"
+                                    android:textColor="#E2E8F0"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+
+                                <CheckBox
+                                    android:id="@+id/cbAutoAcceptInDrive"
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_weight="1"
+                                    android:checked="true"
+                                    android:text="InDrive"
+                                    android:textColor="#E2E8F0"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </LinearLayout>
+
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -2189,51 +2266,6 @@
                             android:layout_height="42dp"
                             android:layout_marginTop="4dp"
                             android:background="@drawable/bg_dark_input" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:text="Aplicativos permitidos:"
-                            android:textColor="#94A3B8"
-                            android:textSize="11sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:orientation="horizontal">
-
-                            <CheckBox
-                                android:id="@+id/cbAutoAcceptUber"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:checked="true"
-                                android:text="Uber"
-                                android:textColor="#E2E8F0"
-                                android:textSize="12sp" />
-
-                            <CheckBox
-                                android:id="@+id/cbAutoAccept99"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:checked="true"
-                                android:text="99"
-                                android:textColor="#E2E8F0"
-                                android:textSize="12sp" />
-
-                            <CheckBox
-                                android:id="@+id/cbAutoAcceptInDrive"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:checked="true"
-                                android:text="inDrive"
-                                android:textColor="#E2E8F0"
-                                android:textSize="12sp" />
-                        </LinearLayout>
 
                         <Button
                             android:id="@+id/btnSaveAutoAccept"

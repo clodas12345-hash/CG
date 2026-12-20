@@ -22,7 +22,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -96,16 +96,35 @@ class RealHexMapView @JvmOverloads constructor(
         try {
             configureOsmdroid(context)
 
+            val brightTileSource = XYTileSource(
+                "CartoVoyagerLight",
+                0,
+                20,
+                256,
+                ".png",
+                arrayOf(
+                    "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
+                    "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
+                    "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
+                    "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
+                )
+            )
+            val initialCenter = getDriverLocationGeoPoint() ?: defaultCityCenter
             val mv = MapView(context).apply {
-                setTileSource(TileSourceFactory.MAPNIK)
+                setTileSource(brightTileSource)
+                setUseDataConnection(true)
+                setBackgroundColor(Color.parseColor("#F8FAFC"))
                 setMultiTouchControls(true)
                 isTilesScaledToDpi = true
-                minZoomLevel = 10.0
-                maxZoomLevel = 19.0
+                minZoomLevel = 9.0
+                maxZoomLevel = 19.5
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
                 overlayManager.tilesOverlay.setColorFilter(null)
+                overlayManager.tilesOverlay.setLoadingBackgroundColor(Color.parseColor("#F1F5F9"))
+                overlayManager.tilesOverlay.setLoadingLineColor(Color.parseColor("#E2E8F0"))
+                setExpectedCenter(initialCenter)
                 controller.setZoom(14.5)
-                controller.setCenter(getDriverLocationGeoPoint() ?: defaultCityCenter)
+                controller.setCenter(initialCenter)
             }
 
             // Impede que o ScrollView pai roube o gesto de arrastar/pinça dentro do mapa
@@ -179,7 +198,7 @@ class RealHexMapView @JvmOverloads constructor(
             )
 
             val attribution = TextView(context).apply {
-                text = "© OpenStreetMap"
+                text = "© OpenStreetMap · © CARTO"
                 textSize = 9f
                 setTextColor(Color.parseColor("#1E293B"))
                 setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())

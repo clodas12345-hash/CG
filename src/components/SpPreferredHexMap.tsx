@@ -84,6 +84,9 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   const paintModeRef = useRef(paintMode);
   paintModeRef.current = paintMode;
 
+  const [showAppPicker, setShowAppPicker] = useState(false);
+  const [draftApps, setDraftApps] = useState(config.apps);
+
   const activeTier = useMemo(
     () => resolveActiveTier(config.gridMode, currentZoom),
     [config.gridMode, currentZoom]
@@ -252,9 +255,10 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
       zoomControl: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '© OpenStreetMap',
-      maxZoom: 19,
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      attribution: '© OpenStreetMap · © CARTO',
+      subdomains: 'abcd',
+      maxZoom: 20,
     }).addTo(map);
 
     gridLayerRef.current = L.layerGroup().addTo(map);
@@ -517,15 +521,133 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
 
           <button
             type="button"
-            onClick={() => onChange({ ...config, enabled: !config.enabled })}
+            onClick={() => {
+              if (config.enabled) {
+                setShowAppPicker(false);
+                onChange({ ...config, enabled: false });
+              } else {
+                setDraftApps(config.apps);
+                setShowAppPicker(true);
+              }
+            }}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
               config.enabled
                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-emerald-600 hover:text-white'
             }`}
           >
-            {config.enabled ? 'Ativo ✓' : 'Desativado'}
+            {config.enabled ? 'Ativo ✓' : 'Ativar Aceite Auto'}
           </button>
+        </div>
+
+        {/* Seletor de aplicativos dentro do clique do Aceite Automático */}
+        {showAppPicker && !config.enabled && (
+          <div className="rounded-xl border border-emerald-500/60 bg-emerald-500/10 p-3.5 space-y-3">
+            <div>
+              <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                Em quais aplicativos aceitar automaticamente?
+              </p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                Escolha Uber, 99 e/ou InDrive antes de ativar o aceite automático com seus parâmetros.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(['Uber', '99', 'InDrive'] as const).map((app) => {
+                const active = draftApps[app];
+                return (
+                  <button
+                    key={app}
+                    type="button"
+                    onClick={() =>
+                      setDraftApps((prev) => ({ ...prev, [app]: !prev[app] }))
+                    }
+                    className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-600 text-white shadow-sm'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {active ? `✓ ${app}` : app}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAppPicker(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!draftApps.Uber && !draftApps['99'] && !draftApps.InDrive}
+                onClick={() => {
+                  onChange({ ...config, enabled: true, apps: draftApps });
+                  setShowAppPicker(false);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold text-white"
+              >
+                Confirmar e Ativar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Chips rápidos dos aplicativos permitidos diretamente no bloco do Aceite Automático */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              Aplicativos com aceite automático:
+            </span>
+            <span
+              className={`font-mono text-[11px] font-semibold ${
+                !config.apps.Uber && !config.apps['99'] && !config.apps.InDrive
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : config.enabled
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {(() => {
+                const chosen = (['Uber', '99', 'InDrive'] as const).filter(
+                  (a) => config.apps[a]
+                );
+                if (chosen.length === 0) return 'Nenhum app selecionado';
+                return config.enabled
+                  ? `Ativo: ${chosen.join(', ')}`
+                  : `Pronto: ${chosen.join(', ')}`;
+              })()}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {(['Uber', '99', 'InDrive'] as const).map((app) => {
+              const active = config.apps[app];
+              return (
+                <button
+                  key={app}
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...config,
+                      apps: { ...config.apps, [app]: !config.apps[app] },
+                    })
+                  }
+                  className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors ${
+                    active
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {active ? `✓ ${app}` : app}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -638,28 +760,16 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
             )}
           </div>
 
-          <div className="flex items-center gap-3">
-            {(['Uber', '99', 'InDrive'] as const).map((app) => (
-              <label
-                key={app}
-                className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  checked={config.apps[app]}
-                  onChange={(e) =>
-                    onChange({
-                      ...config,
-                      apps: { ...config.apps, [app]: e.target.checked },
-                    })
-                  }
-                  className="rounded border-slate-400 text-emerald-600"
-                />
-                {app}
-              </label>
-            ))}
-          </div>
         </div>
+
+        {config.enabled && !config.apps.Uber && !config.apps['99'] && !config.apps.InDrive && (
+          <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              Selecione ao menos um aplicativo (Uber, 99 ou InDrive) acima para o aceite automático funcionar.
+            </span>
+          </div>
+        )}
 
         {config.enabled && config.requireRegion && summary.positive === 0 && (
           <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">

@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var selectedHexBrush: Int = 0
     private var selectedHexPaintAdd: Boolean = true
     private var selectedPreferredHexKeys: Set<String> = emptySet()
+    private var suppressAutoAcceptDialog: Boolean = false
 
     // History filters matching preview
     private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
@@ -1059,19 +1060,128 @@ class MainActivity : AppCompatActivity() {
             RideStorage.saveSettings(this, collectSettingsFromUi())
         }
 
+        binding.switchAutoAcceptEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
+            if (isChecked) {
+                showAutoAcceptAppsDialog()
+            } else {
+                updateAutoAcceptAppsStatus()
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+                Toast.makeText(this, "Aceite automático desativado", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val saveAppChoiceListener: (android.widget.CompoundButton, Boolean) -> Unit = { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                updateAutoAcceptAppsStatus()
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+        }
+        binding.cbAutoAcceptUber.setOnCheckedChangeListener(saveAppChoiceListener)
+        binding.cbAutoAccept99.setOnCheckedChangeListener(saveAppChoiceListener)
+        binding.cbAutoAcceptInDrive.setOnCheckedChangeListener(saveAppChoiceListener)
+
         binding.btnSaveAutoAccept.setOnClickListener {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
+            val chosen = buildList {
+                if (updated.autoAcceptUber) add("Uber")
+                if (updated.autoAccept99) add("99")
+                if (updated.autoAcceptInDrive) add("InDrive")
+            }
             val msg = when {
-                updated.autoAcceptEnabled && updated.autoAcceptRequireRegion && updated.preferredHexKeys.isEmpty() ->
-                    "Salvo! Marque ao menos 1 hexágono no mapa para ativar o aceite."
+                updated.autoAcceptEnabled && chosen.isEmpty() ->
+                    "Salvo! Selecione Uber, 99 ou InDrive para ativar o aceite."
+                updated.autoAcceptEnabled && updated.autoAcceptRequireRegion && updated.preferredHexKeys.none { !RideStorage.isSpHexExclusion(it) } ->
+                    "Salvo! Marque ao menos 1 região no mapa para ativar o aceite."
                 updated.autoAcceptEnabled ->
-                    "Aceite automático ATIVO (${updated.preferredHexKeys.size} hexágonos)"
+                    "Aceite automático ATIVO (${chosen.joinToString(", ")})"
                 else ->
                     "Regiões e parâmetros salvos (aceite auto desligado)"
             }
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun showAutoAcceptAppsDialog() {
+        val labels = arrayOf("Uber", "99", "InDrive")
+        val checked = booleanArrayOf(
+            binding.cbAutoAcceptUber.isChecked,
+            binding.cbAutoAccept99.isChecked,
+            binding.cbAutoAcceptInDrive.isChecked
+        )
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Aceitar automaticamente em:")
+            .setMultiChoiceItems(labels, checked) { _, which, isSelected ->
+                checked[which] = isSelected
+            }
+            .setCancelable(false)
+            .setPositiveButton("Confirmar e Ativar", null)
+            .setNegativeButton("Cancelar") { _, _ ->
+                suppressAutoAcceptDialog = true
+                binding.switchAutoAcceptEnabled.isChecked = false
+                suppressAutoAcceptDialog = false
+                updateAutoAcceptAppsStatus()
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!checked[0] && !checked[1] && !checked[2]) {
+                    Toast.makeText(
+                        this,
+                        "Selecione ao menos 1 aplicativo (Uber, 99 ou InDrive).",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@setOnClickListener
+                }
+                suppressAutoAcceptDialog = true
+                binding.cbAutoAcceptUber.isChecked = checked[0]
+                binding.cbAutoAccept99.isChecked = checked[1]
+                binding.cbAutoAcceptInDrive.isChecked = checked[2]
+                binding.switchAutoAcceptEnabled.isChecked = true
+                suppressAutoAcceptDialog = false
+                updateAutoAcceptAppsStatus()
+                val updated = collectSettingsFromUi()
+                RideStorage.saveSettings(this, updated)
+                val chosen = buildList {
+                    if (checked[0]) add("Uber")
+                    if (checked[1]) add("99")
+                    if (checked[2]) add("InDrive")
+                }
+                Toast.makeText(
+                    this,
+                    "Aceite automático ATIVO em: ${chosen.joinToString(", ")}",
+                    Toast.LENGTH_LONG
+                ).show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun updateAutoAcceptAppsStatus() {
+        val chosen = buildList {
+            if (binding.cbAutoAcceptUber.isChecked) add("Uber")
+            if (binding.cbAutoAccept99.isChecked) add("99")
+            if (binding.cbAutoAcceptInDrive.isChecked) add("InDrive")
+        }
+        val enabled = binding.switchAutoAcceptEnabled.isChecked
+        binding.tvAutoAcceptAppsStatus.text = when {
+            chosen.isEmpty() -> "Nenhum app"
+            enabled -> "Ativo: ${chosen.joinToString(", ")}"
+            else -> chosen.joinToString(", ")
+        }
+        binding.tvAutoAcceptAppsStatus.setTextColor(
+            Color.parseColor(
+                when {
+                    chosen.isEmpty() -> "#FBBF24"
+                    enabled -> "#34D399"
+                    else -> "#94A3B8"
+                }
+            )
+        )
     }
 
     private fun updateHexToolbarUi() {
@@ -1192,6 +1302,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.spinnerPopupPosition.setSelection(posIdx)
 
+        suppressAutoAcceptDialog = true
         binding.switchAutoAcceptEnabled.isChecked = s.autoAcceptEnabled
         binding.etAutoAcceptMinKm.setText(formatCompactDecimal(s.autoAcceptMinPerKm))
         binding.etAutoAcceptMinHour.setText(formatCompactDecimal(s.autoAcceptMinPerHour))
@@ -1201,6 +1312,8 @@ class MainActivity : AppCompatActivity() {
         binding.cbAutoAcceptUber.isChecked = s.autoAcceptUber
         binding.cbAutoAccept99.isChecked = s.autoAccept99
         binding.cbAutoAcceptInDrive.isChecked = s.autoAcceptInDrive
+        suppressAutoAcceptDialog = false
+        updateAutoAcceptAppsStatus()
         val regionModeIdx = when (s.autoAcceptRegionMode) {
             "origin" -> 1
             "dest" -> 2
