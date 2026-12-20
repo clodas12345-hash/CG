@@ -1065,21 +1065,103 @@ class MainActivity : AppCompatActivity() {
             if (isChecked) {
                 showAutoAcceptAppsDialog()
             } else {
+                suppressAutoAcceptDialog = true
+                binding.switchClicadorAutoAccept.isChecked = false
+                suppressAutoAcceptDialog = false
                 updateAutoAcceptAppsStatus()
                 RideStorage.saveSettings(this, collectSettingsFromUi())
                 Toast.makeText(this, "Aceite automático desativado", Toast.LENGTH_SHORT).show()
             }
         }
 
-        val saveAppChoiceListener: (android.widget.CompoundButton, Boolean) -> Unit = { _, _ ->
-            if (!suppressAutoAcceptDialog) {
+        binding.switchClicadorAutoAccept.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
+            if (isChecked) {
+                showAutoAcceptAppsDialog()
+            } else {
+                suppressAutoAcceptDialog = true
+                binding.switchAutoAcceptEnabled.isChecked = false
+                suppressAutoAcceptDialog = false
                 updateAutoAcceptAppsStatus()
                 RideStorage.saveSettings(this, collectSettingsFromUi())
+                Toast.makeText(this, "Aceite automático desativado", Toast.LENGTH_SHORT).show()
             }
         }
-        binding.cbAutoAcceptUber.setOnCheckedChangeListener(saveAppChoiceListener)
-        binding.cbAutoAccept99.setOnCheckedChangeListener(saveAppChoiceListener)
-        binding.cbAutoAcceptInDrive.setOnCheckedChangeListener(saveAppChoiceListener)
+
+        val syncAppCheckboxes: (Boolean, Boolean, Boolean) -> Unit = { u, n, d ->
+            suppressAutoAcceptDialog = true
+            binding.cbAutoAcceptUber.isChecked = u
+            binding.cbAutoAccept99.isChecked = n
+            binding.cbAutoAcceptInDrive.isChecked = d
+            binding.cbClicadorAutoAcceptUber.isChecked = u
+            binding.cbClicadorAutoAccept99.isChecked = n
+            binding.cbClicadorAutoAcceptInDrive.isChecked = d
+            suppressAutoAcceptDialog = false
+            updateAutoAcceptAppsStatus()
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+
+        binding.cbAutoAcceptUber.setOnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                syncAppCheckboxes(
+                    binding.cbAutoAcceptUber.isChecked,
+                    binding.cbAutoAccept99.isChecked,
+                    binding.cbAutoAcceptInDrive.isChecked
+                )
+            }
+        }
+        binding.cbAutoAccept99.setOnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                syncAppCheckboxes(
+                    binding.cbAutoAcceptUber.isChecked,
+                    binding.cbAutoAccept99.isChecked,
+                    binding.cbAutoAcceptInDrive.isChecked
+                )
+            }
+        }
+        binding.cbAutoAcceptInDrive.setOnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                syncAppCheckboxes(
+                    binding.cbAutoAcceptUber.isChecked,
+                    binding.cbAutoAccept99.isChecked,
+                    binding.cbAutoAcceptInDrive.isChecked
+                )
+            }
+        }
+
+        binding.cbClicadorAutoAcceptUber.setOnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                syncAppCheckboxes(
+                    binding.cbClicadorAutoAcceptUber.isChecked,
+                    binding.cbClicadorAutoAccept99.isChecked,
+                    binding.cbClicadorAutoAcceptInDrive.isChecked
+                )
+            }
+        }
+        binding.cbClicadorAutoAccept99.setOnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                syncAppCheckboxes(
+                    binding.cbClicadorAutoAcceptUber.isChecked,
+                    binding.cbClicadorAutoAccept99.isChecked,
+                    binding.cbClicadorAutoAcceptInDrive.isChecked
+                )
+            }
+        }
+        binding.cbClicadorAutoAcceptInDrive.setOnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                syncAppCheckboxes(
+                    binding.cbClicadorAutoAcceptUber.isChecked,
+                    binding.cbClicadorAutoAccept99.isChecked,
+                    binding.cbClicadorAutoAcceptInDrive.isChecked
+                )
+            }
+        }
+
+        binding.btnClicadorOpenAutoAccept.setOnClickListener {
+            calorSubTab = "auto"
+            binding.navCalor.performClick()
+            updateSubTabUi()
+        }
 
         binding.btnSaveAutoAccept.setOnClickListener {
             val updated = collectSettingsFromUi()
@@ -1120,6 +1202,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancelar") { _, _ ->
                 suppressAutoAcceptDialog = true
                 binding.switchAutoAcceptEnabled.isChecked = false
+                binding.switchClicadorAutoAccept.isChecked = false
                 suppressAutoAcceptDialog = false
                 updateAutoAcceptAppsStatus()
                 RideStorage.saveSettings(this, collectSettingsFromUi())
@@ -1140,7 +1223,11 @@ class MainActivity : AppCompatActivity() {
                 binding.cbAutoAcceptUber.isChecked = checked[0]
                 binding.cbAutoAccept99.isChecked = checked[1]
                 binding.cbAutoAcceptInDrive.isChecked = checked[2]
+                binding.cbClicadorAutoAcceptUber.isChecked = checked[0]
+                binding.cbClicadorAutoAccept99.isChecked = checked[1]
+                binding.cbClicadorAutoAcceptInDrive.isChecked = checked[2]
                 binding.switchAutoAcceptEnabled.isChecked = true
+                binding.switchClicadorAutoAccept.isChecked = true
                 suppressAutoAcceptDialog = false
                 updateAutoAcceptAppsStatus()
                 val updated = collectSettingsFromUi()
@@ -1168,20 +1255,22 @@ class MainActivity : AppCompatActivity() {
             if (binding.cbAutoAcceptInDrive.isChecked) add("InDrive")
         }
         val enabled = binding.switchAutoAcceptEnabled.isChecked
-        binding.tvAutoAcceptAppsStatus.text = when {
+        val statusTxt = when {
             chosen.isEmpty() -> "Nenhum app"
             enabled -> "Ativo: ${chosen.joinToString(", ")}"
-            else -> chosen.joinToString(", ")
+            else -> "Pronto: ${chosen.joinToString(", ")}"
         }
-        binding.tvAutoAcceptAppsStatus.setTextColor(
-            Color.parseColor(
-                when {
-                    chosen.isEmpty() -> "#FBBF24"
-                    enabled -> "#34D399"
-                    else -> "#94A3B8"
-                }
-            )
+        val statusColor = Color.parseColor(
+            when {
+                chosen.isEmpty() -> "#FBBF24"
+                enabled -> "#34D399"
+                else -> "#94A3B8"
+            }
         )
+        binding.tvAutoAcceptAppsStatus.text = statusTxt
+        binding.tvAutoAcceptAppsStatus.setTextColor(statusColor)
+        binding.tvClicadorAutoAcceptAppsStatus.text = statusTxt
+        binding.tvClicadorAutoAcceptAppsStatus.setTextColor(statusColor)
     }
 
     private fun updateHexToolbarUi() {
@@ -1304,6 +1393,7 @@ class MainActivity : AppCompatActivity() {
 
         suppressAutoAcceptDialog = true
         binding.switchAutoAcceptEnabled.isChecked = s.autoAcceptEnabled
+        binding.switchClicadorAutoAccept.isChecked = s.autoAcceptEnabled
         binding.etAutoAcceptMinKm.setText(formatCompactDecimal(s.autoAcceptMinPerKm))
         binding.etAutoAcceptMinHour.setText(formatCompactDecimal(s.autoAcceptMinPerHour))
         binding.etAutoAcceptMinFare.setText(formatCompactDecimal(s.autoAcceptMinFare))
@@ -1312,6 +1402,9 @@ class MainActivity : AppCompatActivity() {
         binding.cbAutoAcceptUber.isChecked = s.autoAcceptUber
         binding.cbAutoAccept99.isChecked = s.autoAccept99
         binding.cbAutoAcceptInDrive.isChecked = s.autoAcceptInDrive
+        binding.cbClicadorAutoAcceptUber.isChecked = s.autoAcceptUber
+        binding.cbClicadorAutoAccept99.isChecked = s.autoAccept99
+        binding.cbClicadorAutoAcceptInDrive.isChecked = s.autoAcceptInDrive
         suppressAutoAcceptDialog = false
         updateAutoAcceptAppsStatus()
         val regionModeIdx = when (s.autoAcceptRegionMode) {

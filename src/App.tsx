@@ -195,6 +195,15 @@ export default function App() {
     }
   }, [settings]);
 
+  const handleAutoAcceptChange = useCallback((next: AutoAcceptConfig) => {
+    setAutoAcceptConfig(next);
+    try {
+      localStorage.setItem(STORAGE_AUTO_ACCEPT_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -790,6 +799,9 @@ export default function App() {
                   automation={automation}
                   onChangeAutomation={setAutomation}
                   onManualAction={dispatchGesture}
+                  autoAcceptConfig={autoAcceptConfig}
+                  onChangeAutoAccept={handleAutoAcceptChange}
+                  onOpenSpRegionsMap={() => setActiveTab('heatmap')}
                 />
               </div>
             ) : (
@@ -829,6 +841,9 @@ export default function App() {
                     automation={automation}
                     onChangeAutomation={setAutomation}
                     onManualAction={dispatchGesture}
+                    autoAcceptConfig={autoAcceptConfig}
+                    onChangeAutoAccept={handleAutoAcceptChange}
+                    onOpenSpRegionsMap={() => setActiveTab('heatmap')}
                   />
                 </div>
               </div>
@@ -904,14 +919,7 @@ export default function App() {
             records={history}
             onSeedSampleHistory={handleSeedSampleHistory}
             autoAcceptConfig={autoAcceptConfig}
-            onAutoAcceptChange={(next) => {
-              setAutoAcceptConfig(next);
-              try {
-                localStorage.setItem(STORAGE_AUTO_ACCEPT_KEY, JSON.stringify(next));
-              } catch {
-                // ignore storage quota errors
-              }
-            }}
+            onAutoAcceptChange={handleAutoAcceptChange}
           />
         )}
 

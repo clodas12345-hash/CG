@@ -1,10 +1,12 @@
-import { RotateCcw } from 'lucide-react';
-import type {
-  AutomationConfig,
-  AutomationMode,
-  DeviceLayoutMode,
-  DriverSettings,
-  SplitZoneId,
+import { MapPinned, RotateCcw, ShieldCheck } from 'lucide-react';
+import {
+  DEFAULT_AUTO_ACCEPT_CONFIG,
+  type AutoAcceptConfig,
+  type AutomationConfig,
+  type AutomationMode,
+  type DeviceLayoutMode,
+  type DriverSettings,
+  type SplitZoneId,
 } from '../types/ride';
 import { DEFAULT_DRIVER_SETTINGS } from '../utils/rideCalculator';
 
@@ -15,6 +17,9 @@ interface AutomationSettingsPanelProps {
   automation: AutomationConfig;
   onChangeAutomation: (next: AutomationConfig) => void;
   onManualAction: (mode: 'tap' | 'swipe_down') => void;
+  autoAcceptConfig?: AutoAcceptConfig;
+  onChangeAutoAccept?: (next: AutoAcceptConfig) => void;
+  onOpenSpRegionsMap?: () => void;
 }
 
 export function AutomationSettingsPanel({
@@ -24,6 +29,9 @@ export function AutomationSettingsPanel({
   automation,
   onChangeAutomation,
   onManualAction,
+  autoAcceptConfig = DEFAULT_AUTO_ACCEPT_CONFIG,
+  onChangeAutoAccept,
+  onOpenSpRegionsMap,
 }: AutomationSettingsPanelProps) {
 
   const updateFuelCost = (fuelPrice: number, kmPerL: number, maint: number) => {
@@ -38,8 +46,115 @@ export function AutomationSettingsPanel({
     });
   };
 
+  const chosenAutoAcceptApps = (['Uber', '99', 'InDrive'] as const).filter(
+    (app) => autoAcceptConfig.apps[app]
+  );
+
   return (
     <div className="space-y-6">
+      {/* Quick Auto-Accept (Uber, 99, InDrive) Checkboxes Card */}
+      <section className="rounded-2xl border border-emerald-500/40 dark:border-emerald-500/30 bg-white dark:bg-slate-900 p-5 space-y-3.5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                autoAcceptConfig.enabled
+                  ? 'bg-emerald-500/20 text-emerald-500'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+              }`}
+            >
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                Aceite Automático (Uber · 99 · InDrive)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Marque os aplicativos abaixo que podem aceitar corridas automaticamente dentro das suas metas e regiões.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onChangeAutoAccept?.({
+                ...autoAcceptConfig,
+                enabled: !autoAcceptConfig.enabled,
+              })
+            }
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
+              autoAcceptConfig.enabled
+                ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                : 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            {autoAcceptConfig.enabled ? 'Aceite Ativo ✓' : 'Ativar Aceite'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {(['Uber', '99', 'InDrive'] as const).map((app) => {
+            const checked = autoAcceptConfig.apps[app];
+            return (
+              <label
+                key={app}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold cursor-pointer select-none transition-colors ${
+                  checked
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) =>
+                    onChangeAutoAccept?.({
+                      ...autoAcceptConfig,
+                      apps: {
+                        ...autoAcceptConfig.apps,
+                        [app]: e.target.checked,
+                      },
+                    })
+                  }
+                  className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                />
+                <span>{app}</span>
+              </label>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+          <span
+            className={`font-mono font-semibold ${
+              chosenAutoAcceptApps.length === 0
+                ? 'text-amber-600 dark:text-amber-400'
+                : autoAcceptConfig.enabled
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {chosenAutoAcceptApps.length === 0
+              ? 'Nenhum app selecionado'
+              : autoAcceptConfig.enabled
+                ? `Ativo: ${chosenAutoAcceptApps.join(', ')}`
+                : `Pronto: ${chosenAutoAcceptApps.join(', ')}`}
+          </span>
+
+          {onOpenSpRegionsMap && (
+            <button
+              type="button"
+              onClick={onOpenSpRegionsMap}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 font-semibold transition-colors"
+            >
+              <MapPinned className="w-3.5 h-3.5" />
+              Metas e Mapa SP
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* Automation & Auto-Clicker Section */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex items-center justify-between gap-4">

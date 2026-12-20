@@ -793,6 +793,133 @@
                 android:orientation="vertical"
                 android:paddingBottom="16dp">
 
+                <!-- Quick Card: Aceite Automático + Checkboxes Uber / 99 / InDrive logo no topo da aba Clicador -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Aceite Automático (Uber · 99 · InDrive)"
+                                android:textColor="#FFFFFF"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Tique os aplicativos que podem aceitar corridas automaticamente:"
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <androidx.appcompat.widget.SwitchCompat
+                            android:id="@+id/switchClicadorAutoAccept"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_dark_input"
+                        android:orientation="vertical"
+                        android:padding="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <CheckBox
+                                android:id="@+id/cbClicadorAutoAcceptUber"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="Uber"
+                                android:textColor="#E2E8F0"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <CheckBox
+                                android:id="@+id/cbClicadorAutoAccept99"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="99"
+                                android:textColor="#E2E8F0"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <CheckBox
+                                android:id="@+id/cbClicadorAutoAcceptInDrive"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="InDrive"
+                                android:textColor="#E2E8F0"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvClicadorAutoAcceptAppsStatus"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:fontFamily="monospace"
+                                android:text="Pronto: Uber, 99, InDrive"
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnClicadorOpenAutoAccept"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:backgroundTint="#1E293B"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="Metas e Mapa SP"
+                                android:textAllCaps="false"
+                                android:textColor="#6EE7B7"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -1802,210 +1929,10 @@
                     android:orientation="vertical"
                     android:visibility="gone">
 
+                    <!-- Auto-Accept Rules Card (logo no topo para ticar Uber/99/InDrive sem precisar rolar o mapa) -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_dark_card"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="Mapa Hexagonal de São Paulo"
-                            android:textColor="#FFFFFF"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="No modo Auto (Zoom), afaste o zoom para marcar regiões inteiras (ex.: Serra) ou aproxime até 500 m² exatos."
-                            android:textColor="#94A3B8"
-                            android:textSize="11.5sp" />
-
-                        <!-- Scale Mode: Auto (Zoom) | Macro 6km | Bairro 500m | Micro 500m² -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnHexModeAuto"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_weight="1.15"
-                                android:backgroundTint="#059669"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="4dp"
-                                android:text="Auto (Zoom)"
-                                android:textAllCaps="false"
-                                android:textColor="#FFFFFF"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnHexModeMacro"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_marginStart="4dp"
-                                android:layout_weight="1"
-                                android:backgroundTint="#1E293B"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="4dp"
-                                android:text="Macro 6 km"
-                                android:textAllCaps="false"
-                                android:textColor="#CBD5E1"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnHexMode500m"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_marginStart="4dp"
-                                android:layout_weight="1"
-                                android:backgroundTint="#1E293B"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="4dp"
-                                android:text="Bairro 500 m"
-                                android:textAllCaps="false"
-                                android:textColor="#CBD5E1"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnHexMode500m2"
-                                android:layout_width="0dp"
-                                android:layout_height="34dp"
-                                android:layout_marginStart="4dp"
-                                android:layout_weight="1"
-                                android:backgroundTint="#1E293B"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="4dp"
-                                android:text="Micro 500 m²"
-                                android:textAllCaps="false"
-                                android:textColor="#CBD5E1"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <!-- Brush + Clear -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnHexBrush0"
-                                android:layout_width="0dp"
-                                android:layout_height="32dp"
-                                android:layout_weight="1"
-                                android:backgroundTint="#059669"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="6dp"
-                                android:text="1 hex"
-                                android:textAllCaps="false"
-                                android:textColor="#FFFFFF"
-                                android:textSize="11sp" />
-
-                            <Button
-                                android:id="@+id/btnHexBrush1"
-                                android:layout_width="0dp"
-                                android:layout_height="32dp"
-                                android:layout_marginStart="4dp"
-                                android:layout_weight="1"
-                                android:backgroundTint="#1E293B"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="6dp"
-                                android:text="7 hex"
-                                android:textAllCaps="false"
-                                android:textColor="#CBD5E1"
-                                android:textSize="11sp" />
-
-                            <Button
-                                android:id="@+id/btnHexBrush2"
-                                android:layout_width="0dp"
-                                android:layout_height="32dp"
-                                android:layout_marginStart="4dp"
-                                android:layout_weight="1"
-                                android:backgroundTint="#1E293B"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="6dp"
-                                android:text="19 hex"
-                                android:textAllCaps="false"
-                                android:textColor="#CBD5E1"
-                                android:textSize="11sp" />
-
-                            <Button
-                                android:id="@+id/btnHexPaintMode"
-                                android:layout_width="wrap_content"
-                                android:layout_height="32dp"
-                                android:layout_marginStart="6dp"
-                                android:backgroundTint="#047857"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="10dp"
-                                android:text="+ Marcar"
-                                android:textAllCaps="false"
-                                android:textColor="#FFFFFF"
-                                android:textSize="10.5sp" />
-
-                            <Button
-                                android:id="@+id/btnHexClearAll"
-                                android:layout_width="wrap_content"
-                                android:layout_height="32dp"
-                                android:layout_marginStart="4dp"
-                                android:backgroundTint="#7F1D1D"
-                                android:minWidth="0dp"
-                                android:paddingHorizontal="10dp"
-                                android:text="Limpar"
-                                android:textAllCaps="false"
-                                android:textColor="#FEE2E2"
-                                android:textSize="10.5sp" />
-                        </LinearLayout>
-
-                        <!-- Quick Neighborhood Jump Chips -->
-                        <HorizontalScrollView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:overScrollMode="never"
-                            android:scrollbars="none">
-
-                            <LinearLayout
-                                android:id="@+id/llSpNeighborhoodChips"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:orientation="horizontal" />
-                        </HorizontalScrollView>
-
-                        <com.rotalucro.app.SpHexPickerMapView
-                            android:id="@+id/spHexPickerMapView"
-                            android:layout_width="match_parent"
-                            android:layout_height="340dp"
-                            android:layout_marginTop="8dp" />
-
-                        <TextView
-                            android:id="@+id/tvPreferredHexCount"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:fontFamily="monospace"
-                            android:text="0 hexágonos selecionados"
-                            android:textColor="#34D399"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <!-- Auto-Accept Rules Card -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
                         android:background="@drawable/bg_dark_card"
                         android:orientation="vertical"
                         android:padding="14dp">
@@ -2277,6 +2204,207 @@
                             android:textAllCaps="false"
                             android:textColor="#FFFFFF"
                             android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- Mapa Hexagonal de São Paulo -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_dark_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Mapa Hexagonal de São Paulo"
+                            android:textColor="#FFFFFF"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="No modo Auto (Zoom), afaste o zoom para marcar regiões inteiras (ex.: Serra) ou aproxime até 500 m² exatos."
+                            android:textColor="#94A3B8"
+                            android:textSize="11.5sp" />
+
+                        <!-- Scale Mode: Auto (Zoom) | Macro 6km | Bairro 500m | Micro 500m² -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnHexModeAuto"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1.15"
+                                android:backgroundTint="#059669"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Auto (Zoom)"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnHexModeMacro"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Macro 6 km"
+                                android:textAllCaps="false"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnHexMode500m"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Bairro 500 m"
+                                android:textAllCaps="false"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnHexMode500m2"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
+                                android:text="Micro 500 m²"
+                                android:textAllCaps="false"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <!-- Brush + Clear -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnHexBrush0"
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#059669"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="6dp"
+                                android:text="1 hex"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnHexBrush1"
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="6dp"
+                                android:text="7 hex"
+                                android:textAllCaps="false"
+                                android:textColor="#CBD5E1"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnHexBrush2"
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="6dp"
+                                android:text="19 hex"
+                                android:textAllCaps="false"
+                                android:textColor="#CBD5E1"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnHexPaintMode"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="6dp"
+                                android:backgroundTint="#047857"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="+ Marcar"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10.5sp" />
+
+                            <Button
+                                android:id="@+id/btnHexClearAll"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="4dp"
+                                android:backgroundTint="#7F1D1D"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="Limpar"
+                                android:textAllCaps="false"
+                                android:textColor="#FEE2E2"
+                                android:textSize="10.5sp" />
+                        </LinearLayout>
+
+                        <!-- Quick Neighborhood Jump Chips -->
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:overScrollMode="never"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/llSpNeighborhoodChips"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+
+                        <com.rotalucro.app.SpHexPickerMapView
+                            android:id="@+id/spHexPickerMapView"
+                            android:layout_width="match_parent"
+                            android:layout_height="340dp"
+                            android:layout_marginTop="8dp" />
+
+                        <TextView
+                            android:id="@+id/tvPreferredHexCount"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:fontFamily="monospace"
+                            android:text="0 hexágonos selecionados"
+                            android:textColor="#34D399"
+                            android:textSize="11.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
                 </LinearLayout>

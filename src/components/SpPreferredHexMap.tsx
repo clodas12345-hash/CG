@@ -318,6 +318,298 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
 
   return (
     <div className="space-y-5">
+      {/* Auto-Accept Criteria Panel (shown FIRST at the top without scrolling) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                config.enabled
+                  ? 'bg-emerald-500/20 text-emerald-500'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+              }`}
+            >
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                Aceite Automático Inteligente
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                No app Android, aceita automaticamente corridas verdes que atingirem suas metas quando você estiver <strong>dentro da região</strong> ou <strong>fora, indo para ela</strong>.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (config.enabled) {
+                setShowAppPicker(false);
+                onChange({ ...config, enabled: false });
+              } else {
+                setDraftApps(config.apps);
+                setShowAppPicker(true);
+              }
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              config.enabled
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-emerald-600 hover:text-white'
+            }`}
+          >
+            {config.enabled ? 'Ativo ✓' : 'Ativar Aceite Auto'}
+          </button>
+        </div>
+
+        {/* Seletor de aplicativos dentro do clique do Aceite Automático */}
+        {showAppPicker && !config.enabled && (
+          <div className="rounded-xl border border-emerald-500/60 bg-emerald-500/10 p-3.5 space-y-3">
+            <div>
+              <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                Em quais aplicativos aceitar automaticamente?
+              </p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                Escolha Uber, 99 e/ou InDrive antes de ativar o aceite automático com seus parâmetros.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(['Uber', '99', 'InDrive'] as const).map((app) => {
+                const active = draftApps[app];
+                return (
+                  <label
+                    key={app}
+                    className={`flex items-center justify-center gap-2 py-2 px-2 rounded-lg border text-xs font-bold cursor-pointer select-none transition-colors ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-600 text-white shadow-sm'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={() =>
+                        setDraftApps((prev) => ({ ...prev, [app]: !prev[app] }))
+                      }
+                      className="w-4 h-4 rounded accent-emerald-700 cursor-pointer"
+                    />
+                    <span>{app}</span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAppPicker(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!draftApps.Uber && !draftApps['99'] && !draftApps.InDrive}
+                onClick={() => {
+                  onChange({ ...config, enabled: true, apps: draftApps });
+                  setShowAppPicker(false);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold text-white"
+              >
+                Confirmar e Ativar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Caixas de seleção (checkboxes) visíveis para Uber, 99 e InDrive */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              Marque os apps com aceite automático:
+            </span>
+            <span
+              className={`font-mono text-[11px] font-semibold ${
+                !config.apps.Uber && !config.apps['99'] && !config.apps.InDrive
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : config.enabled
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {(() => {
+                const chosen = (['Uber', '99', 'InDrive'] as const).filter(
+                  (a) => config.apps[a]
+                );
+                if (chosen.length === 0) return 'Nenhum app selecionado';
+                return config.enabled
+                  ? `Ativo: ${chosen.join(', ')}`
+                  : `Pronto: ${chosen.join(', ')}`;
+              })()}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {(['Uber', '99', 'InDrive'] as const).map((app) => {
+              const active = config.apps[app];
+              return (
+                <label
+                  key={app}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg border text-xs font-bold cursor-pointer select-none transition-colors ${
+                    active
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    onChange={(e) =>
+                      onChange({
+                        ...config,
+                        apps: { ...config.apps, [app]: e.target.checked },
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                  />
+                  <span>{app}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <label className="space-y-1">
+            <span className="text-slate-600 dark:text-slate-400 font-medium">
+              Mín. R$/km
+            </span>
+            <input
+              type="number"
+              step="0.1"
+              min="0.5"
+              value={config.minPerKm}
+              onChange={(e) =>
+                onChange({
+                  ...config,
+                  minPerKm: Math.max(0.5, Number(e.target.value) || 0.5),
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-600 dark:text-slate-400 font-medium">
+              Mín. R$/hora
+            </span>
+            <input
+              type="number"
+              step="1"
+              min="10"
+              value={config.minPerHour}
+              onChange={(e) =>
+                onChange({
+                  ...config,
+                  minPerHour: Math.max(10, Number(e.target.value) || 10),
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-600 dark:text-slate-400 font-medium">
+              Valor mín. (R$)
+            </span>
+            <input
+              type="number"
+              step="1"
+              min="3"
+              value={config.minFareBRL}
+              onChange={(e) =>
+                onChange({
+                  ...config,
+                  minFareBRL: Math.max(3, Number(e.target.value) || 3),
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-600 dark:text-slate-400 font-medium">
+              Nota mín. (★)
+            </span>
+            <input
+              type="number"
+              step="0.05"
+              min="3"
+              max="5"
+              value={config.minRating}
+              onChange={(e) =>
+                onChange({
+                  ...config,
+                  minRating: Math.min(5, Math.max(3, Number(e.target.value) || 3)),
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-200 dark:border-slate-800 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.requireRegion}
+                onChange={(e) =>
+                  onChange({ ...config, requireRegion: e.target.checked })
+                }
+                className="rounded border-slate-400 text-emerald-600"
+              />
+              Exigir região preferida
+            </label>
+
+            {config.requireRegion && (
+              <div className="inline-flex flex-wrap gap-1 ml-1">
+                {REGION_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onChange({ ...config, regionMode: m.id })}
+                    className={`px-2.5 py-1 rounded-lg border font-medium ${
+                      config.regionMode === m.id
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {config.enabled && !config.apps.Uber && !config.apps['99'] && !config.apps.InDrive && (
+          <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              Selecione ao menos um aplicativo (Uber, 99 ou InDrive) acima para o aceite automático funcionar.
+            </span>
+          </div>
+        )}
+
+        {config.enabled && config.requireRegion && summary.positive === 0 && (
+          <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              Marque pelo menos 1 hexágono macro ou micro no mapa abaixo. Por segurança, o aceite automático não dispara sem nenhuma região selecionada.
+            </span>
+          </div>
+        )}
+      </section>
+
       {/* Interactive São Paulo Hexagonal Map Card */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -494,291 +786,6 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
             </div>
           )}
         </div>
-      </section>
-
-      {/* Auto-Accept Criteria Panel */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                config.enabled
-                  ? 'bg-emerald-500/20 text-emerald-500'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-              }`}
-            >
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                Aceite Automático Inteligente
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                No app Android, aceita automaticamente corridas verdes que atingirem suas metas quando você estiver <strong>dentro da região</strong> ou <strong>fora, indo para ela</strong>.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (config.enabled) {
-                setShowAppPicker(false);
-                onChange({ ...config, enabled: false });
-              } else {
-                setDraftApps(config.apps);
-                setShowAppPicker(true);
-              }
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-              config.enabled
-                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-emerald-600 hover:text-white'
-            }`}
-          >
-            {config.enabled ? 'Ativo ✓' : 'Ativar Aceite Auto'}
-          </button>
-        </div>
-
-        {/* Seletor de aplicativos dentro do clique do Aceite Automático */}
-        {showAppPicker && !config.enabled && (
-          <div className="rounded-xl border border-emerald-500/60 bg-emerald-500/10 p-3.5 space-y-3">
-            <div>
-              <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                Em quais aplicativos aceitar automaticamente?
-              </p>
-              <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                Escolha Uber, 99 e/ou InDrive antes de ativar o aceite automático com seus parâmetros.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {(['Uber', '99', 'InDrive'] as const).map((app) => {
-                const active = draftApps[app];
-                return (
-                  <button
-                    key={app}
-                    type="button"
-                    onClick={() =>
-                      setDraftApps((prev) => ({ ...prev, [app]: !prev[app] }))
-                    }
-                    className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors ${
-                      active
-                        ? 'border-emerald-500 bg-emerald-600 text-white shadow-sm'
-                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {active ? `✓ ${app}` : app}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowAppPicker(false)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={!draftApps.Uber && !draftApps['99'] && !draftApps.InDrive}
-                onClick={() => {
-                  onChange({ ...config, enabled: true, apps: draftApps });
-                  setShowAppPicker(false);
-                }}
-                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold text-white"
-              >
-                Confirmar e Ativar
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Chips rápidos dos aplicativos permitidos diretamente no bloco do Aceite Automático */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-700 dark:text-slate-200">
-              Aplicativos com aceite automático:
-            </span>
-            <span
-              className={`font-mono text-[11px] font-semibold ${
-                !config.apps.Uber && !config.apps['99'] && !config.apps.InDrive
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : config.enabled
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {(() => {
-                const chosen = (['Uber', '99', 'InDrive'] as const).filter(
-                  (a) => config.apps[a]
-                );
-                if (chosen.length === 0) return 'Nenhum app selecionado';
-                return config.enabled
-                  ? `Ativo: ${chosen.join(', ')}`
-                  : `Pronto: ${chosen.join(', ')}`;
-              })()}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            {(['Uber', '99', 'InDrive'] as const).map((app) => {
-              const active = config.apps[app];
-              return (
-                <button
-                  key={app}
-                  type="button"
-                  onClick={() =>
-                    onChange({
-                      ...config,
-                      apps: { ...config.apps, [app]: !config.apps[app] },
-                    })
-                  }
-                  className={`py-2 px-2 rounded-lg border text-xs font-bold transition-colors ${
-                    active
-                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {active ? `✓ ${app}` : app}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <label className="space-y-1">
-            <span className="text-slate-600 dark:text-slate-400 font-medium">
-              Mín. R$/km
-            </span>
-            <input
-              type="number"
-              step="0.1"
-              min="0.5"
-              value={config.minPerKm}
-              onChange={(e) =>
-                onChange({
-                  ...config,
-                  minPerKm: Math.max(0.5, Number(e.target.value) || 0.5),
-                })
-              }
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-slate-600 dark:text-slate-400 font-medium">
-              Mín. R$/hora
-            </span>
-            <input
-              type="number"
-              step="1"
-              min="10"
-              value={config.minPerHour}
-              onChange={(e) =>
-                onChange({
-                  ...config,
-                  minPerHour: Math.max(10, Number(e.target.value) || 10),
-                })
-              }
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-slate-600 dark:text-slate-400 font-medium">
-              Valor mín. (R$)
-            </span>
-            <input
-              type="number"
-              step="1"
-              min="3"
-              value={config.minFareBRL}
-              onChange={(e) =>
-                onChange({
-                  ...config,
-                  minFareBRL: Math.max(3, Number(e.target.value) || 3),
-                })
-              }
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-slate-600 dark:text-slate-400 font-medium">
-              Nota mín. (★)
-            </span>
-            <input
-              type="number"
-              step="0.05"
-              min="3"
-              max="5"
-              value={config.minRating}
-              onChange={(e) =>
-                onChange({
-                  ...config,
-                  minRating: Math.min(5, Math.max(3, Number(e.target.value) || 3)),
-                })
-              }
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-slate-900 dark:text-white"
-            />
-          </label>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-200 dark:border-slate-800 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.requireRegion}
-                onChange={(e) =>
-                  onChange({ ...config, requireRegion: e.target.checked })
-                }
-                className="rounded border-slate-400 text-emerald-600"
-              />
-              Exigir região preferida
-            </label>
-
-            {config.requireRegion && (
-              <div className="inline-flex flex-wrap gap-1 ml-1">
-                {REGION_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => onChange({ ...config, regionMode: m.id })}
-                    className={`px-2.5 py-1 rounded-lg border font-medium ${
-                      config.regionMode === m.id
-                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-        </div>
-
-        {config.enabled && !config.apps.Uber && !config.apps['99'] && !config.apps.InDrive && (
-          <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>
-              Selecione ao menos um aplicativo (Uber, 99 ou InDrive) acima para o aceite automático funcionar.
-            </span>
-          </div>
-        )}
-
-        {config.enabled && config.requireRegion && summary.positive === 0 && (
-          <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>
-              Marque pelo menos 1 hexágono macro ou micro no mapa acima. Por segurança, o aceite automático não dispara sem nenhuma região selecionada.
-            </span>
-          </div>
-        )}
       </section>
     </div>
   );
