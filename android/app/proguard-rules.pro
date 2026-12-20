@@ -1,2 +1,2 @@
-# Proguard rules for Giro Certo
+# Proguard rules for CLICK CERTO
 -keep class com.rotalucro.app.** { *; }

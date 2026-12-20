@@ -21,6 +21,35 @@ enum class ClickerMode {
     ALTERNATE
 }
 
+enum class ClickerStepType {
+    TAP,
+    SWIPE
+}
+
+data class ClickerStep(
+    val id: Int,
+    val type: ClickerStepType,
+    val startXRatio: Float,
+    val startYRatio: Float,
+    val endXRatio: Float = startXRatio,
+    val endYRatio: Float = (startYRatio + 0.36f).coerceAtMost(0.88f),
+    val delayMs: Long = 300L,
+    val durationMs: Long = 450L
+)
+
+fun defaultClickerSteps(): List<ClickerStep> = listOf(
+    ClickerStep(
+        id = 1,
+        type = ClickerStepType.SWIPE,
+        startXRatio = 0.46f,
+        startYRatio = 0.14f,
+        endXRatio = 0.46f,
+        endYRatio = 0.54f,
+        delayMs = 300L,
+        durationMs = 450L
+    )
+)
+
 enum class PopupPosition {
     LEFT,
     CENTER,
@@ -49,7 +78,14 @@ data class DriverSettings(
     val readUberEnabled: Boolean = true,
     val read99Enabled: Boolean = true,
     val readInDriveEnabled: Boolean = true,
-    val evaluateOn: String = "gross" // "gross" | "net"
+    val evaluateOn: String = "gross", // "gross" | "net"
+    val clickerSteps: List<ClickerStep> = defaultClickerSteps(),
+    val clickerTapDurationMs: Long = 60L,
+    val clickerSwipeDurationMs: Long = 450L,
+    val clickerStepDelayMs: Long = 300L,
+    val clickerLoopDelayMs: Long = 2000L,
+    val clickerStopMode: String = "infinite", // "infinite" | "cycles"
+    val clickerMaxCycles: Int = 50
 ) {
     companion object {
         const val PACKAGE_UBER = "com.ubercab.driver"
@@ -306,11 +342,48 @@ object RideStorage {
                 readInDriveEnabled = json.optBoolean("readInDriveEnabled", true),
                 evaluateOn = json.optString("evaluateOn", "gross").let {
                     if (it == "net") "net" else "gross"
-                }
+                },
+                clickerSteps = parseClickerSteps(json.optJSONArray("clickerSteps")),
+                clickerTapDurationMs = json.optLong("clickerTapDurationMs", 60L).coerceIn(20L, 1000L),
+                clickerSwipeDurationMs = json.optLong("clickerSwipeDurationMs", 450L).coerceIn(100L, 3000L),
+                clickerStepDelayMs = json.optLong("clickerStepDelayMs", 300L).coerceIn(50L, 10_000L),
+                clickerLoopDelayMs = json.optLong("clickerLoopDelayMs", 2000L).coerceIn(200L, 30_000L),
+                clickerStopMode = if (json.optString("clickerStopMode", "infinite") == "cycles") "cycles" else "infinite",
+                clickerMaxCycles = json.optInt("clickerMaxCycles", 50).coerceIn(1, 9999)
             )
         } catch (_: Exception) {
             DriverSettings()
         }
+    }
+
+    private fun parseClickerSteps(arr: JSONArray?): List<ClickerStep> {
+        if (arr == null || arr.length() == 0) return defaultClickerSteps()
+        val list = mutableListOf<ClickerStep>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val type = try {
+                ClickerStepType.valueOf(obj.optString("type", ClickerStepType.SWIPE.name))
+            } catch (_: Exception) {
+                ClickerStepType.SWIPE
+            }
+            val startX = obj.optDouble("startXRatio", 0.46).toFloat().coerceIn(0.05f, 0.95f)
+            val startY = obj.optDouble("startYRatio", 0.14).toFloat().coerceIn(0.08f, 0.90f)
+            val endX = obj.optDouble("endXRatio", startX.toDouble()).toFloat().coerceIn(0.05f, 0.95f)
+            val endY = obj.optDouble("endYRatio", 0.54).toFloat().coerceIn(0.08f, 0.92f)
+            list.add(
+                ClickerStep(
+                    id = obj.optInt("id", i + 1),
+                    type = type,
+                    startXRatio = startX,
+                    startYRatio = startY,
+                    endXRatio = endX,
+                    endYRatio = endY,
+                    delayMs = obj.optLong("delayMs", 300L).coerceIn(50L, 10_000L),
+                    durationMs = obj.optLong("durationMs", if (type == ClickerStepType.TAP) 60L else 450L).coerceIn(20L, 3000L)
+                )
+            )
+        }
+        return if (list.isEmpty()) defaultClickerSteps() else list
     }
 
     fun saveSettings(context: Context, settings: DriverSettings) {
@@ -337,6 +410,28 @@ object RideStorage {
             put("read99Enabled", settings.read99Enabled)
             put("readInDriveEnabled", settings.readInDriveEnabled)
             put("evaluateOn", if (settings.evaluateOn == "net") "net" else "gross")
+            put("clickerTapDurationMs", settings.clickerTapDurationMs.coerceIn(20L, 1000L))
+            put("clickerSwipeDurationMs", settings.clickerSwipeDurationMs.coerceIn(100L, 3000L))
+            put("clickerStepDelayMs", settings.clickerStepDelayMs.coerceIn(50L, 10_000L))
+            put("clickerLoopDelayMs", settings.clickerLoopDelayMs.coerceIn(200L, 30_000L))
+            put("clickerStopMode", if (settings.clickerStopMode == "cycles") "cycles" else "infinite")
+            put("clickerMaxCycles", settings.clickerMaxCycles.coerceIn(1, 9999))
+            val stepsArr = JSONArray()
+            for (step in settings.clickerSteps) {
+                stepsArr.put(
+                    JSONObject().apply {
+                        put("id", step.id)
+                        put("type", step.type.name)
+                        put("startXRatio", step.startXRatio.toDouble())
+                        put("startYRatio", step.startYRatio.toDouble())
+                        put("endXRatio", step.endXRatio.toDouble())
+                        put("endYRatio", step.endYRatio.toDouble())
+                        put("delayMs", step.delayMs)
+                        put("durationMs", step.durationMs)
+                    }
+                )
+            }
+            put("clickerSteps", stepsArr)
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()

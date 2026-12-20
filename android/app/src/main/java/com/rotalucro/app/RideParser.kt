@@ -250,6 +250,36 @@ object RideParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val OFFER_BUTTON_CONTAINS_REGEX = Regex(
+        "\\b(?:tenho\\s+interesse|aceitar|corresponder|selecionar|ofertar|enviar\\s+oferta|match)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val OFFER_BUTTON_FALSE_POSITIVE_REGEX = Regex(
+        "\\b(?:n[ãa]o\\s+aceitar|termos|pol[íi]tica|privacidade|cancelar\\s+viagem|cancelar\\s+corrida|cookie)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val IN_TRIP_BLOCK_KEYWORDS = listOf(
+        "cancelar viagem",
+        "cancelar corrida",
+        "iniciar viagem",
+        "iniciar corrida",
+        "finalizar viagem",
+        "concluir viagem",
+        "aguardando passageiro",
+        "cheguei ao local",
+        "cheguei no local"
+    )
+
+    private fun isOfferButtonText(raw: String?): Boolean {
+        val text = raw?.trim() ?: return false
+        if (text.isEmpty() || text.length > 72) return false
+        if (OFFER_BUTTON_REGEX.matches(text)) return true
+        return OFFER_BUTTON_CONTAINS_REGEX.containsMatchIn(text) &&
+            !OFFER_BUTTON_FALSE_POSITIVE_REGEX.containsMatchIn(text)
+    }
+
     private val FARE_SKIP_LINE_CONTAINS = listOf(
         "/km",
         "/hr",
@@ -321,7 +351,7 @@ object RideParser {
     }
 
     fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0) {
-        if (node == null || depth > 45 || out.size > 400) return
+        if (node == null || depth > 90 || out.size > 1500) return
         val txt = node.text?.toString()?.let { normalizeSpaces(it) }
         val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
         if (!txt.isNullOrEmpty()) {
@@ -342,24 +372,47 @@ object RideParser {
         out: MutableList<AccessibilityNodeInfo>,
         depth: Int = 0
     ) {
-        if (node == null || depth > 35 || out.size >= 8) return
+        if (node == null || depth > 80 || out.size >= 10) return
         val txt = node.text?.toString()?.let { normalizeSpaces(it) }
         val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
-        if ((!txt.isNullOrEmpty() && OFFER_BUTTON_REGEX.matches(txt)) ||
-            (!desc.isNullOrEmpty() && OFFER_BUTTON_REGEX.matches(desc))
-        ) {
+        if (isOfferButtonText(txt) || isOfferButtonText(desc)) {
             out.add(node)
         }
         val count = try { node.childCount } catch (_: Exception) { 0 }
-        for (i in 0 until count) {
+        // Percorre de trás para frente: bottom sheets / Radar / cards flutuantes ficam no fim da árvore (acima do mapa)
+        for (i in count - 1 downTo 0) {
             val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
             findOfferButtonNodes(child, out, depth + 1)
         }
     }
 
+    private fun hasStrongOfferHint(joinedLower: String, pairsCount: Int): Boolean {
+        if (IN_TRIP_BLOCK_KEYWORDS.any { joinedLower.contains(it) }) return false
+        if (pairsCount >= 2 && (
+                joinedLower.contains("est. de") ||
+                    joinedLower.contains("radar de viagens") ||
+                    joinedLower.contains("tenho interesse") ||
+                    joinedLower.contains("exclusivo") ||
+                    joinedLower.contains("priority") ||
+                    joinedLower.contains("prioritário") ||
+                    joinedLower.contains("prioritario") ||
+                    joinedLower.contains("uberx") ||
+                    joinedLower.contains("uber x") ||
+                    joinedLower.contains("comfort") ||
+                    joinedLower.contains("99pop") ||
+                    joinedLower.contains("verificado") ||
+                    joinedLower.contains("solicitações") ||
+                    joinedLower.contains("solicitacoes")
+                )
+        ) {
+            return true
+        }
+        return false
+    }
+
     /**
      * Isola APENAS o cartaz da oferta de corrida (container que possui o botão
-     * Aceitar/Corresponder/Selecionar/Recusar/Ofertar + valor R$ + pares de tempo/km).
+     * Aceitar/Corresponder/Selecionar/Recusar/Ofertar/Tenho interesse + valor R$ + pares de tempo/km).
      * Assim ignora ganhos do dia, bolhas dinâmicas (+R$) e outros valores no mapa de fundo.
      */
     fun extractOfferCardLines(root: AccessibilityNodeInfo?, packageName: String): List<String> {
@@ -374,8 +427,8 @@ object RideParser {
         for (btn in buttonNodes) {
             var current: AccessibilityNodeInfo? = btn
             var levels = 0
-            while (current != null && levels < 18) {
-                val candidateLines = ArrayList<String>(40)
+            while (current != null && levels < 36) {
+                val candidateLines = ArrayList<String>(48)
                 collectNodes(current, candidateLines)
                 if (candidateLines.size >= 4) {
                     val fares = extractMainFareOccurrences(candidateLines)
@@ -395,20 +448,20 @@ object RideParser {
             return singlePairFallback
         }
 
-        // Fallback seguro no root quando o botão estiver em container irmão ou Compose profundo
-        val allLines = ArrayList<String>(80)
+        // Fallback seguro no root quando o botão estiver em container irmão, Compose profundo ou view customizada
+        val allLines = ArrayList<String>(120)
         collectNodes(root, allLines)
         if (allLines.isEmpty()) return emptyList()
 
         val joined = allLines.joinToString(" ").lowercase()
-        val hasOfferBtnInAll = allLines.any { OFFER_BUTTON_REGEX.matches(it.trim()) }
+        val hasOfferBtnInAll = allLines.any { isOfferButtonText(it) }
         val is99List = (DriverSettings.is99Package(packageName) || packageName.lowercase().contains("99")) &&
             (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
 
-        if (hasOfferBtnInAll || is99List) {
-            val fares = extractMainFareOccurrences(allLines)
-            val pairs = extractTimeDistancePairs(allLines)
-            if (fares.isNotEmpty() && pairs.isNotEmpty()) {
+        val fares = extractMainFareOccurrences(allLines)
+        val pairs = extractTimeDistancePairs(allLines)
+        if (fares.isNotEmpty() && pairs.isNotEmpty()) {
+            if (hasOfferBtnInAll || is99List || hasStrongOfferHint(joined, pairs.size)) {
                 return allLines
             }
         }
@@ -743,18 +796,19 @@ object RideParser {
         val joinedAll = lines.joinToString(" ").lowercase()
         val structuredPairs = extractTimeDistancePairs(lines)
 
-        val hasOfferButton = lines.any { line -> OFFER_BUTTON_REGEX.matches(line.trim()) }
+        val hasOfferButton = lines.any { line -> isOfferButtonText(line) }
+        val hasStrongCard = hasStrongOfferHint(joinedAll, structuredPairs.size)
         val has99ListHeader = is99 && (
             joinedAll.contains("solicitações") ||
                 joinedAll.contains("solicitacoes") ||
                 joinedAll.contains("escolha uma")
             )
 
-        // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas sem botão de oferta)
+        // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas sem oferta)
         if (isUber) {
-            if (!hasOfferButton || structuredPairs.isEmpty()) return null
+            if ((!hasOfferButton && !hasStrongCard) || structuredPairs.isEmpty()) return null
         } else {
-            val validNonUberCard = (hasOfferButton && structuredPairs.isNotEmpty()) ||
+            val validNonUberCard = ((hasOfferButton || hasStrongCard) && structuredPairs.isNotEmpty()) ||
                 (has99ListHeader && structuredPairs.size >= 2)
             if (!validNonUberCard) return null
         }

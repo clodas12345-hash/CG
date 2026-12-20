@@ -51,7 +51,7 @@ export function AboutGiroCertoModal({
                   id="about-giro-certo-title"
                   className="text-lg font-bold text-slate-900 dark:text-white"
                 >
-                  Sobre o Click Certo
+                  Sobre o CLICK CERTO
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   GKD Mobility · Assistente de ganhos para motoristas
@@ -76,8 +76,8 @@ export function AboutGiroCertoModal({
                   title="Clique para abrir o logotipo em imagem grande"
                 >
                   <img
-                    src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
-                    alt="Logotipo Click Certo — GKD Mobility"
+                    src="/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png"
+                    alt="Logotipo CLICK CERTO — GKD Mobility"
                     className="w-full h-full object-contain transition-transform duration-200 group-hover:scale-[1.03]"
                   />
                   <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-900/90 border border-slate-700 text-[10px] font-medium text-emerald-300">
@@ -92,7 +92,7 @@ export function AboutGiroCertoModal({
 
               <div className="space-y-2.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                 <p>
-                  O <strong className="text-slate-900 dark:text-white">Click Certo</strong> (GKD
+                  O <strong className="text-slate-900 dark:text-white">CLICK CERTO</strong> (GKD
                   Mobility) serve para ajudar motoristas de aplicativo da{' '}
                   <strong className="text-slate-900 dark:text-white">Uber, 99 e InDrive</strong> a
                   decidirem em segundos quais corridas realmente dão lucro.
@@ -157,13 +157,13 @@ export function AboutGiroCertoModal({
           >
             <div className="w-[min(88vw,540px)] aspect-square p-5 sm:p-8 rounded-3xl border border-slate-200 shadow-2xl bg-white flex items-center justify-center">
               <img
-                src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
-                alt="Logotipo Click Certo — GKD Mobility em alta resolução"
+                src="/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png"
+                alt="Logotipo CLICK CERTO — GKD Mobility em alta resolução"
                 className="w-full h-full object-contain"
               />
             </div>
             <p className="mt-3 text-xs text-slate-300">
-              Click Certo · GKD Mobility (toque fora da imagem para fechar)
+              CLICK CERTO · GKD Mobility (toque fora da imagem para fechar)
             </p>
           </div>
         </div>

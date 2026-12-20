@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Click Certo</string>
-    <string name="accessibility_service_label">Click Certo</string>
+    <string name="app_name">CLICK CERTO</string>
+    <string name="accessibility_service_label">CLICK CERTO</string>
     <string name="accessibility_service_desc">Monitora exclusivamente Uber, 99 e InDrive para calcular R$/km e R$/h no card flutuante em tela dividida.</string>
 </resources>

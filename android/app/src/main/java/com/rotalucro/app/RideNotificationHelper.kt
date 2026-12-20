@@ -28,7 +28,7 @@ object RideNotificationHelper {
     private fun getLargeLogoBitmap(context: Context): Bitmap? {
         cachedLogoBitmap?.let { if (!it.isRecycled) return it }
         return try {
-            val raw = BitmapFactory.decodeResource(context.resources, R.drawable.logo_giro_certo)
+            val raw = BitmapFactory.decodeResource(context.resources, R.drawable.logo_click_certo)
                 ?: return null
             val targetSize = 192
             val scaled = Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
@@ -99,7 +99,7 @@ object RideNotificationHelper {
         val body = "${RideCalculator.formatBRL(calc.grossPerKm)}/km · ${RideCalculator.formatBRL(calc.grossPerHour)}/h · ${offer.originRegion}"
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID_HEADS_UP)
-            .setSmallIcon(R.drawable.ic_notification_giro_certo)
+            .setSmallIcon(R.drawable.ic_notification_click_certo)
             .setColor(Color.parseColor(BRAND_COLOR_BLUE))
             .setContentTitle(title)
             .setContentText(body)
@@ -136,9 +136,9 @@ object RideNotificationHelper {
         val largeLogo = getLargeLogoBitmap(context)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID_HEADS_UP)
-            .setSmallIcon(R.drawable.ic_notification_giro_certo)
+            .setSmallIcon(R.drawable.ic_notification_click_certo)
             .setColor(Color.parseColor(BRAND_COLOR_BLUE))
-            .setContentTitle("Click Certo · Notificação Flutuante Ativa")
+            .setContentTitle("CLICK CERTO · Notificação Flutuante Ativa")
             .setContentText("Push e alertas flutuantes (heads-up) liberados para Uber, 99 e InDrive.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)

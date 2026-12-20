@@ -37,6 +37,12 @@ export interface AutomationConfig {
   activeClickerZone: SplitZoneId;
   pauseTriggerScope: 'clicker_zone_only' | 'any_zone';
   splitZones: SplitZoneAssignment;
+  tapDurationMs?: number;
+  swipeDurationMs?: number;
+  stepDelayMs?: number;
+  loopDelayMs?: number;
+  stopMode?: 'infinite' | 'cycles';
+  maxCycles?: number;
 }
 
 export interface RideOffer {

@@ -26,7 +26,7 @@
             android:focusable="true"
             android:padding="2dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/logo_giro_certo" />
+            android:src="@drawable/logo_click_certo" />
 
         <LinearLayout
             android:id="@+id/layoutAppTitleTrigger"
@@ -41,7 +41,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Click Certo"
+                android:text="CLICK CERTO"
                 android:textColor="#FFFFFF"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -1056,6 +1056,318 @@
                         android:progress="5"
                         android:progressTint="#F59E0B"
                         android:thumbTint="#FBBF24" />
+                </LinearLayout>
+
+                <!-- Barra Flutuante Multi-Ponto (Estilo da foto enviada) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Barra Flutuante de Auto Clique"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvClickerStepsSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="1 passo salvo (Arraste 1 ↓) · Pausa automática ao tocar corrida"
+                        android:textColor="#94A3B8"
+                        android:textSize="11.5sp" />
+
+                    <Button
+                        android:id="@+id/btnToggleFloatingBar"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="12dp"
+                        android:backgroundTint="#059669"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="Abrir Barra Flutuante na Tela"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        app:cornerRadius="12dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnPresetSwipeStep"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_btn_outline_slate"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Restaurar Arraste 1"
+                            android:textAllCaps="false"
+                            android:textColor="#E2E8F0"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@null" />
+
+                        <Button
+                            android:id="@+id/btnAddQuickTapStep"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_btn_outline_slate"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="+ Adicionar Clique"
+                            android:textAllCaps="false"
+                            android:textColor="#6EE7B7"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@null" />
+                    </LinearLayout>
+
+                    <!-- Parâmetros Detalhados (Duração, Atraso, Ciclo) -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_dark_card_inner"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Parâmetros de tempo e ciclos"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Duração do clique (ms)"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11sp" />
+
+                                <EditText
+                                    android:id="@+id/etTapDurationMs"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="40dp"
+                                    android:layout_marginTop="4dp"
+                                    android:background="@drawable/bg_dark_input"
+                                    android:fontFamily="monospace"
+                                    android:inputType="number"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="60"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Duração do arraste (ms)"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11sp" />
+
+                                <EditText
+                                    android:id="@+id/etSwipeDurationMs"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="40dp"
+                                    android:layout_marginTop="4dp"
+                                    android:background="@drawable/bg_dark_input"
+                                    android:fontFamily="monospace"
+                                    android:inputType="number"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="450"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Atraso antes do passo (ms)"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11sp" />
+
+                                <EditText
+                                    android:id="@+id/etStepDelayMs"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="40dp"
+                                    android:layout_marginTop="4dp"
+                                    android:background="@drawable/bg_dark_input"
+                                    android:fontFamily="monospace"
+                                    android:inputType="number"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="300"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Espera entre ciclos (ms)"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11sp" />
+
+                                <EditText
+                                    android:id="@+id/etLoopDelayMs"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="40dp"
+                                    android:layout_marginTop="4dp"
+                                    android:background="@drawable/bg_dark_input"
+                                    android:fontFamily="monospace"
+                                    android:inputType="number"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="2000"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="Parada automática"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="5dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_segmented_container"
+                                android:orientation="horizontal"
+                                android:padding="3dp">
+
+                                <TextView
+                                    android:id="@+id/btnStopInfinite"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_segmented_active"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:text="Contínuo"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnStopCycles"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:text="Por ciclos"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <EditText
+                                android:id="@+id/etMaxCycles"
+                                android:layout_width="76dp"
+                                android:layout_height="38dp"
+                                android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
+                                android:gravity="center"
+                                android:hint="Ciclos"
+                                android:inputType="number"
+                                android:text="50"
+                                android:textColor="#FFFFFF"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Guia dos 10 Botões da Barra Flutuante -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="Função de cada botão da barra flutuante"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_dark_card_inner"
+                        android:lineSpacingExtra="4dp"
+                        android:padding="12dp"
+                        android:text="▶  Play / Pausar — inicia ou pausa a sequência automática.\n◎  Gravar — toca ou arrasta na tela para criar um alvo na posição exata.\n+  Adicionar Clique — cria um círculo verde numerado (1, 2, 3...) arrastável.\n⤢  Adicionar Arraste — cria a faixa verde (1 → 1) para deslizar a tela.\n−  Remover — apaga o último alvo adicionado.\n💾  Salvar — grava todas as posições e tempos no aparelho.\n⚙  Configurações — abre esta tela de parâmetros (ms e ciclos).\n👁  Olho — esconde ou mostra os alvos verdes sem parar o auto clique.\n✕  Fechar — para a execução e fecha a barra flutuante.\n⌃  Recolher — minimiza a barra para sobrar mais espaço na tela."
+                        android:textColor="#CBD5E1"
+                        android:textSize="11.5sp" />
                 </LinearLayout>
 
                 <Button

@@ -27,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -56,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private var selectedClickerMode: ClickerMode = ClickerMode.ALTERNATE
     private var selectedIntervalSec: Int = 3
     private var selectedPauseSec: Int = 10
+    private var selectedStopMode: String = "infinite"
 
     // History filters matching preview
     private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
@@ -95,6 +97,18 @@ class MainActivity : AppCompatActivity() {
         voiceSpeaker = RideVoiceSpeaker(this)
 
         setupTabs()
+
+        // Botão VOLTAR do Android:
+        // - Em qualquer aba interna (Clicador, Histórico, Mapa de Calor) -> volta para a tela inicial (Ganhos).
+        // - Já estando na tela inicial (Ganhos) -> NÃO fecha, NÃO minimiza e NÃO sai do app.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (activeTab != 1) {
+                    binding.navGanhos.performClick()
+                }
+                // Quando já está na tela inicial (tab 1), apenas consome o evento para manter o app aberto.
+            }
+        })
 
         binding.ivHeaderLogo.setOnClickListener {
             showLargeLogoDialog()
@@ -164,7 +178,28 @@ class MainActivity : AppCompatActivity() {
         binding.btnSaveConfigClicador.setOnClickListener {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
+            TabletSplitAccessibilityService.reloadClickerSteps()
+            updateClickerStepsSummary(updated.clickerSteps)
             Toast.makeText(this, "Configurações do clicador salvas com sucesso", Toast.LENGTH_SHORT).show()
+        }
+
+        val initialTab = intent?.getIntExtra("open_tab", -1) ?: -1
+        if (initialTab in 1..4) {
+            when (initialTab) {
+                2 -> binding.navClicador.performClick()
+                3 -> binding.navHistorico.performClick()
+                4 -> binding.navCalor.performClick()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        when (intent.getIntExtra("open_tab", -1)) {
+            2 -> binding.navClicador.performClick()
+            3 -> binding.navHistorico.performClick()
+            4 -> binding.navCalor.performClick()
         }
     }
 
@@ -174,6 +209,8 @@ class MainActivity : AppCompatActivity() {
             binding.hexHeatmapView.onResume()
         }
         updatePermissionStatus()
+        updateFloatingBarButtonLabel()
+        updateClickerStepsSummary(RideStorage.loadSettings(this).clickerSteps)
         refreshHistoryAndHeatmap()
     }
 
@@ -258,6 +295,100 @@ class MainActivity : AppCompatActivity() {
         binding.btnFilterDecAll.setOnClickListener { setHistoryDecisionFilter("ALL") }
         binding.btnFilterDecAccepted.setOnClickListener { setHistoryDecisionFilter("ACCEPTED") }
         binding.btnFilterDecRejected.setOnClickListener { setHistoryDecisionFilter("REJECTED") }
+
+        // Barra Flutuante Multi-Ponto (estilo foto)
+        binding.btnToggleFloatingBar.setOnClickListener {
+            if (!isAccessibilityEnabled() || !TabletSplitAccessibilityService.isServiceRunning) {
+                Toast.makeText(
+                    this,
+                    "Ative o Click Certo na Acessibilidade para abrir a barra flutuante",
+                    Toast.LENGTH_LONG
+                ).show()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                return@setOnClickListener
+            }
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Libere a permissão Sobrepor Tela primeiro", Toast.LENGTH_LONG).show()
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+                return@setOnClickListener
+            }
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            TabletSplitAccessibilityService.toggleFloatingBar()
+            binding.root.postDelayed({ updateFloatingBarButtonLabel() }, 180L)
+        }
+
+        binding.btnPresetSwipeStep.setOnClickListener {
+            val cur = collectSettingsFromUi()
+            val defaults = defaultClickerSteps()
+            RideStorage.saveSettings(this, cur.copy(clickerSteps = defaults))
+            TabletSplitAccessibilityService.reloadClickerSteps()
+            updateClickerStepsSummary(defaults)
+            Toast.makeText(this, "Arraste 1 restaurado (igual à foto)", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnAddQuickTapStep.setOnClickListener {
+            val cur = collectSettingsFromUi()
+            val nextSteps = cur.clickerSteps.toMutableList()
+            val offset = (nextSteps.size % 5) * 0.05f
+            nextSteps.add(
+                ClickerStep(
+                    id = nextSteps.size + 1,
+                    type = ClickerStepType.TAP,
+                    startXRatio = (0.50f + offset).coerceIn(0.10f, 0.85f),
+                    startYRatio = (0.50f + offset).coerceIn(0.15f, 0.85f),
+                    delayMs = cur.clickerStepDelayMs,
+                    durationMs = cur.clickerTapDurationMs
+                )
+            )
+            RideStorage.saveSettings(this, cur.copy(clickerSteps = nextSteps))
+            TabletSplitAccessibilityService.reloadClickerSteps()
+            updateClickerStepsSummary(nextSteps)
+            Toast.makeText(this, "Clique ${nextSteps.size} adicionado", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnStopInfinite.setOnClickListener {
+            selectedStopMode = "infinite"
+            updateStopModeButtons()
+        }
+        binding.btnStopCycles.setOnClickListener {
+            selectedStopMode = "cycles"
+            updateStopModeButtons()
+        }
+    }
+
+    private fun updateStopModeButtons() {
+        styleSegmented(binding.btnStopInfinite, selectedStopMode != "cycles")
+        styleSegmented(binding.btnStopCycles, selectedStopMode == "cycles")
+        binding.etMaxCycles.isEnabled = selectedStopMode == "cycles"
+        binding.etMaxCycles.alpha = if (selectedStopMode == "cycles") 1f else 0.45f
+    }
+
+    private fun updateFloatingBarButtonLabel() {
+        val visible = TabletSplitAccessibilityService.isFloatingBarVisible()
+        binding.btnToggleFloatingBar.text = if (visible) {
+            "Fechar Barra Flutuante"
+        } else {
+            "Abrir Barra Flutuante na Tela"
+        }
+        binding.btnToggleFloatingBar.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (visible) "#E11D48" else "#059669")
+        )
+    }
+
+    private fun updateClickerStepsSummary(steps: List<ClickerStep>) {
+        val swipes = steps.count { it.type == ClickerStepType.SWIPE }
+        val taps = steps.count { it.type == ClickerStepType.TAP }
+        val desc = buildList {
+            if (swipes > 0) add("$swipes arraste${if (swipes == 1) "" else "s"}")
+            if (taps > 0) add("$taps clique${if (taps == 1) "" else "s"}")
+        }.joinToString(" + ").ifEmpty { "nenhum alvo" }
+        binding.tvClickerStepsSummary.text = "${steps.size} passo${if (steps.size == 1) "" else "s"} ($desc) · Pausa automática ao tocar corrida"
     }
 
     private fun setHistoryAppFilter(app: String) {
@@ -333,14 +464,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAboutDialog() {
-        val view = layoutInflater.inflate(R.layout.dialog_about_giro_certo, null)
+        val view = layoutInflater.inflate(R.layout.dialog_about_click_certo, null)
         val ivLogo = view.findViewById<ImageView>(R.id.ivAboutLogo)
         ivLogo.setOnClickListener {
             showLargeLogoDialog()
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Sobre o Click Certo")
+            .setTitle("Sobre o CLICK CERTO")
             .setView(view)
             .setPositiveButton("Fechar", null)
             .show()
@@ -815,6 +946,16 @@ class MainActivity : AppCompatActivity() {
         updateClickerModeButtons()
         updateHistoryFilterButtons()
 
+        selectedStopMode = if (s.clickerStopMode == "cycles") "cycles" else "infinite"
+        binding.etTapDurationMs.setText(s.clickerTapDurationMs.toString())
+        binding.etSwipeDurationMs.setText(s.clickerSwipeDurationMs.toString())
+        binding.etStepDelayMs.setText(s.clickerStepDelayMs.toString())
+        binding.etLoopDelayMs.setText(s.clickerLoopDelayMs.toString())
+        binding.etMaxCycles.setText(s.clickerMaxCycles.toString())
+        updateStopModeButtons()
+        updateClickerStepsSummary(s.clickerSteps)
+        updateFloatingBarButtonLabel()
+
         binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
         binding.cbReadUber.isChecked = s.readUberEnabled
         binding.cbRead99.isChecked = s.read99Enabled
@@ -864,7 +1005,13 @@ class MainActivity : AppCompatActivity() {
             readUberEnabled = binding.cbReadUber.isChecked,
             read99Enabled = binding.cbRead99.isChecked,
             readInDriveEnabled = binding.cbReadInDrive.isChecked,
-            evaluateOn = if (selectedEvaluateOn == "net") "net" else "gross"
+            evaluateOn = if (selectedEvaluateOn == "net") "net" else "gross",
+            clickerTapDurationMs = binding.etTapDurationMs.text.toString().toLongOrNull()?.coerceIn(20L, 1000L) ?: 60L,
+            clickerSwipeDurationMs = binding.etSwipeDurationMs.text.toString().toLongOrNull()?.coerceIn(100L, 3000L) ?: 450L,
+            clickerStepDelayMs = binding.etStepDelayMs.text.toString().toLongOrNull()?.coerceIn(50L, 10_000L) ?: 300L,
+            clickerLoopDelayMs = binding.etLoopDelayMs.text.toString().toLongOrNull()?.coerceIn(200L, 30_000L) ?: 2000L,
+            clickerStopMode = if (selectedStopMode == "cycles") "cycles" else "infinite",
+            clickerMaxCycles = binding.etMaxCycles.text.toString().toIntOrNull()?.coerceIn(1, 9999) ?: 50
         )
     }
 

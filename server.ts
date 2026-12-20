@@ -288,7 +288,7 @@ async function startServer() {
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Giro Certo server listening on http://0.0.0.0:${PORT}`);
+    console.log(`CLICK CERTO server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

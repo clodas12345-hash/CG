@@ -50,10 +50,10 @@ export function DeviceSettingsModal({
     const res = await Notification.requestPermission();
     setNotifStatus(res);
     if (res === 'granted') {
-      new Notification('Click Certo · Notificações Ativas', {
+      new Notification('CLICK CERTO · Notificações Ativas', {
         body: 'Alertas flutuantes e push liberados para novas corridas.',
-        icon: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
-        badge: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
+        icon: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
+        badge: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
       });
     }
   };
@@ -251,8 +251,8 @@ export function DeviceSettingsModal({
                 title="Ampliar logotipo Click Certo"
               >
                 <img
-                  src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
-                  alt="Click Certo · GKD Mobility"
+                  src="/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png"
+                  alt="CLICK CERTO · GKD Mobility"
                   className="w-full h-full object-contain"
                 />
               </button>
@@ -265,7 +265,7 @@ export function DeviceSettingsModal({
                   }}
                   className="text-sm font-bold text-slate-900 dark:text-white hover:text-emerald-500 dark:hover:text-emerald-400 transition-colors text-left"
                 >
-                  Click Certo · GKD Mobility
+                  CLICK CERTO · GKD Mobility
                 </button>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   Toque no logotipo para ampliar ou veja sobre o aplicativo

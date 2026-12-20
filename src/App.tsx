@@ -128,6 +128,33 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
+  // Espelha o comportamento do botão VOLTAR do Android no preview web:
+  // fecha modais ou volta para a tela inicial ('simulator'); estando nela, não sai do app.
+  const navStateRef = useRef({ activeTab, isAboutOpen, isLogoZoomOpen, isDeviceSettingsOpen });
+  navStateRef.current = { activeTab, isAboutOpen, isLogoZoomOpen, isDeviceSettingsOpen };
+
+  useEffect(() => {
+    window.history.replaceState({ clickCertoRoot: true }, '', window.location.href);
+    window.history.pushState({ clickCertoGuard: true }, '', window.location.href);
+
+    const handlePopState = () => {
+      const state = navStateRef.current;
+      if (state.isLogoZoomOpen) {
+        setIsLogoZoomOpen(false);
+      } else if (state.isAboutOpen) {
+        setIsAboutOpen(false);
+      } else if (state.isDeviceSettingsOpen) {
+        setIsDeviceSettingsOpen(false);
+      } else if (state.activeTab !== 'simulator') {
+        setActiveTab('simulator');
+      }
+      window.history.pushState({ clickCertoGuard: true }, '', window.location.href);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) {
@@ -193,8 +220,8 @@ export default function App() {
       try {
         new Notification(`${offer.app}: ${calc.verdictLabel} (${formatBRL(offer.fareBRL)})`, {
           body: `${formatBRL(calc.grossPerKm)}/km · ${formatBRL(calc.grossPerHour)}/h · ${offer.originAddress}`,
-          icon: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
-          badge: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
+          icon: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
+          badge: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
         });
       } catch {
         // ignore notification errors in restricted iframes
@@ -530,8 +557,8 @@ export default function App() {
           role="presentation"
         >
           <img
-            src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
-            alt="Click Certo — GKD Mobility"
+            src="/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png"
+            alt="CLICK CERTO — GKD Mobility"
             className="w-60 h-60 sm:w-72 sm:h-72 object-contain"
           />
           <p className="mt-4 text-xs font-medium text-slate-500 tracking-wide">
@@ -548,12 +575,12 @@ export default function App() {
               type="button"
               onClick={() => setIsLogoZoomOpen(true)}
               className="w-10 h-10 p-0.5 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white shrink-0 hover:scale-105 transition-transform focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
-              title="Ampliar logotipo Click Certo"
-              aria-label="Abrir logotipo Click Certo em tamanho grande"
+              title="Ampliar logotipo CLICK CERTO"
+              aria-label="Abrir logotipo CLICK CERTO em tamanho grande"
             >
               <img
-                src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
-                alt="Logotipo Click Certo — GKD Mobility"
+                src="/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png"
+                alt="Logotipo CLICK CERTO — GKD Mobility"
                 className="w-full h-full object-contain"
               />
             </button>
@@ -561,10 +588,10 @@ export default function App() {
               type="button"
               onClick={() => setIsAboutOpen(true)}
               className="text-left group focus:outline-none"
-              title="Clique para saber para que serve o Click Certo"
+              title="Clique para saber para que serve o CLICK CERTO"
             >
               <span className="block text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors whitespace-nowrap leading-tight">
-                Click Certo
+                CLICK CERTO
               </span>
               <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                 GKD Mobility

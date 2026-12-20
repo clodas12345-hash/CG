@@ -265,6 +265,159 @@ export function AutomationSettingsPanel({
         </div>
       </section>
 
+      {/* Floating Multi-Point Auto-Clicker Parameters & 10-Button Guide */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            Barra Flutuante de Auto Clique
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Configuração estilo barra lateral com alvos verdes numerados (1 → 1) e pausa automática ao tocar corrida.
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-3">
+          <p className="text-xs font-semibold text-slate-900 dark:text-white">
+            Parâmetros de tempo e ciclos
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                Duração do clique (ms)
+              </label>
+              <input
+                type="number"
+                min={20}
+                max={1000}
+                value={automation.tapDurationMs ?? 60}
+                onChange={(e) =>
+                  onChangeAutomation({
+                    ...automation,
+                    tapDurationMs: Math.max(20, Math.min(1000, Number(e.target.value) || 60)),
+                  })
+                }
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                Duração do arraste (ms)
+              </label>
+              <input
+                type="number"
+                min={100}
+                max={3000}
+                value={automation.swipeDurationMs ?? 450}
+                onChange={(e) =>
+                  onChangeAutomation({
+                    ...automation,
+                    swipeDurationMs: Math.max(100, Math.min(3000, Number(e.target.value) || 450)),
+                  })
+                }
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                Atraso antes do passo (ms)
+              </label>
+              <input
+                type="number"
+                min={50}
+                max={10000}
+                value={automation.stepDelayMs ?? 300}
+                onChange={(e) =>
+                  onChangeAutomation({
+                    ...automation,
+                    stepDelayMs: Math.max(50, Math.min(10000, Number(e.target.value) || 300)),
+                  })
+                }
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                Espera entre ciclos (ms)
+              </label>
+              <input
+                type="number"
+                min={200}
+                max={30000}
+                value={automation.loopDelayMs ?? 2000}
+                onChange={(e) =>
+                  onChangeAutomation({
+                    ...automation,
+                    loopDelayMs: Math.max(200, Math.min(30000, Number(e.target.value) || 2000)),
+                  })
+                }
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 pt-1">
+            <div className="flex-1 inline-flex p-1 rounded-lg bg-slate-200/80 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => onChangeAutomation({ ...automation, stopMode: 'infinite' })}
+                className={`flex-1 py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                  (automation.stopMode ?? 'infinite') === 'infinite'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Contínuo
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeAutomation({ ...automation, stopMode: 'cycles' })}
+                className={`flex-1 py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                  automation.stopMode === 'cycles'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Por ciclos
+              </button>
+            </div>
+            <input
+              type="number"
+              min={1}
+              max={9999}
+              disabled={(automation.stopMode ?? 'infinite') !== 'cycles'}
+              value={automation.maxCycles ?? 50}
+              onChange={(e) =>
+                onChangeAutomation({
+                  ...automation,
+                  maxCycles: Math.max(1, Math.min(9999, Number(e.target.value) || 50)),
+                })
+              }
+              className="w-20 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-center text-xs font-mono tabular-nums text-slate-900 dark:text-white disabled:opacity-40"
+              aria-label="Limite de ciclos"
+            />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-1.5 text-[11.5px] text-slate-700 dark:text-slate-300 leading-relaxed">
+          <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1.5">
+            Função de cada botão da barra flutuante
+          </p>
+          <p><strong>▶ Play / Pausar</strong> — inicia ou pausa a sequência automática.</p>
+          <p><strong>◎ Gravar</strong> — toca ou arrasta na tela para criar um alvo na posição exata.</p>
+          <p><strong>+ Adicionar Clique</strong> — cria um círculo verde numerado (1, 2, 3...) arrastável.</p>
+          <p><strong>⤢ Adicionar Arraste</strong> — cria a faixa verde (1 → 1) para deslizar a tela.</p>
+          <p><strong>− Remover</strong> — apaga o último alvo adicionado.</p>
+          <p><strong>💾 Salvar</strong> — grava todas as posições e tempos no aparelho.</p>
+          <p><strong>⚙ Configurações</strong> — abre esta tela de parâmetros (ms e ciclos).</p>
+          <p><strong>👁 Olho</strong> — esconde ou mostra os alvos verdes sem parar o auto clique.</p>
+          <p><strong>✕ Fechar</strong> — para a execução e fecha a barra flutuante.</p>
+          <p><strong>⌃ Recolher</strong> — minimiza a barra para sobrar mais espaço na tela.</p>
+        </div>
+      </section>
+
       {/* Semaphore Thresholds & Vehicle Cost Section */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex items-center justify-between gap-3">

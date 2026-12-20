@@ -1,0 +1,826 @@
+package com.rotalucro.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * Barra flutuante e alvos numerados do auto clique (toques e arrastes),
+ * inspirada no layout enviado pelo motorista:
+ *  ▶ / ⏸  Iniciar / Pausar sequência automática
+ *  ◎      Gravar toque ou arraste direto na tela
+ *  +      Adicionar ponto de Clique
+ *  ⤢      Adicionar Arraste (faixa verde 1 → 1)
+ *  −      Remover último alvo
+ *  💾     Salvar posições e parâmetros
+ *  ⚙      Abrir configurações no app
+ *  👁      Ocultar / mostrar alvos na tela
+ *  ✕      Fechar barra flutuante e parar
+ *  ⌃      Recolher / expandir a barra
+ */
+class FloatingClickerController(
+    private val context: Context,
+    private val onDispatchGesture: (Path, Long) -> Unit,
+    private val isPausedByRide: () -> Boolean
+) {
+    private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val handler = Handler(Looper.getMainLooper())
+    private val density = context.resources.displayMetrics.density
+
+    private var barView: DraggableBarLayout? = null
+    private var barParams: WindowManager.LayoutParams? = null
+    private var playButton: TextView? = null
+    private var recordButton: TextView? = null
+    private var eyeButton: TextView? = null
+    private var collapseButton: TextView? = null
+    private val collapsibleButtons = mutableListOf<View>()
+
+    // Camada sempre não-tocável: desenha somente as faixas verdes e setas dos arrastes
+    private var bandLayerView: SwipeBandCanvasView? = null
+
+    // Janelas compactas individuais para cada círculo numerado (não bloqueiam o restante da tela)
+    private data class HandleEntry(
+        val view: TargetHandleView,
+        val params: WindowManager.LayoutParams
+    )
+    private val handleEntries = mutableListOf<HandleEntry>()
+
+    private var recordOverlayView: View? = null
+
+    private val steps = mutableListOf<ClickerStep>()
+    var isVisible: Boolean = false
+        private set
+    var isPlaying: Boolean = false
+        private set
+    private var targetsVisible: Boolean = true
+    private var isCollapsed: Boolean = false
+    private var isRecording: Boolean = false
+    private var currentStepIndex: Int = 0
+    private var completedCycles: Int = 0
+
+    private val handleSizePx: Int
+        get() = (46f * density).toInt()
+
+    private val sequenceRunnable = object : Runnable {
+        override fun run() {
+            if (!isPlaying) return
+            val settings = RideStorage.loadSettings(context)
+            if (isPausedByRide()) {
+                handler.postDelayed(this, 600L)
+                return
+            }
+            if (steps.isEmpty()) {
+                stopPlaying()
+                return
+            }
+            if (settings.clickerStopMode == "cycles" && completedCycles >= settings.clickerMaxCycles) {
+                stopPlaying()
+                Toast.makeText(context, "Ciclos concluídos (${settings.clickerMaxCycles})", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            val step = steps[currentStepIndex % steps.size]
+            val dm = context.resources.displayMetrics
+            val sx = step.startXRatio.coerceIn(0.05f, 0.95f) * dm.widthPixels
+            val sy = step.startYRatio.coerceIn(0.06f, 0.92f) * dm.heightPixels
+            val ex = step.endXRatio.coerceIn(0.05f, 0.95f) * dm.widthPixels
+            val ey = step.endYRatio.coerceIn(0.06f, 0.92f) * dm.heightPixels
+
+            // Garante que os alvos não interceptam o gesto sintético
+            updateHandlesTouchability()
+
+            val path = Path().apply {
+                moveTo(sx, sy)
+                if (step.type == ClickerStepType.SWIPE) {
+                    lineTo(ex, ey)
+                }
+            }
+            val duration = if (step.type == ClickerStepType.SWIPE) {
+                step.durationMs.coerceIn(100L, 3000L)
+            } else {
+                step.durationMs.coerceIn(20L, 1000L)
+            }
+            onDispatchGesture(path, duration)
+
+            currentStepIndex++
+            val wrapped = currentStepIndex >= steps.size
+            if (wrapped) {
+                currentStepIndex = 0
+                completedCycles++
+            }
+            val nextDelay = if (wrapped) {
+                settings.clickerLoopDelayMs.coerceIn(200L, 30_000L) + duration
+            } else {
+                steps[currentStepIndex].delayMs.coerceIn(50L, 10_000L) + duration
+            }
+            handler.postDelayed(this, nextDelay)
+        }
+    }
+
+    fun show() {
+        if (!Settings.canDrawOverlays(context)) {
+            Toast.makeText(context, "Libere a permissão Sobrepor Tela primeiro", Toast.LENGTH_LONG).show()
+            return
+        }
+        handler.post {
+            loadStepsFromStorage()
+            if (isVisible) {
+                rebuildTargets()
+                return@post
+            }
+            createBandLayer()
+            rebuildHandleWindows()
+            createFloatingBar()
+            isVisible = true
+            updateBarVisualState()
+        }
+    }
+
+    fun hide() {
+        handler.post {
+            stopPlayingImmediate()
+            stopRecordingOverlay()
+            clearHandleWindows()
+            bandLayerView?.let {
+                try { wm.removeView(it) } catch (_: Exception) {}
+            }
+            bandLayerView = null
+            barView?.let {
+                try { wm.removeView(it) } catch (_: Exception) {}
+            }
+            barView = null
+            barParams = null
+            collapsibleButtons.clear()
+            isVisible = false
+        }
+    }
+
+    fun togglePlay() {
+        handler.post {
+            if (!isVisible) {
+                if (!Settings.canDrawOverlays(context)) {
+                    Toast.makeText(context, "Libere a permissão Sobrepor Tela primeiro", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                loadStepsFromStorage()
+                createBandLayer()
+                rebuildHandleWindows()
+                createFloatingBar()
+                isVisible = true
+            }
+            if (isPlaying) {
+                stopPlayingImmediate()
+            } else {
+                if (steps.isEmpty()) {
+                    Toast.makeText(context, "Adicione ao menos 1 clique (+) ou arraste (⤢)", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                stopRecordingOverlay()
+                currentStepIndex = 0
+                completedCycles = 0
+                isPlaying = true
+                updateHandlesTouchability()
+                updateBarVisualState()
+                handler.post(sequenceRunnable)
+            }
+        }
+    }
+
+    private fun stopPlaying() {
+        handler.post { stopPlayingImmediate() }
+    }
+
+    private fun stopPlayingImmediate() {
+        isPlaying = false
+        handler.removeCallbacks(sequenceRunnable)
+        updateHandlesTouchability()
+        updateBarVisualState()
+    }
+
+    fun reloadSteps() {
+        handler.post {
+            loadStepsFromStorage()
+            if (isVisible) {
+                rebuildTargets()
+            }
+        }
+    }
+
+    private fun loadStepsFromStorage() {
+        val settings = RideStorage.loadSettings(context)
+        steps.clear()
+        steps.addAll(settings.clickerSteps.ifEmpty { defaultClickerSteps() })
+        reindexSteps()
+    }
+
+    private fun saveStepsToStorage(showToast: Boolean) {
+        val current = RideStorage.loadSettings(context)
+        RideStorage.saveSettings(context, current.copy(clickerSteps = steps.toList()))
+        if (showToast) {
+            Toast.makeText(context, "Posições salvas (${steps.size} passo${if (steps.size == 1) "" else "s"})", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun reindexSteps() {
+        for (i in steps.indices) {
+            steps[i] = steps[i].copy(id = i + 1)
+        }
+    }
+
+    private fun addTapStep(xRatio: Float = 0.50f, yRatio: Float = 0.45f) {
+        val s = RideStorage.loadSettings(context)
+        val offset = ((steps.size % 5) * 0.05f)
+        steps.add(
+            ClickerStep(
+                id = steps.size + 1,
+                type = ClickerStepType.TAP,
+                startXRatio = (xRatio + offset).coerceIn(0.10f, 0.85f),
+                startYRatio = (yRatio + offset).coerceIn(0.14f, 0.84f),
+                delayMs = s.clickerStepDelayMs,
+                durationMs = s.clickerTapDurationMs
+            )
+        )
+        targetsVisible = true
+        rebuildTargets()
+        updateBarVisualState()
+    }
+
+    private fun addSwipeStep(
+        sx: Float = 0.46f,
+        sy: Float = 0.16f,
+        ex: Float = 0.46f,
+        ey: Float = 0.56f
+    ) {
+        val s = RideStorage.loadSettings(context)
+        val offset = ((steps.size % 4) * 0.04f)
+        steps.add(
+            ClickerStep(
+                id = steps.size + 1,
+                type = ClickerStepType.SWIPE,
+                startXRatio = (sx + offset).coerceIn(0.10f, 0.85f),
+                startYRatio = sy.coerceIn(0.10f, 0.82f),
+                endXRatio = (ex + offset).coerceIn(0.10f, 0.85f),
+                endYRatio = ey.coerceIn(0.12f, 0.88f),
+                delayMs = s.clickerStepDelayMs,
+                durationMs = s.clickerSwipeDurationMs
+            )
+        )
+        targetsVisible = true
+        rebuildTargets()
+        updateBarVisualState()
+    }
+
+    private fun removeLastStep() {
+        if (steps.isEmpty()) return
+        steps.removeAt(steps.lastIndex)
+        reindexSteps()
+        rebuildTargets()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun startRecordingOverlay() {
+        stopPlayingImmediate()
+        if (isRecording) {
+            stopRecordingOverlay()
+            return
+        }
+        isRecording = true
+        updateBarVisualState()
+        Toast.makeText(context, "Toque ou arraste na tela para gravar o alvo", Toast.LENGTH_SHORT).show()
+
+        var downX = 0f
+        var downY = 0f
+        val dm = context.resources.displayMetrics
+        val capture = View(context).apply {
+            setBackgroundColor(Color.parseColor("#22059669"))
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val upX = event.rawX
+                        val upY = event.rawY
+                        val dist = hypot(upX - downX, upY - downY)
+                        val sx = (downX / dm.widthPixels).coerceIn(0.05f, 0.95f)
+                        val sy = (downY / dm.heightPixels).coerceIn(0.08f, 0.90f)
+                        if (dist > 36 * density) {
+                            val ex = (upX / dm.widthPixels).coerceIn(0.05f, 0.95f)
+                            val ey = (upY / dm.heightPixels).coerceIn(0.08f, 0.90f)
+                            addSwipeStep(sx, sy, ex, ey)
+                            Toast.makeText(context, "Arraste gravado!", Toast.LENGTH_SHORT).show()
+                        } else {
+                            addTapStep(sx, sy)
+                            Toast.makeText(context, "Clique gravado!", Toast.LENGTH_SHORT).show()
+                        }
+                        stopRecordingOverlay()
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        stopRecordingOverlay()
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        try {
+            wm.addView(capture, params)
+            recordOverlayView = capture
+        } catch (_: Exception) {
+            isRecording = false
+            updateBarVisualState()
+        }
+    }
+
+    private fun stopRecordingOverlay() {
+        recordOverlayView?.let {
+            try { wm.removeView(it) } catch (_: Exception) {}
+        }
+        recordOverlayView = null
+        isRecording = false
+        updateBarVisualState()
+    }
+
+    private fun createBandLayer() {
+        val layer = SwipeBandCanvasView(context)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        bandLayerView = layer
+        try {
+            wm.addView(layer, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun rebuildTargets() {
+        bandLayerView?.visibility = if (targetsVisible) View.VISIBLE else View.GONE
+        bandLayerView?.invalidate()
+        rebuildHandleWindows()
+        // Mantém a barra sempre acima dos círculos de alvo
+        bringBarToFront()
+    }
+
+    private fun clearHandleWindows() {
+        for (entry in handleEntries) {
+            try { wm.removeView(entry.view) } catch (_: Exception) {}
+        }
+        handleEntries.clear()
+    }
+
+    private fun rebuildHandleWindows() {
+        clearHandleWindows()
+        if (!targetsVisible) return
+        val dm = context.resources.displayMetrics
+        val size = handleSizePx
+        val half = size / 2
+        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        val flags = if (isPlaying) {
+            baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            baseFlags
+        }
+
+        for (i in steps.indices) {
+            val step = steps[i]
+            if (step.type == ClickerStepType.SWIPE) {
+                addSingleHandle(i, isEndHandle = true, label = step.id.toString(), xRatio = step.endXRatio, yRatio = step.endYRatio, dmWidth = dm.widthPixels, dmHeight = dm.heightPixels, size = size, half = half, flags = flags)
+            }
+            addSingleHandle(i, isEndHandle = false, label = step.id.toString(), xRatio = step.startXRatio, yRatio = step.startYRatio, dmWidth = dm.widthPixels, dmHeight = dm.heightPixels, size = size, half = half, flags = flags)
+        }
+    }
+
+    private fun addSingleHandle(
+        stepIndex: Int,
+        isEndHandle: Boolean,
+        label: String,
+        xRatio: Float,
+        yRatio: Float,
+        dmWidth: Int,
+        dmHeight: Int,
+        size: Int,
+        half: Int,
+        flags: Int
+    ) {
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            flags,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (xRatio * dmWidth - half).toInt().coerceIn(0, (dmWidth - size).coerceAtLeast(0))
+            y = (yRatio * dmHeight - half).toInt().coerceIn(0, (dmHeight - size).coerceAtLeast(0))
+        }
+
+        val view = TargetHandleView(context, label, stepIndex, isEndHandle, params)
+        try {
+            wm.addView(view, params)
+            handleEntries.add(HandleEntry(view, params))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateHandlesTouchability() {
+        bandLayerView?.visibility = if (targetsVisible) View.VISIBLE else View.GONE
+        bandLayerView?.invalidate()
+        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        val nextFlags = if (isPlaying || !targetsVisible) {
+            baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            baseFlags
+        }
+        for (entry in handleEntries) {
+            entry.view.visibility = if (targetsVisible) View.VISIBLE else View.GONE
+            if (entry.params.flags != nextFlags) {
+                entry.params.flags = nextFlags
+                try {
+                    wm.updateViewLayout(entry.view, entry.params)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun bringBarToFront() {
+        val bar = barView ?: return
+        val params = barParams ?: return
+        try {
+            wm.removeView(bar)
+            wm.addView(bar, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun createFloatingBar() {
+        val dm = context.resources.displayMetrics
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (dm.widthPixels - (54 * density).toInt()).coerceAtLeast(0)
+            y = (dm.heightPixels * 0.22f).toInt()
+        }
+
+        val bar = DraggableBarLayout(context, params).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding((5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 22f * density
+                setColor(Color.parseColor("#CC111827"))
+                setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor("#475569"))
+            }
+        }
+
+        fun makeBtn(symbol: String, colorHex: String, sizeSp: Float = 18f, desc: String, onClick: () -> Unit): TextView {
+            return TextView(context).apply {
+                text = symbol
+                textSize = sizeSp
+                gravity = Gravity.CENTER
+                contentDescription = desc
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(Color.parseColor(colorHex))
+                val size = (38 * density).toInt()
+                layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                    topMargin = (2 * density).toInt()
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        val btnPlay = makeBtn("▶", "#22C55E", 20f, "Iniciar ou pausar") { togglePlay() }
+        playButton = btnPlay
+        bar.addView(btnPlay)
+
+        val btnRecord = makeBtn("◎", "#FFFFFF", 19f, "Gravar alvo na tela") { startRecordingOverlay() }
+        recordButton = btnRecord
+        bar.addView(btnRecord)
+        collapsibleButtons.add(btnRecord)
+
+        val btnAddTap = makeBtn("+", "#FFFFFF", 22f, "Adicionar clique") { addTapStep() }
+        bar.addView(btnAddTap)
+        collapsibleButtons.add(btnAddTap)
+
+        val btnAddSwipe = makeBtn("⤢", "#FFFFFF", 18f, "Adicionar arraste") { addSwipeStep() }
+        bar.addView(btnAddSwipe)
+        collapsibleButtons.add(btnAddSwipe)
+
+        val btnRemove = makeBtn("−", "#FFFFFF", 22f, "Remover último alvo") { removeLastStep() }
+        bar.addView(btnRemove)
+        collapsibleButtons.add(btnRemove)
+
+        val btnSave = makeBtn("💾", "#FFFFFF", 16f, "Salvar posições") { saveStepsToStorage(showToast = true) }
+        bar.addView(btnSave)
+        collapsibleButtons.add(btnSave)
+
+        val btnSettings = makeBtn("⚙", "#FFFFFF", 18f, "Configurar parâmetros") {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("open_tab", 2)
+            }
+            context.startActivity(intent)
+        }
+        bar.addView(btnSettings)
+        collapsibleButtons.add(btnSettings)
+
+        val btnEye = makeBtn("👁", "#FFFFFF", 16f, "Mostrar ou ocultar alvos") {
+            targetsVisible = !targetsVisible
+            rebuildTargets()
+            updateBarVisualState()
+        }
+        eyeButton = btnEye
+        bar.addView(btnEye)
+        collapsibleButtons.add(btnEye)
+
+        val btnClose = makeBtn("✕", "#CBD5E1", 17f, "Fechar barra flutuante") { hide() }
+        bar.addView(btnClose)
+        collapsibleButtons.add(btnClose)
+
+        val btnCollapse = makeBtn("⌃", "#FFFFFF", 18f, "Recolher ou expandir barra") {
+            isCollapsed = !isCollapsed
+            collapsibleButtons.forEach { it.visibility = if (isCollapsed) View.GONE else View.VISIBLE }
+            updateBarVisualState()
+        }
+        collapseButton = btnCollapse
+        bar.addView(btnCollapse)
+
+        barView = bar
+        barParams = params
+        try {
+            wm.addView(bar, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateBarVisualState() {
+        playButton?.text = if (isPlaying) "⏸" else "▶"
+        playButton?.setTextColor(Color.parseColor(if (isPlaying) "#FBBF24" else "#22C55E"))
+        recordButton?.setTextColor(Color.parseColor(if (isRecording) "#EF4444" else "#FFFFFF"))
+        eyeButton?.setTextColor(Color.parseColor(if (targetsVisible) "#FFFFFF" else "#64748B"))
+        collapseButton?.text = if (isCollapsed) "⌄" else "⌃"
+    }
+
+    /**
+     * Barra vertical arrastável: cliques curtos acionam os botões e
+     * arrastes (> 10dp) movem a barra para qualquer lado da tela.
+     */
+    private inner class DraggableBarLayout(
+        ctx: Context,
+        private val params: WindowManager.LayoutParams
+    ) : LinearLayout(ctx) {
+        private var dragStartX = 0
+        private var dragStartY = 0
+        private var touchStartX = 0f
+        private var touchStartY = 0f
+        private var isDragging = false
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = params.x
+                    dragStartY = params.y
+                    touchStartX = ev.rawX
+                    touchStartY = ev.rawY
+                    isDragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - touchStartX
+                    val dy = ev.rawY - touchStartY
+                    if (hypot(dx, dy) > 10f * density) {
+                        isDragging = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val dm = context.resources.displayMetrics
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    if (isDragging) {
+                        val dx = (event.rawX - touchStartX).toInt()
+                        val dy = (event.rawY - touchStartY).toInt()
+                        params.x = (dragStartX + dx).coerceIn(0, (dm.widthPixels - width).coerceAtLeast(0))
+                        params.y = (dragStartY + dy).coerceIn(0, (dm.heightPixels - height).coerceAtLeast(0))
+                        try { wm.updateViewLayout(this, params) } catch (_: Exception) {}
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (isDragging) {
+                        isDragging = false
+                        return true
+                    }
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+    }
+
+    /**
+     * Camada transparente não-tocável com as faixas verdes semitransparentes
+     * e setas indicando a direção do arraste (ex.: 1 → 1).
+     */
+    private inner class SwipeBandCanvasView(ctx: Context) : View(ctx) {
+        private val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#554ADE80")
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#052E16")
+            style = Paint.Style.FILL
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat().coerceAtLeast(1f)
+            val h = height.toFloat().coerceAtLeast(1f)
+            val radius = 21f * density
+            bandPaint.strokeWidth = radius * 2.05f
+
+            for (step in steps) {
+                if (step.type != ClickerStepType.SWIPE) continue
+                val sx = step.startXRatio * w
+                val sy = step.startYRatio * h
+                val ex = step.endXRatio * w
+                val ey = step.endYRatio * h
+                val dist = hypot(ex - sx, ey - sy)
+                if (dist > radius * 1.2f) {
+                    canvas.drawLine(sx, sy, ex, ey, bandPaint)
+                    // Ambas as setas apontam na direção do arraste (início → fim), igual à foto
+                    drawDirectionArrow(canvas, sx, sy, ex, ey, radius + 6f * density)
+                    if (dist > radius * 3.1f) {
+                        drawDirectionArrow(canvas, ex, ey, sx, sy, radius + 6f * density, flip = true)
+                    }
+                }
+            }
+        }
+
+        private fun drawDirectionArrow(
+            canvas: Canvas,
+            fx: Float,
+            fy: Float,
+            tx: Float,
+            ty: Float,
+            offset: Float,
+            flip: Boolean = false
+        ) {
+            val posAngle = atan2((ty - fy).toDouble(), (tx - fx).toDouble())
+            val dirAngle = if (flip) posAngle + Math.PI else posAngle
+            val ax = fx + (cos(posAngle) * offset).toFloat()
+            val ay = fy + (sin(posAngle) * offset).toFloat()
+            val size = 5.5f * density
+            val p = Path().apply {
+                moveTo(ax + (cos(dirAngle) * size).toFloat(), ay + (sin(dirAngle) * size).toFloat())
+                lineTo(ax + (cos(dirAngle + 2.3) * size).toFloat(), ay + (sin(dirAngle + 2.3) * size).toFloat())
+                lineTo(ax + (cos(dirAngle - 2.3) * size).toFloat(), ay + (sin(dirAngle - 2.3) * size).toFloat())
+                close()
+            }
+            canvas.drawPath(p, arrowPaint)
+        }
+    }
+
+    /**
+     * Círculo verde numerado individual e arrastável (1, 2, 3...).
+     * Como é uma janela compacta, o restante da tela continua 100% clicável.
+     */
+    private inner class TargetHandleView(
+        ctx: Context,
+        private val label: String,
+        private val stepIndex: Int,
+        private val isEndHandle: Boolean,
+        private val params: WindowManager.LayoutParams
+    ) : View(ctx) {
+        private val circleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#9922C55E")
+            style = Paint.Style.FILL
+        }
+        private val circleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#16A34A")
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f * density
+        }
+        private val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#15803D")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * density
+        }
+        private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#052E16")
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 16f * density
+        }
+
+        private var dragStartX = 0
+        private var dragStartY = 0
+        private var touchStartX = 0f
+        private var touchStartY = 0f
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = (minOf(width, height) / 2f) - 2f * density
+            canvas.drawCircle(cx, cy, r, circleFillPaint)
+            canvas.drawCircle(cx, cy, r, circleStrokePaint)
+            canvas.drawLine(cx - r, cy, cx + r, cy, crossPaint)
+            canvas.drawLine(cx, cy - r, cx, cy + r, crossPaint)
+            val yOffset = (numPaint.descent() + numPaint.ascent()) / 2f
+            canvas.drawText(label, cx, cy - yOffset, numPaint)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (isPlaying || !targetsVisible) return false
+            val dm = context.resources.displayMetrics
+            val size = handleSizePx
+            val half = size / 2f
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = params.x
+                    dragStartY = params.y
+                    touchStartX = event.rawX
+                    touchStartY = event.rawY
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - touchStartX).toInt()
+                    val dy = (event.rawY - touchStartY).toInt()
+                    params.x = (dragStartX + dx).coerceIn(0, (dm.widthPixels - size).coerceAtLeast(0))
+                    params.y = (dragStartY + dy).coerceIn(0, (dm.heightPixels - size).coerceAtLeast(0))
+                    try { wm.updateViewLayout(this, params) } catch (_: Exception) {}
+
+                    if (stepIndex in steps.indices) {
+                        val nx = ((params.x + half) / dm.widthPixels.toFloat()).coerceIn(0.05f, 0.95f)
+                        val ny = ((params.y + half) / dm.heightPixels.toFloat()).coerceIn(0.06f, 0.92f)
+                        val cur = steps[stepIndex]
+                        steps[stepIndex] = if (isEndHandle) {
+                            cur.copy(endXRatio = nx, endYRatio = ny)
+                        } else {
+                            cur.copy(startXRatio = nx, startYRatio = ny)
+                        }
+                        bandLayerView?.invalidate()
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    saveStepsToStorage(showToast = false)
+                    return true
+                }
+            }
+            return false
+        }
+    }
+}
