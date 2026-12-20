@@ -728,7 +728,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Pop-up Flutuante e Alertas"
+                        android:text="Pop-up Flutuante e Voz"
                         android:textColor="#FFFFFF"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -740,16 +740,6 @@
                         android:layout_marginTop="8dp"
                         android:buttonTint="#10B981"
                         android:text="Ler corrida por voz (Aceitar / Analisar / Recusar)"
-                        android:textColor="#E2E8F0"
-                        android:textSize="12.5sp" />
-
-                    <CheckBox
-                        android:id="@+id/switchPushHeadsUpEnabled"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:buttonTint="#10B981"
-                        android:text="Exibir notificação flutuante do sistema (Push Heads-up)"
                         android:textColor="#E2E8F0"
                         android:textSize="12.5sp" />
 

@@ -404,9 +404,8 @@ object RideParser {
         val hasOfferBtnInAll = allLines.any { OFFER_BUTTON_REGEX.matches(it.trim()) }
         val is99List = (DriverSettings.is99Package(packageName) || packageName.lowercase().contains("99")) &&
             (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
-        val hasIdleMarker = IDLE_SCREEN_MARKERS.any { joined.contains(it) }
 
-        if ((hasOfferBtnInAll && !hasIdleMarker) || is99List) {
+        if (hasOfferBtnInAll || is99List) {
             val fares = extractMainFareOccurrences(allLines)
             val pairs = extractTimeDistancePairs(allLines)
             if (fares.isNotEmpty() && pairs.isNotEmpty()) {
@@ -751,10 +750,9 @@ object RideParser {
                 joinedAll.contains("escolha uma")
             )
 
-        // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas, ganhos ou bolhas soltas)
+        // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas sem botão de oferta)
         if (isUber) {
-            val hasIdle = IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }
-            if (!hasOfferButton || structuredPairs.isEmpty() || (structuredPairs.size < 2 && hasIdle)) return null
+            if (!hasOfferButton || structuredPairs.isEmpty()) return null
         } else {
             val validNonUberCard = (hasOfferButton && structuredPairs.isNotEmpty()) ||
                 (has99ListHeader && structuredPairs.size >= 2)

@@ -81,7 +81,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        RideNotificationHelper.ensureChannels(this)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -593,7 +592,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         view.findViewById<Button>(R.id.btnDialogTestNotification).setOnClickListener {
-            RideNotificationHelper.showTestPushNotification(this)
             val dm = resources.displayMetrics
             val sampleOffer = RideOffer(
                 id = "test_overlay",
@@ -625,7 +623,7 @@ class MainActivity : AppCompatActivity() {
             if (sampleSettings.voiceReadEnabled) {
                 voiceSpeaker?.speakRideVerdict(sampleOffer.fareBRL, sampleCalc.verdict)
             }
-            Toast.makeText(this, "Teste de pop-up e notificação enviado", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Teste de pop-up flutuante enviado", Toast.LENGTH_SHORT).show()
         }
 
         val dialog = AlertDialog.Builder(this)
@@ -818,7 +816,6 @@ class MainActivity : AppCompatActivity() {
         updateHistoryFilterButtons()
 
         binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
-        binding.switchPushHeadsUpEnabled.isChecked = s.pushHeadsUpEnabled
         binding.cbReadUber.isChecked = s.readUberEnabled
         binding.cbRead99.isChecked = s.read99Enabled
         binding.cbReadInDrive.isChecked = s.readInDriveEnabled
@@ -863,7 +860,7 @@ class MainActivity : AppCompatActivity() {
             clickerMode = selectedClickerMode,
             popupPosition = pos,
             voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked,
-            pushHeadsUpEnabled = binding.switchPushHeadsUpEnabled.isChecked,
+            pushHeadsUpEnabled = false,
             readUberEnabled = binding.cbReadUber.isChecked,
             read99Enabled = binding.cbRead99.isChecked,
             readInDriveEnabled = binding.cbReadInDrive.isChecked,
@@ -889,7 +886,7 @@ class MainActivity : AppCompatActivity() {
         fun tag(ok: Boolean) = if (ok) "Liberado" else "Pendente"
 
         return buildString {
-            appendLine("Notificações Push e Flutuantes: ${tag(notifOk)}")
+            appendLine("Modo de alerta: somente pop-up flutuante (sem barra superior)")
             appendLine("Sobrepor na Tela (Pop-up): ${tag(overlayOk)}")
             appendLine(
                 if (accessOk) {

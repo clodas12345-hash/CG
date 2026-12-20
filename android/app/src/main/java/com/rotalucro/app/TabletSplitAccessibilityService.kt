@@ -167,7 +167,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        RideNotificationHelper.ensureChannels(this)
         overlayManager = FloatingOverlayManager(this)
         voiceSpeaker = RideVoiceSpeaker(this)
         cachedSettings = RideStorage.loadSettings(this)
@@ -266,20 +265,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict)
         }
 
-        // 3) Histórico (salva como DETECTED até o motorista aceitar!) e push heads-up em background
+        // 3) Histórico (salva como DETECTED até o motorista aceitar!) — sem notificação na barra superior
         val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
         pendingOffers[pkg] = PendingOffer(id = offer.id, timestampMs = now, savedCard = savedCard)
-        val pushEnabled = settings.pushHeadsUpEnabled
         ioExecutor.execute {
             try {
                 RideStorage.saveCard(applicationContext, savedCard)
             } catch (_: Exception) {
-            }
-            if (pushEnabled) {
-                try {
-                    RideNotificationHelper.showFloatingRideNotification(applicationContext, offer, calc)
-                } catch (_: Exception) {
-                }
             }
         }
         return true
