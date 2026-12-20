@@ -70,6 +70,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var pausedUntilMs: Long = 0L
     private val lastOfferSignatures = mutableMapOf<String, String>()
     private val lastOfferTimestamps = mutableMapOf<String, Long>()
+    private val dismissedOfferSignatures = mutableMapOf<String, String>()
+    private val dismissedOfferTimestamps = mutableMapOf<String, Long>()
     private val pendingOffers = mutableMapOf<String, PendingOffer>()
     private val lastInTripCheckMs = mutableMapOf<String, Long>()
     private val lastScanByPackageMs = mutableMapOf<String, Long>()
@@ -262,12 +264,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val signature = "${offer.fareBRL}_${offer.originAddress}_${offer.destinationAddress}"
         val lastSig = lastOfferSignatures[pkg]
         val lastTime = lastOfferTimestamps[pkg] ?: 0L
-        if (lastSig == signature && (now - lastTime) < 12_000L) {
+        val dismissedSig = dismissedOfferSignatures[pkg]
+        val dismissedAt = dismissedOfferTimestamps[pkg] ?: 0L
+        val recentlyDismissedSame = dismissedSig == signature && (now - dismissedAt) < 45_000L
+        if ((lastSig == signature && (now - lastTime) < 12_000L) || recentlyDismissedSame) {
             foundOfferPackages.add(pkg)
             return true
         }
         lastOfferSignatures[pkg] = signature
         lastOfferTimestamps[pkg] = now
+        dismissedOfferSignatures.remove(pkg)
+        dismissedOfferTimestamps.remove(pkg)
         foundOfferPackages.add(pkg)
 
         val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
@@ -282,12 +289,22 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente (< 1ms na main thread)
         if (::overlayManager.isInitialized) {
-            overlayManager.showSemaphorePopup(pkg, effectiveBounds, offer, calc, settings) { err ->
-                lastScanStatus = err
-                // Permite tentar exibir novamente no próximo evento se falhou (ex: permissão liberada depois)
-                lastOfferSignatures.remove(pkg)
-                lastOfferTimestamps.remove(pkg)
-            }
+            overlayManager.showSemaphorePopup(
+                packageName = pkg,
+                windowBounds = effectiveBounds,
+                offer = offer,
+                calc = calc,
+                settings = settings,
+                onUserDismissed = { dismissedPkg ->
+                    markOfferDismissedByUser(dismissedPkg)
+                },
+                onError = { err ->
+                    lastScanStatus = err
+                    // Permite tentar exibir novamente no próximo evento se falhou (ex: permissão liberada depois)
+                    lastOfferSignatures.remove(pkg)
+                    lastOfferTimestamps.remove(pkg)
+                }
+            )
         }
 
         // Reinicia o timer de fechamento automático (não deixa o timer antigo fechar o cartão novo)
@@ -356,12 +373,23 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun markOfferDismissedByUser(pkg: String) {
+        dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
+        val sig = lastOfferSignatures[pkg]
+        if (sig != null) {
+            dismissedOfferSignatures[pkg] = sig
+            dismissedOfferTimestamps[pkg] = System.currentTimeMillis()
+        }
+    }
+
     private fun markPendingOfferDecision(pkg: String, decision: String, statusLabel: String) {
         val pending = pendingOffers.remove(pkg) ?: return
         val ageMs = System.currentTimeMillis() - pending.timestampMs
         if (ageMs > 45_000L) return
 
         dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
+        dismissedOfferSignatures.remove(pkg)
+        dismissedOfferTimestamps.remove(pkg)
         overlayManager.dismissPopup(pkg)
         lastScanStatus = statusLabel
 
@@ -425,6 +453,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             markPendingOfferDecision(pkg, "ACCEPTED", "Corrida ACEITA salva no histórico e Mapa de Calor")
         } else if (isRejectClick) {
             markPendingOfferDecision(pkg, "REJECTED", "Corrida recusada")
+        } else if ((System.currentTimeMillis() - pending.timestampMs) >= 350L) {
+            // Qualquer clique em outro ponto da tela também oculta o pop-up imediatamente
+            markOfferDismissedByUser(pkg)
+            if (::overlayManager.isInitialized) {
+                overlayManager.dismissPopup(pkg)
+            }
         }
     }
 

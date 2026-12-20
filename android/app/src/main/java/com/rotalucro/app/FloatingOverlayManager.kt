@@ -82,6 +82,7 @@ class FloatingOverlayManager(private val context: Context) {
         offer: RideOffer,
         calc: RideCalculation,
         settings: DriverSettings = DriverSettings(),
+        onUserDismissed: ((String) -> Unit)? = null,
         onError: ((String) -> Unit)? = null
     ) {
         if (!Settings.canDrawOverlays(context)) {
@@ -171,6 +172,7 @@ class FloatingOverlayManager(private val context: Context) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
@@ -180,12 +182,25 @@ class FloatingOverlayManager(private val context: Context) {
                 windowAnimations = 0
             }
 
-            // Um único toque na tela flutuante fecha instantaneamente
+            // Qualquer toque na tela (dentro ou fora do cartão flutuante) oculta instantaneamente
+            val shownAtMs = System.currentTimeMillis()
             view.setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    dismissPopupImmediate(packageName)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dismissPopupImmediate(packageName)
+                        onUserDismissed?.invoke(packageName)
+                        true
+                    }
+                    MotionEvent.ACTION_OUTSIDE -> {
+                        // Pequena proteção para o toque que abriu a oferta não fechar no mesmo instante
+                        if ((System.currentTimeMillis() - shownAtMs) >= 250L) {
+                            dismissPopupImmediate(packageName)
+                            onUserDismissed?.invoke(packageName)
+                        }
+                        false
+                    }
+                    else -> false
                 }
-                true
             }
 
             try {

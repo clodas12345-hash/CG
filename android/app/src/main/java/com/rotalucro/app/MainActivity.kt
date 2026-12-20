@@ -734,7 +734,7 @@ class MainActivity : AppCompatActivity() {
                 tripDistanceKm = 7.2,
                 tripTimeMin = 17,
                 originAddress = "Teste de pop-up flutuante",
-                destinationAddress = "Toque no cartão para fechar",
+                destinationAddress = "Toque em qualquer lugar para fechar",
                 originRegion = "Centro",
                 passengerRating = "4.95",
                 timestamp = System.currentTimeMillis(),
@@ -743,14 +743,15 @@ class MainActivity : AppCompatActivity() {
             val sampleSettings = collectSettingsFromUi()
             val sampleCalc = RideCalculator.calculate(sampleOffer, sampleSettings)
             FloatingOverlayManager(this).showSemaphorePopup(
-                "test_overlay",
-                android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels),
-                sampleOffer,
-                sampleCalc,
-                sampleSettings
-            ) { err ->
-                Toast.makeText(this, err, Toast.LENGTH_LONG).show()
-            }
+                packageName = "test_overlay",
+                windowBounds = android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels),
+                offer = sampleOffer,
+                calc = sampleCalc,
+                settings = sampleSettings,
+                onError = { err ->
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                }
+            )
             if (sampleSettings.voiceReadEnabled) {
                 voiceSpeaker?.speakRideVerdict(sampleOffer.fareBRL, sampleCalc.verdict)
             }
