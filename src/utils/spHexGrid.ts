@@ -90,6 +90,108 @@ export const SP_NEIGHBORHOODS: Array<{ name: string; lat: number; lng: number; z
   { name: 'Mairiporã', lat: -23.3189, lng: -46.5869, zoom: 10 },
 ];
 
+export type SpZoneCategory =
+  | 'Centro'
+  | 'Zona Sul'
+  | 'Zona Oeste'
+  | 'Zona Norte'
+  | 'Zona Leste'
+  | 'Grande SP';
+
+export interface SpRegionPreset {
+  id: string;
+  name: string;
+  zone: SpZoneCategory;
+  lat: number;
+  lng: number;
+  tier: HexTierId;
+  defaultZoom: number;
+}
+
+export const SP_ZONE_CATEGORIES: SpZoneCategory[] = [
+  'Centro',
+  'Zona Sul',
+  'Zona Oeste',
+  'Zona Norte',
+  'Zona Leste',
+  'Grande SP',
+];
+
+export const SP_REGION_PRESETS: SpRegionPreset[] = [
+  // Centro
+  { id: 'centro_se', name: 'Centro Histórico / Sé', zone: 'Centro', lat: -23.5505, lng: -46.6333, tier: 'c', defaultZoom: 13.0 },
+  { id: 'republica', name: 'República / Sta. Cecília', zone: 'Centro', lat: -23.5431, lng: -46.6433, tier: 'c', defaultZoom: 13.5 },
+  { id: 'higienopolis', name: 'Higienópolis / Pacaembu', zone: 'Centro', lat: -23.5453, lng: -46.6606, tier: 'c', defaultZoom: 13.5 },
+  { id: 'consolacao', name: 'Consolação / Bela Vista', zone: 'Centro', lat: -23.5569, lng: -46.6531, tier: 'c', defaultZoom: 13.5 },
+  { id: 'paulista', name: 'Av. Paulista / Jardins', zone: 'Centro', lat: -23.5614, lng: -46.6559, tier: 'c', defaultZoom: 13.5 },
+  { id: 'liberdade', name: 'Liberdade / Aclimação', zone: 'Centro', lat: -23.5665, lng: -46.6345, tier: 'c', defaultZoom: 13.5 },
+  { id: 'bras', name: 'Brás / Pari', zone: 'Centro', lat: -23.5427, lng: -46.6152, tier: 'c', defaultZoom: 13.5 },
+  { id: 'bom_retiro', name: 'Bom Retiro / Luz', zone: 'Centro', lat: -23.5284, lng: -46.6368, tier: 'c', defaultZoom: 13.5 },
+  { id: 'cambuci', name: 'Cambuci', zone: 'Centro', lat: -23.5653, lng: -46.6194, tier: 'c', defaultZoom: 13.5 },
+  // Zona Sul
+  { id: 'vila_mariana', name: 'Vila Mariana', zone: 'Zona Sul', lat: -23.5892, lng: -46.6347, tier: 'c', defaultZoom: 13.5 },
+  { id: 'paraiso', name: 'Paraíso', zone: 'Zona Sul', lat: -23.5754, lng: -46.6416, tier: 'c', defaultZoom: 13.5 },
+  { id: 'moema', name: 'Moema', zone: 'Zona Sul', lat: -23.6012, lng: -46.6657, tier: 'c', defaultZoom: 13.5 },
+  { id: 'itaim_bibi', name: 'Itaim Bibi', zone: 'Zona Sul', lat: -23.5844, lng: -46.6786, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_olimpia', name: 'Vila Olímpia', zone: 'Zona Sul', lat: -23.5955, lng: -46.6852, tier: 'c', defaultZoom: 13.5 },
+  { id: 'brooklin', name: 'Brooklin', zone: 'Zona Sul', lat: -23.6105, lng: -46.6897, tier: 'c', defaultZoom: 13.5 },
+  { id: 'campo_belo', name: 'Campo Belo', zone: 'Zona Sul', lat: -23.6213, lng: -46.6697, tier: 'c', defaultZoom: 13.5 },
+  { id: 'congonhas', name: 'Aeroporto Congonhas', zone: 'Zona Sul', lat: -23.6261, lng: -46.6564, tier: 'c', defaultZoom: 13.5 },
+  { id: 'saude', name: 'Saúde / Pça. da Árvore', zone: 'Zona Sul', lat: -23.6143, lng: -46.6378, tier: 'c', defaultZoom: 13.5 },
+  { id: 'ipiranga', name: 'Ipiranga', zone: 'Zona Sul', lat: -23.5868, lng: -46.6095, tier: 'c', defaultZoom: 13.5 },
+  { id: 'jabaquara', name: 'Jabaquara', zone: 'Zona Sul', lat: -23.6462, lng: -46.6413, tier: 'd', defaultZoom: 12.5 },
+  { id: 'morumbi', name: 'Morumbi', zone: 'Zona Sul', lat: -23.6001, lng: -46.7165, tier: 'd', defaultZoom: 12.5 },
+  { id: 'santo_amaro', name: 'Santo Amaro / Chác. Sto. Antônio', zone: 'Zona Sul', lat: -23.6487, lng: -46.7062, tier: 'd', defaultZoom: 12.5 },
+  { id: 'interlagos', name: 'Interlagos / Socorro', zone: 'Zona Sul', lat: -23.6869, lng: -46.7009, tier: 'd', defaultZoom: 12.5 },
+  { id: 'capao_redondo', name: 'Capão Redondo / Campo Limpo', zone: 'Zona Sul', lat: -23.6615, lng: -46.7689, tier: 'd', defaultZoom: 12.0 },
+  // Zona Oeste
+  { id: 'pinheiros', name: 'Pinheiros', zone: 'Zona Oeste', lat: -23.5673, lng: -46.6939, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_madalena', name: 'Vila Madalena', zone: 'Zona Oeste', lat: -23.5533, lng: -46.6915, tier: 'c', defaultZoom: 13.5 },
+  { id: 'perdizes', name: 'Perdizes / Pompeia', zone: 'Zona Oeste', lat: -23.5356, lng: -46.6789, tier: 'c', defaultZoom: 13.5 },
+  { id: 'barra_funda', name: 'Barra Funda', zone: 'Zona Oeste', lat: -23.5256, lng: -46.6673, tier: 'c', defaultZoom: 13.5 },
+  { id: 'lapa', name: 'Lapa', zone: 'Zona Oeste', lat: -23.5218, lng: -46.7024, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_leopoldina', name: 'Vila Leopoldina', zone: 'Zona Oeste', lat: -23.5269, lng: -46.7312, tier: 'c', defaultZoom: 13.5 },
+  { id: 'butanta', name: 'Butantã / USP', zone: 'Zona Oeste', lat: -23.5718, lng: -46.7192, tier: 'd', defaultZoom: 12.5 },
+  { id: 'jaguare', name: 'Jaguaré', zone: 'Zona Oeste', lat: -23.5453, lng: -46.7469, tier: 'c', defaultZoom: 13.0 },
+  { id: 'pirituba', name: 'Pirituba', zone: 'Zona Oeste', lat: -23.4882, lng: -46.7279, tier: 'd', defaultZoom: 12.5 },
+  { id: 'jaragua', name: 'Jaraguá / Perus', zone: 'Zona Oeste', lat: -23.4508, lng: -46.7468, tier: 'd', defaultZoom: 12.0 },
+  // Zona Norte
+  { id: 'serra_cantareira', name: 'Serra da Cantareira (Toda)', zone: 'Zona Norte', lat: -23.4375, lng: -46.6365, tier: 'e', defaultZoom: 10.0 },
+  { id: 'santana', name: 'Santana', zone: 'Zona Norte', lat: -23.5028, lng: -46.6258, tier: 'c', defaultZoom: 13.0 },
+  { id: 'tucuruvi', name: 'Tucuruvi', zone: 'Zona Norte', lat: -23.4796, lng: -46.6031, tier: 'c', defaultZoom: 13.0 },
+  { id: 'mandaqui', name: 'Mandaqui / Horto Florestal', zone: 'Zona Norte', lat: -23.4748, lng: -46.6433, tier: 'd', defaultZoom: 12.5 },
+  { id: 'tremembe', name: 'Tremembé / Jaçanã', zone: 'Zona Norte', lat: -23.4577, lng: -46.5975, tier: 'd', defaultZoom: 12.5 },
+  { id: 'casa_verde', name: 'Casa Verde', zone: 'Zona Norte', lat: -23.5078, lng: -46.6556, tier: 'c', defaultZoom: 13.0 },
+  { id: 'freguesia_o', name: 'Freguesia do Ó', zone: 'Zona Norte', lat: -23.4959, lng: -46.6967, tier: 'c', defaultZoom: 13.0 },
+  { id: 'brasilandia', name: 'Brasilândia / Cachoeirinha', zone: 'Zona Norte', lat: -23.4654, lng: -46.6836, tier: 'd', defaultZoom: 12.5 },
+  { id: 'vila_guilherme', name: 'Vila Guilherme', zone: 'Zona Norte', lat: -23.5131, lng: -46.6079, tier: 'c', defaultZoom: 13.0 },
+  { id: 'vila_maria', name: 'Vila Maria', zone: 'Zona Norte', lat: -23.5122, lng: -46.5889, tier: 'c', defaultZoom: 13.0 },
+  { id: 'tiete_anhembi', name: 'Rod. Tietê / Anhembi', zone: 'Zona Norte', lat: -23.5159, lng: -46.6247, tier: 'c', defaultZoom: 13.5 },
+  // Zona Leste
+  { id: 'tatuape', name: 'Tatuapé', zone: 'Zona Leste', lat: -23.5401, lng: -46.5766, tier: 'c', defaultZoom: 13.0 },
+  { id: 'analia_franco', name: 'Anália Franco', zone: 'Zona Leste', lat: -23.5597, lng: -46.5644, tier: 'c', defaultZoom: 13.0 },
+  { id: 'mooca', name: 'Mooca', zone: 'Zona Leste', lat: -23.5553, lng: -46.5961, tier: 'c', defaultZoom: 13.5 },
+  { id: 'belem_bresser', name: 'Belém / Bresser', zone: 'Zona Leste', lat: -23.5419, lng: -46.5939, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_prudente', name: 'Vila Prudente', zone: 'Zona Leste', lat: -23.5835, lng: -46.5819, tier: 'c', defaultZoom: 13.0 },
+  { id: 'penha', name: 'Penha', zone: 'Zona Leste', lat: -23.5249, lng: -46.5442, tier: 'c', defaultZoom: 13.0 },
+  { id: 'vila_matilde', name: 'Vila Matilde', zone: 'Zona Leste', lat: -23.5336, lng: -46.5245, tier: 'c', defaultZoom: 13.0 },
+  { id: 'aricanduva', name: 'Aricanduva / Vila Formosa', zone: 'Zona Leste', lat: -23.5681, lng: -46.5356, tier: 'd', defaultZoom: 12.5 },
+  { id: 'itaquera', name: 'Itaquera', zone: 'Zona Leste', lat: -23.5425, lng: -46.4562, tier: 'd', defaultZoom: 12.5 },
+  { id: 'sao_miguel', name: 'São Miguel Paulista', zone: 'Zona Leste', lat: -23.4926, lng: -46.4408, tier: 'd', defaultZoom: 12.0 },
+  { id: 'sao_mateus', name: 'São Mateus', zone: 'Zona Leste', lat: -23.6096, lng: -46.4731, tier: 'd', defaultZoom: 12.0 },
+  // Grande SP
+  { id: 'gru_aeroporto', name: 'Aeroporto de Guarulhos (GRU)', zone: 'Grande SP', lat: -23.4356, lng: -46.4731, tier: 'd', defaultZoom: 12.0 },
+  { id: 'guarulhos_centro', name: 'Guarulhos (Centro)', zone: 'Grande SP', lat: -23.4543, lng: -46.5333, tier: 'e', defaultZoom: 10.5 },
+  { id: 'mairipora', name: 'Mairiporã', zone: 'Grande SP', lat: -23.3189, lng: -46.5869, tier: 'e', defaultZoom: 10.0 },
+  { id: 'osasco', name: 'Osasco', zone: 'Grande SP', lat: -23.5325, lng: -46.7917, tier: 'e', defaultZoom: 11.0 },
+  { id: 'barueri_alphaville', name: 'Barueri / Alphaville', zone: 'Grande SP', lat: -23.4995, lng: -46.8511, tier: 'e', defaultZoom: 10.5 },
+  { id: 'taboao_serra', name: 'Taboão da Serra', zone: 'Grande SP', lat: -23.6089, lng: -46.7575, tier: 'd', defaultZoom: 12.0 },
+  { id: 'sao_caetano', name: 'São Caetano do Sul', zone: 'Grande SP', lat: -23.6229, lng: -46.5548, tier: 'd', defaultZoom: 12.0 },
+  { id: 'santo_andre', name: 'Santo André', zone: 'Grande SP', lat: -23.6639, lng: -46.5383, tier: 'e', defaultZoom: 11.0 },
+  { id: 'sao_bernardo', name: 'São Bernardo do Campo', zone: 'Grande SP', lat: -23.6914, lng: -46.5646, tier: 'e', defaultZoom: 11.0 },
+  { id: 'diadema', name: 'Diadema', zone: 'Grande SP', lat: -23.6865, lng: -46.6205, tier: 'd', defaultZoom: 12.0 },
+];
+
 export function isValidHexTier(value: string): value is HexTierId {
   return value in TIER_MAP;
 }
@@ -546,8 +648,79 @@ export function healAndJoinPreferredHexKeys(
   return Array.from(keySet);
 }
 
+export function sanitizePreferredHexKeys(rawKeys: string[]): string[] {
+  if (rawKeys.length === 0) return [];
+  if (rawKeys.some((k) => k.startsWith('!'))) {
+    return healAndJoinPreferredHexKeys(rawKeys);
+  }
+  const clean = new Set<string>();
+  for (const rk of rawKeys) {
+    const parsed = parseHexKey(rk);
+    if (parsed) clean.add(makeHexKey(parsed.tier, parsed.q, parsed.r));
+  }
+  return Array.from(clean);
+}
+
 /**
- * Aplica pintura (+ Marcar -> ativa verde e junta áreas) ou remoção (- Remover) sem gerar recortes vermelhos.
+ * Desmarca um hexágono limpo sem criar recortes vermelhos:
+ * se estiver coberto por um hexágono macro maior, subdivide as camadas que contêm o ponto
+ * preservando o entorno verde e deixando somente a região clicada em branco.
+ */
+export function unmarkHexCleanly(
+  keySet: Set<string>,
+  tier: HexTierId,
+  q: number,
+  r: number,
+  maxTotalKeys = 4000
+): void {
+  const myIdx = tierIndexFineToCoarse(tier);
+  if (myIdx < 0) return;
+  const [tLat, tLng] = axialToLatLng(q, r, tier);
+
+  for (let i = HEX_TIERS_FINE_TO_COARSE.length - 1; i > myIdx; i--) {
+    const ct = HEX_TIERS_FINE_TO_COARSE[i].id;
+    const ctSpacing = spacingForMode(ct);
+    const { q: cq, r: cr } = latLngToAxial(tLat, tLng, ct);
+    const coarseKey = makeHexKey(ct, cq, cr);
+    if (!keySet.has(coarseKey)) continue;
+    keySet.delete(coarseKey);
+
+    const subTier = HEX_TIERS_FINE_TO_COARSE[i - 1].id;
+    const subSpacing = spacingForMode(subTier);
+    const { q: centerSubQ, r: centerSubR } = latLngToAxial(tLat, tLng, subTier);
+    const rad = Math.ceil(ctSpacing / subSpacing) + 2;
+    for (let dq = -rad; dq <= rad; dq++) {
+      for (let dr = -rad; dr <= rad; dr++) {
+        const sq = centerSubQ + dq;
+        const sr = centerSubR + dr;
+        const [sLat, sLng] = axialToLatLng(sq, sr, subTier);
+        const owner = latLngToAxial(sLat, sLng, ct);
+        if (owner.q === cq && owner.r === cr && keySet.size < maxTotalKeys) {
+          keySet.add(makeHexKey(subTier, sq, sr));
+        }
+      }
+    }
+  }
+
+  keySet.delete(makeHexKey(tier, q, r));
+  if (myIdx > 0) {
+    for (const existing of Array.from(keySet)) {
+      const ep = parseHexKey(existing);
+      if (!ep) continue;
+      if (tierIndexFineToCoarse(ep.tier) < myIdx) {
+        const [eLat, eLng] = axialToLatLng(ep.q, ep.r, ep.tier);
+        const owner = latLngToAxial(eLat, eLng, tier);
+        if (owner.q === q && owner.r === r) {
+          keySet.delete(existing);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Aplica pintura (+ Marcar -> ativa verde e junta áreas, ou desmarca ao clicar de novo em 1 hex já verde)
+ * ou remoção (- Remover) sem gerar recortes vermelhos.
  */
 export function applyBrushToPreferredKeys(
   currentKeys: string[],
@@ -565,9 +738,18 @@ export function applyBrushToPreferredKeys(
   }
 
   const affected = getBrushHexKeys(tier, centerQ, centerR, brushRadius);
-  const myIdx = tierIndexFineToCoarse(tier);
 
   if (paintMode === 'add') {
+    if (brushRadius === 0) {
+      const targetKey = makeHexKey(tier, centerQ, centerR);
+      const alreadyActive =
+        nextSet.has(targetKey) || isCoveredByCoarserGreen(centerQ, centerR, tier, nextSet);
+      if (alreadyActive) {
+        unmarkHexCleanly(nextSet, tier, centerQ, centerR, maxTotalKeys);
+        return Array.from(nextSet);
+      }
+    }
+
     for (const key of affected) {
       const parsed = parseHexKey(key);
       if (!parsed) continue;
@@ -579,28 +761,58 @@ export function applyBrushToPreferredKeys(
     return healAndJoinPreferredHexKeys(Array.from(nextSet), maxTotalKeys);
   } else {
     for (const key of affected) {
-      nextSet.delete(key);
       const parsed = parseHexKey(key);
       if (!parsed) continue;
-      const [hcLat, hcLng] = axialToLatLng(parsed.q, parsed.r, tier);
-      if (myIdx > 0) {
-        for (const existing of Array.from(nextSet)) {
-          const ep = parseHexKey(existing);
-          if (!ep) continue;
-          if (tierIndexFineToCoarse(ep.tier) < myIdx) {
-            const [eLat, eLng] = axialToLatLng(ep.q, ep.r, ep.tier);
-            const owner = latLngToAxial(eLat, eLng, tier);
-            if (owner.q === parsed.q && owner.r === parsed.r) {
-              nextSet.delete(existing);
-            }
-          }
-        }
+      unmarkHexCleanly(nextSet, parsed.tier, parsed.q, parsed.r, maxTotalKeys);
+    }
+    return Array.from(nextSet);
+  }
+}
+
+export function isSpRegionSelected(preset: SpRegionPreset, preferredKeys: string[]): boolean {
+  if (preferredKeys.length === 0) return false;
+  return isPointInPreferredHexes(preset.lat, preset.lng, new Set(preferredKeys));
+}
+
+export function toggleSpRegionPreset(
+  currentKeys: string[],
+  preset: SpRegionPreset,
+  select: boolean,
+  maxTotalKeys = 4000
+): string[] {
+  const nextSet = new Set(sanitizePreferredHexKeys(currentKeys));
+  const { q, r } = latLngToAxial(preset.lat, preset.lng, preset.tier);
+  if (select) {
+    if (nextSet.size < maxTotalKeys) {
+      nextSet.add(makeHexKey(preset.tier, q, r));
+    }
+    return healAndJoinPreferredHexKeys(Array.from(nextSet), maxTotalKeys);
+  } else {
+    unmarkHexCleanly(nextSet, preset.tier, q, r, maxTotalKeys);
+    return Array.from(nextSet);
+  }
+}
+
+export function applySpRegionPresetsBatch(
+  currentKeys: string[],
+  presets: SpRegionPreset[],
+  select: boolean,
+  maxTotalKeys = 4000
+): string[] {
+  const nextSet = new Set(sanitizePreferredHexKeys(currentKeys));
+  if (presets.length === 0) return Array.from(nextSet);
+  if (select) {
+    for (const preset of presets) {
+      const { q, r } = latLngToAxial(preset.lat, preset.lng, preset.tier);
+      if (nextSet.size < maxTotalKeys) {
+        nextSet.add(makeHexKey(preset.tier, q, r));
       }
-      for (let i = myIdx + 1; i < HEX_TIERS_FINE_TO_COARSE.length; i++) {
-        const ct = HEX_TIERS_FINE_TO_COARSE[i].id;
-        const { q: cq, r: cr } = latLngToAxial(hcLat, hcLng, ct);
-        nextSet.delete(makeHexKey(ct, cq, cr));
-      }
+    }
+    return healAndJoinPreferredHexKeys(Array.from(nextSet), maxTotalKeys);
+  } else {
+    for (const preset of presets) {
+      const { q, r } = latLngToAxial(preset.lat, preset.lng, preset.tier);
+      unmarkHexCleanly(nextSet, preset.tier, q, r, maxTotalKeys);
     }
     return Array.from(nextSet);
   }

@@ -14,12 +14,16 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -34,6 +38,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.widget.ImageViewCompat
 import com.rotalucro.app.databinding.ActivityMainBinding
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -66,6 +71,8 @@ class MainActivity : AppCompatActivity() {
     private var selectedHexPaintAdd: Boolean = true
     private var selectedPreferredHexKeys: Set<String> = emptySet()
     private var suppressAutoAcceptDialog: Boolean = false
+    private var selectedSpZoneFilter: String = "Todas"
+    private var spRegionSearchQuery: String = ""
 
     // History filters matching preview
     private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
@@ -1064,6 +1071,8 @@ class MainActivity : AppCompatActivity() {
             RideStorage.saveSettings(this, collectSettingsFromUi())
         }
 
+        setupSpRegionChecklistControls()
+
         binding.switchAutoAcceptEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
             if (isChecked) {
@@ -1308,6 +1317,221 @@ class MainActivity : AppCompatActivity() {
             posTotal == 0 -> "0 regiões selecionadas"
             else -> "$posTotal regiões ($macro macro · $bairro bairro · $micro micro)"
         }
+        renderSpRegionChecklist()
+    }
+
+    private fun normalizeSpSearch(input: String): String {
+        val norm = Normalizer.normalize(input.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        return norm.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+    }
+
+    private fun filteredSpRegionPresets(): List<SpRegionPreset> {
+        val query = normalizeSpSearch(spRegionSearchQuery)
+        return RideStorage.SP_REGION_PRESETS.filter { preset ->
+            val zoneOk = selectedSpZoneFilter == "Todas" || preset.zone == selectedSpZoneFilter
+            val queryOk = query.isEmpty() ||
+                normalizeSpSearch(preset.name).contains(query) ||
+                normalizeSpSearch(preset.zone).contains(query)
+            zoneOk && queryOk
+        }
+    }
+
+    private fun renderSpZoneFilterChips() {
+        val zones = listOf("Todas", "Centro", "Zona Sul", "Zona Oeste", "Zona Norte", "Zona Leste", "Grande SP")
+        val density = resources.displayMetrics.density
+        binding.llSpZoneFilterChips.removeAllViews()
+        for (zone in zones) {
+            val active = selectedSpZoneFilter == zone
+            val chip = Button(this).apply {
+                text = zone
+                isAllCaps = false
+                textSize = 11f
+                setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#CBD5E1"))
+                backgroundTintList = ColorStateList.valueOf(
+                    Color.parseColor(if (active) "#059669" else "#1E293B")
+                )
+                minimumWidth = 0
+                minWidth = 0
+                minimumHeight = (30 * density).toInt()
+                minHeight = (30 * density).toInt()
+                setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+                setOnClickListener {
+                    selectedSpZoneFilter = zone
+                    renderSpZoneFilterChips()
+                    renderSpRegionChecklist()
+                }
+            }
+            binding.llSpZoneFilterChips.addView(
+                chip,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (30 * density).toInt()
+                ).apply { marginEnd = (6 * density).toInt() }
+            )
+        }
+    }
+
+    private fun renderSpRegionChecklist() {
+        val totalPresets = RideStorage.SP_REGION_PRESETS.size
+        val activeCount = RideStorage.SP_REGION_PRESETS.count {
+            RideStorage.isSpRegionPresetSelected(it, selectedPreferredHexKeys)
+        }
+        binding.tvSpRegionListCount.text = "$activeCount / $totalPresets ativas"
+
+        val container = binding.llSpRegionChecklistContainer
+        container.removeAllViews()
+        val filtered = filteredSpRegionPresets()
+        val density = resources.displayMetrics.density
+
+        if (filtered.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "Nenhuma região encontrada para \"$spRegionSearchQuery\"."
+                textSize = 12f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding((8 * density).toInt(), (14 * density).toInt(), (8 * density).toInt(), (14 * density).toInt())
+            }
+            container.addView(emptyTv)
+            return
+        }
+
+        for (preset in filtered) {
+            val isCheckedNow = RideStorage.isSpRegionPresetSelected(preset, selectedPreferredHexKeys)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.parseColor(if (isCheckedNow) "#0D2E25" else "#0F172A"))
+                setPadding((6 * density).toInt(), (4 * density).toInt(), (6 * density).toInt(), (4 * density).toInt())
+            }
+
+            val cb = CheckBox(this).apply {
+                text = "${preset.name}  (${preset.zone})"
+                textSize = 12f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.parseColor(if (isCheckedNow) "#6EE7B7" else "#E2E8F0"))
+                buttonTintList = ColorStateList.valueOf(
+                    Color.parseColor(if (isCheckedNow) "#10B981" else "#64748B")
+                )
+                isChecked = isCheckedNow
+                setOnCheckedChangeListener { _, checked ->
+                    selectedPreferredHexKeys = RideStorage.toggleSpRegionPreset(
+                        selectedPreferredHexKeys,
+                        preset,
+                        checked
+                    )
+                    updateHexToolbarUi()
+                    binding.spHexPickerMapView.setState(
+                        selectedHexGridMode,
+                        selectedPreferredHexKeys,
+                        selectedHexBrush,
+                        selectedHexPaintAdd
+                    )
+                    RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+                }
+            }
+            row.addView(
+                cb,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+
+            val jumpBtn = Button(this).apply {
+                text = "Ver"
+                isAllCaps = false
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+                minimumWidth = 0
+                minWidth = 0
+                minimumHeight = (28 * density).toInt()
+                minHeight = (28 * density).toInt()
+                setPadding((9 * density).toInt(), 0, (9 * density).toInt(), 0)
+                setOnClickListener {
+                    binding.spHexPickerMapView.ensureInitialized()
+                    binding.spHexPickerMapView.jumpTo(preset.lat, preset.lng, preset.defaultZoom)
+                }
+            }
+            row.addView(
+                jumpBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (28 * density).toInt()
+                ).apply { marginStart = (6 * density).toInt() }
+            )
+
+            container.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (4 * density).toInt() }
+            )
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupSpRegionChecklistControls() {
+        renderSpZoneFilterChips()
+
+        binding.svSpRegionChecklist.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+            false
+        }
+
+        binding.etSpRegionSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                spRegionSearchQuery = s?.toString() ?: ""
+                renderSpRegionChecklist()
+            }
+        })
+
+        binding.btnSpRegionsSelectFiltered.setOnClickListener {
+            val filtered = filteredSpRegionPresets()
+            if (filtered.isEmpty()) return@setOnClickListener
+            selectedPreferredHexKeys = RideStorage.applySpRegionPresetsBatch(
+                selectedPreferredHexKeys,
+                filtered,
+                select = true
+            )
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(
+                selectedHexGridMode,
+                selectedPreferredHexKeys,
+                selectedHexBrush,
+                selectedHexPaintAdd
+            )
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            Toast.makeText(this, "${filtered.size} regiões marcadas em verde", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnSpRegionsClearFiltered.setOnClickListener {
+            val filtered = filteredSpRegionPresets()
+            if (filtered.isEmpty()) return@setOnClickListener
+            selectedPreferredHexKeys = RideStorage.applySpRegionPresetsBatch(
+                selectedPreferredHexKeys,
+                filtered,
+                select = false
+            )
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(
+                selectedHexGridMode,
+                selectedPreferredHexKeys,
+                selectedHexBrush,
+                selectedHexPaintAdd
+            )
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            Toast.makeText(this, "Regiões da lista desmarcadas", Toast.LENGTH_SHORT).show()
+        }
+
+        renderSpRegionChecklist()
     }
 
     private fun formatCompactDecimal(value: Double): String {

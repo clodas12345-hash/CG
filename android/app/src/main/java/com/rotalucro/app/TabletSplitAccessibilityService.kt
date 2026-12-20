@@ -89,12 +89,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var cachedLocationMs: Long = 0L
 
     private val acceptClickRegex = Regex(
-        "\\b(?:aceitar|corresponder|selecionar|confirmar|tenho\\s+interesse|ofertar|enviar\\s+oferta)\\b",
+        "\\b(?:aceitar|aceita|aceito|tenho\\s+interesse|tem\\s+interesse|estou\\s+interessad[oa]|confirmar|confirma|corresponder|combinar|selecionar|pegar\\s+(?:corrida|viagem)|quero\\s+(?:ir|essa|corrida|viagem)|solicitar\\s+(?:corrida|viagem)|accept|confirm|interested)\\b|^pegar$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val acceptPrimaryRegex = Regex(
+        "\\b(?:aceitar|tenho\\s+interesse|confirmar|corresponder|pegar\\s+(?:corrida|viagem)|accept|confirm)\\b",
         RegexOption.IGNORE_CASE
     )
 
     private val acceptFalsePositiveRegex = Regex(
-        "\\b(?:termos|pol[íi]tica|privacidade|n[ãa]o\\s+aceitar|cancelar|recusar|cookie)\\b",
+        "\\b(?:termos|pol[íi]tica|privacidade|n[ãa]o\\s+aceitar|recusar|rejeitar|ignorar|dispensar|pular|passar|fechar|cancelar|voltar|sair|cookie|ofere[çc]a|oferecer|ofertar|enviar\\s+oferta|outro\\s+valor|propor|negociar|endere[çc]o|parada|embarque|destino|cancelamento|avalia[çc][ãa]o)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -468,75 +473,158 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             handler.post {
                 val activePending = pendingOffers[pkg] ?: return@post
                 if (activePending.id != offerId) return@post
-                performAutoAcceptClick(pkg, offer.fareBRL, settings.voiceReadEnabled, reasonLabel)
+                performAutoAcceptClick(pkg, offerId, offer.fareBRL, settings.voiceReadEnabled, reasonLabel, attempt = 0)
             }
         }
     }
 
-    private fun findAcceptActionNode(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
-        if (node == null || depth > 40) return null
+    private fun isSameMonitoredApp(a: String?, b: String): Boolean {
+        if (a.isNullOrBlank()) return false
+        if (a == b) return true
+        return DriverSettings.is99Package(a) && DriverSettings.is99Package(b)
+    }
+
+    private fun normalizeButtonText(raw: String): String {
+        val decomposed = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
+        return decomposed
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase(Locale.ROOT)
+    }
+
+    private data class AcceptNodeCandidate(
+        val node: AccessibilityNodeInfo,
+        val clickableTarget: AccessibilityNodeInfo?,
+        val score: Int
+    )
+
+    private fun collectAcceptCandidates(
+        node: AccessibilityNodeInfo?,
+        windowBounds: Rect,
+        out: MutableList<AcceptNodeCandidate>,
+        depth: Int = 0
+    ) {
+        if (node == null || depth > 42 || out.size >= 40) return
         val txt = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
-        val label = if (txt.isNotEmpty()) txt else desc
-        if (label.isNotEmpty() && label.length <= 60) {
-            val lower = label.lowercase(Locale.ROOT)
-            val blocked = acceptFalsePositiveRegex.containsMatchIn(label) ||
-                lower.contains("ofereça") ||
-                lower.contains("ofereca") ||
-                lower.contains("ofertar") ||
-                lower.contains("enviar oferta") ||
-                lower.contains("fechar") ||
-                lower.contains("pular")
-            if (!blocked && acceptClickRegex.containsMatchIn(label)) {
-                return node
+        val rawLabel = if (txt.isNotEmpty()) txt else desc
+        if (rawLabel.length in 2..65) {
+            val normalized = normalizeButtonText(rawLabel)
+            val looksLikeStreet = normalized.startsWith("rua ") ||
+                normalized.startsWith("av ") ||
+                normalized.startsWith("av. ") ||
+                normalized.startsWith("avenida ") ||
+                normalized.startsWith("estrada ") ||
+                normalized.startsWith("rodovia ") ||
+                normalized.startsWith("alameda ") ||
+                normalized.startsWith("travessa ")
+            val blocked = looksLikeStreet ||
+                acceptFalsePositiveRegex.containsMatchIn(rawLabel) ||
+                acceptFalsePositiveRegex.containsMatchIn(normalized)
+            if (!blocked && (acceptClickRegex.containsMatchIn(rawLabel) || acceptClickRegex.containsMatchIn(normalized))) {
+                val rect = Rect()
+                try {
+                    node.getBoundsInScreen(rect)
+                } catch (_: Exception) {
+                }
+                val visible = try { node.isVisibleToUser } catch (_: Exception) { true }
+                val enabled = try { node.isEnabled } catch (_: Exception) { true }
+                if (visible && enabled && rect.width() > 4 && rect.height() > 4) {
+                    var clickableTarget: AccessibilityNodeInfo? = null
+                    var cur: AccessibilityNodeInfo? = node
+                    var up = 0
+                    while (cur != null && up <= 7) {
+                        val cClickable = try { cur.isClickable } catch (_: Exception) { false }
+                        val cEnabled = try { cur.isEnabled } catch (_: Exception) { true }
+                        if (cClickable && cEnabled) {
+                            clickableTarget = cur
+                            break
+                        }
+                        cur = try { cur.parent } catch (_: Exception) { null }
+                        up++
+                    }
+
+                    var score = 10
+                    if (clickableTarget != null) score += 100
+                    if (acceptPrimaryRegex.containsMatchIn(rawLabel) || acceptPrimaryRegex.containsMatchIn(normalized)) {
+                        score += 50
+                    }
+                    if (normalized == "aceitar" || normalized == "tenho interesse" || normalized == "confirmar" || normalized == "corresponder") {
+                        score += 30
+                    }
+                    if (windowBounds.height() > 0 && rect.centerY() >= windowBounds.top + (windowBounds.height() * 0.42f)) {
+                        score += 20
+                    }
+                    out.add(AcceptNodeCandidate(node = node, clickableTarget = clickableTarget, score = score))
+                }
             }
         }
         val count = try { node.childCount } catch (_: Exception) { 0 }
         for (i in count - 1 downTo 0) {
             val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-            val hit = findAcceptActionNode(child, depth + 1)
-            if (hit != null) return hit
+            collectAcceptCandidates(child, windowBounds, out, depth + 1)
         }
-        return null
+    }
+
+    private fun findBestAcceptActionNode(roots: List<AccessibilityNodeInfo>): AcceptNodeCandidate? {
+        val candidates = mutableListOf<AcceptNodeCandidate>()
+        for (root in roots) {
+            val wBounds = Rect()
+            try {
+                root.getBoundsInScreen(wBounds)
+            } catch (_: Exception) {
+            }
+            collectAcceptCandidates(root, wBounds, candidates)
+        }
+        return candidates.maxByOrNull { it.score }
     }
 
     private fun performAutoAcceptClick(
         pkg: String,
+        offerId: String,
         fareBRL: Double,
         speak: Boolean,
-        reasonLabel: String = "Região preferida"
+        reasonLabel: String = "Região preferida",
+        attempt: Int = 0
     ) {
         val now = System.currentTimeMillis()
         if ((now - lastAutoAcceptMs) < 3_000L) return
 
         val roots = mutableListOf<AccessibilityNodeInfo>()
         try {
-            rootInActiveWindow?.let { if (it.packageName?.toString() == pkg) roots.add(it) }
+            rootInActiveWindow?.let { if (isSameMonitoredApp(it.packageName?.toString(), pkg)) roots.add(it) }
         } catch (_: Exception) {
         }
         try {
             windows?.forEach { w ->
                 val r = try { w.root } catch (_: Exception) { null }
-                if (r != null && r.packageName?.toString() == pkg) roots.add(r)
+                if (r != null && isSameMonitoredApp(r.packageName?.toString(), pkg)) roots.add(r)
             }
         } catch (_: Exception) {
         }
 
-        var acceptNode: AccessibilityNodeInfo? = null
-        for (root in roots) {
-            acceptNode = findAcceptActionNode(root)
-            if (acceptNode != null) break
-        }
-        if (acceptNode == null) {
-            lastScanStatus = "Aceite auto: botão Aceitar não encontrado"
+        val bestCandidate = findBestAcceptActionNode(roots)
+        if (bestCandidate == null) {
+            if (attempt < 1) {
+                handler.postDelayed({
+                    val activePending = pendingOffers[pkg] ?: return@postDelayed
+                    if (activePending.id != offerId) return@postDelayed
+                    performAutoAcceptClick(pkg, offerId, fareBRL, speak, reasonLabel, attempt + 1)
+                }, 220L)
+            } else {
+                lastScanStatus = "Aceite auto: botão Aceitar/Confirmar não encontrado"
+            }
             return
         }
 
         var clicked = false
-        var cur: AccessibilityNodeInfo? = acceptNode
+        var cur: AccessibilityNodeInfo? = bestCandidate.clickableTarget ?: bestCandidate.node
         var up = 0
-        while (cur != null && up < 4) {
-            if (cur.isClickable) {
+        while (cur != null && up <= 7) {
+            val cClickable = try { cur.isClickable } catch (_: Exception) { false }
+            val cEnabled = try { cur.isEnabled } catch (_: Exception) { true }
+            if (cClickable && cEnabled) {
                 clicked = try {
                     cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 } catch (_: Exception) {
@@ -550,7 +638,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         if (!clicked) {
             val rect = Rect()
-            acceptNode.getBoundsInScreen(rect)
+            val targetForBounds = bestCandidate.clickableTarget ?: bestCandidate.node
+            try {
+                targetForBounds.getBoundsInScreen(rect)
+            } catch (_: Exception) {
+            }
+            if (rect.width() <= 4 || rect.height() <= 4) {
+                try {
+                    bestCandidate.node.getBoundsInScreen(rect)
+                } catch (_: Exception) {
+                }
+            }
             if (rect.width() > 4 && rect.height() > 4) {
                 val path = Path().apply {
                     moveTo(rect.exactCenterX(), rect.exactCenterY())

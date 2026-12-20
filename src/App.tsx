@@ -40,7 +40,7 @@ import {
   DEFAULT_DRIVER_SETTINGS,
   formatBRL,
 } from './utils/rideCalculator';
-import { healAndJoinPreferredHexKeys } from './utils/spHexGrid';
+import { sanitizePreferredHexKeys } from './utils/spHexGrid';
 
 type WorkspaceTab = 'simulator' | 'ocr' | 'history' | 'heatmap' | 'android';
 
@@ -109,7 +109,7 @@ export default function App() {
         ...parsed,
         apps: { ...DEFAULT_AUTO_ACCEPT_CONFIG.apps, ...(parsed?.apps ?? {}) },
         preferredHexKeys: Array.isArray(parsed?.preferredHexKeys)
-          ? healAndJoinPreferredHexKeys(parsed.preferredHexKeys)
+          ? sanitizePreferredHexKeys(parsed.preferredHexKeys)
           : [],
       };
     } catch {

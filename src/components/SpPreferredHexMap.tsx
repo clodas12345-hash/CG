@@ -5,6 +5,7 @@ import {
   Crosshair,
   Hexagon,
   MapPin,
+  Search,
   ShieldCheck,
   Trash2,
   ZoomIn,
@@ -13,12 +14,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AutoAcceptConfig, AutoAcceptRegionMode, HexGridMode, HexTierId } from '../types/ride';
 import {
   applyBrushToPreferredKeys,
+  applySpRegionPresetsBatch,
   axialToLatLng,
   buildHexVertices,
   getTierDef,
   healAndJoinPreferredHexKeys,
   HEX_TIERS_FINE_TO_COARSE,
   idealZoomForTier,
+  isSpRegionSelected,
   latLngToAxial,
   makeHexKey,
   minZoomForTier,
@@ -27,10 +30,14 @@ import {
   SP_CENTER_LAT,
   SP_CENTER_LNG,
   SP_NEIGHBORHOODS,
+  SP_REGION_PRESETS,
+  SP_ZONE_CATEGORIES,
   spacingForMode,
   summarizePreferredKeys,
   tierIndexFineToCoarse,
+  toggleSpRegionPreset,
 } from '../utils/spHexGrid';
+import type { SpZoneCategory } from '../utils/spHexGrid';
 
 interface SpPreferredHexMapProps {
   config: AutoAcceptConfig;
@@ -87,6 +94,8 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
 
   const [showAppPicker, setShowAppPicker] = useState(false);
   const [draftApps, setDraftApps] = useState(config.apps);
+  const [zoneFilter, setZoneFilter] = useState<'Todas' | SpZoneCategory>('Todas');
+  const [regionQuery, setRegionQuery] = useState('');
 
   const activeTier = useMemo(
     () => resolveActiveTier(config.gridMode, currentZoom),
@@ -95,6 +104,29 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   const activeTierDef = useMemo(() => getTierDef(activeTier), [activeTier]);
   const summary = useMemo(
     () => summarizePreferredKeys(config.preferredHexKeys),
+    [config.preferredHexKeys]
+  );
+
+  const filteredRegions = useMemo(() => {
+    const norm = (v: string) =>
+      v
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+    const q = norm(regionQuery);
+    return SP_REGION_PRESETS.filter((preset) => {
+      const zoneOk = zoneFilter === 'Todas' || preset.zone === zoneFilter;
+      const queryOk = !q || norm(preset.name).includes(q) || norm(preset.zone).includes(q);
+      return zoneOk && queryOk;
+    });
+  }, [zoneFilter, regionQuery]);
+
+  const activePresetCount = useMemo(
+    () =>
+      SP_REGION_PRESETS.filter((preset) =>
+        isSpRegionSelected(preset, config.preferredHexKeys)
+      ).length,
     [config.preferredHexKeys]
   );
 
@@ -326,7 +358,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                 Aceite Automático Inteligente
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                No app Android, aceita automaticamente corridas verdes que atingirem suas metas quando você estiver <strong>dentro da região</strong> ou <strong>fora, indo para ela</strong>.
+                No app Android, clica automaticamente em <strong>Aceitar</strong>, <strong>Tenho interesse</strong>, <strong>Confirmar</strong> ou botão equivalente nas corridas verdes dentro das metas e da região.
               </p>
             </div>
           </div>
@@ -609,7 +641,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
               Mapa Hexagonal de São Paulo (Macro ↔ Micro)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              No modo <strong>Auto (Zoom)</strong>, afaste o zoom para marcar regiões inteiras (ex.: Serra da Cantareira) ou aproxime até <strong>500 m² exatos</strong> para escolher rua a rua.
+              Clique em um hexágono para marcar em verde e <strong>clique de novo para desmarcar</strong>. Afaste o zoom para regiões inteiras ou aproxime até <strong>500 m² exatos</strong>.
             </p>
           </div>
 
@@ -777,6 +809,144 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                 <ZoomIn className="w-3.5 h-3.5" />
                 Aproximar
               </button>
+            </div>
+          )}
+        </div>
+
+        {/* Full Searchable São Paulo Region Checklist (2-way sync with Hex Map) */}
+        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Escolher por Região (Todas as Regiões de SP)
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Marque ou desmarque bairros e regiões inteiras pela lista abaixo — sincroniza na hora com o mapa hexagonal.
+              </p>
+            </div>
+            <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
+              {activePresetCount} / {SP_REGION_PRESETS.length} ativas
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={regionQuery}
+                onChange={(e) => setRegionQuery(e.target.value)}
+                placeholder="Buscar bairro ou região (ex.: Moema, Serra, Tatuapé)..."
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-8 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={filteredRegions.length === 0}
+              onClick={() =>
+                onChange({
+                  ...config,
+                  preferredHexKeys: applySpRegionPresetsBatch(
+                    config.preferredHexKeys,
+                    filteredRegions,
+                    true
+                  ),
+                })
+              }
+              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-semibold text-white"
+            >
+              Marcar visíveis
+            </button>
+
+            <button
+              type="button"
+              disabled={filteredRegions.length === 0}
+              onClick={() =>
+                onChange({
+                  ...config,
+                  preferredHexKeys: applySpRegionPresetsBatch(
+                    config.preferredHexKeys,
+                    filteredRegions,
+                    false
+                  ),
+                })
+              }
+              className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40"
+            >
+              Desmarcar visíveis
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {(['Todas', ...SP_ZONE_CATEGORIES] as const).map((zone) => (
+              <button
+                key={zone}
+                type="button"
+                onClick={() => setZoneFilter(zone)}
+                className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                  zoneFilter === zone
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-emerald-500/15'
+                }`}
+              >
+                {zone}
+              </button>
+            ))}
+          </div>
+
+          {filteredRegions.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-center text-xs text-slate-500 dark:text-slate-400">
+              Nenhuma região encontrada para "{regionQuery}".
+            </div>
+          ) : (
+            <div className="max-h-72 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {filteredRegions.map((preset) => {
+                const selected = isSpRegionSelected(preset, config.preferredHexKeys);
+                return (
+                  <div
+                    key={preset.id}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs transition-colors ${
+                      selected
+                        ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={(e) =>
+                          onChange({
+                            ...config,
+                            preferredHexKeys: toggleSpRegionPreset(
+                              config.preferredHexKeys,
+                              preset,
+                              e.target.checked
+                            ),
+                          })
+                        }
+                        className="w-4 h-4 rounded accent-emerald-600 shrink-0 cursor-pointer"
+                      />
+                      <span className="truncate font-medium">
+                        {preset.name}
+                        <span className="ml-1.5 text-[10px] text-slate-500 dark:text-slate-400 font-normal">
+                          · {preset.zone}
+                        </span>
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleJumpNeighborhood(preset.lat, preset.lng, preset.defaultZoom)
+                      }
+                      className="shrink-0 px-2 py-1 rounded-lg bg-slate-200/80 dark:bg-slate-800 hover:bg-emerald-600 hover:text-white text-[10.5px] font-semibold text-slate-700 dark:text-slate-300 transition-colors"
+                    >
+                      Ver
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

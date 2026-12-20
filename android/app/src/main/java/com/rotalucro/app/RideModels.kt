@@ -377,7 +377,7 @@ object RideStorage {
                 preferredHexGridMode = json.optString("preferredHexGridMode", "auto").let {
                     if (it in setOf("auto", "a", "b", "z", "c", "d", "e")) it else "auto"
                 },
-                preferredHexKeys = healAndJoinSpHexKeys(parseStringSet(json.optJSONArray("preferredHexKeys")))
+                preferredHexKeys = sanitizeSpHexKeys(parseStringSet(json.optJSONArray("preferredHexKeys")))
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -1159,6 +1159,85 @@ object RideStorage {
         return keySet
     }
 
+    fun sanitizeSpHexKeys(rawKeys: Set<String>): LinkedHashSet<String> {
+        if (rawKeys.isEmpty()) return linkedSetOf()
+        if (rawKeys.any { it.startsWith("!") }) {
+            return healAndJoinSpHexKeys(rawKeys)
+        }
+        val clean = LinkedHashSet<String>()
+        for (rk in rawKeys) {
+            val parsed = parseSpHexKey(rk) ?: continue
+            clean.add(makeSpHexKey(parsed.first, parsed.second, parsed.third))
+        }
+        return clean
+    }
+
+    /**
+     * Desmarca um hexágono limpo sem criar recortes vermelhos:
+     * se ele estiver coberto por um hexágono macro maior, subdivide apenas os blocos que cobrem o ponto
+     * preservando o entorno verde e deixando somente o hexágono clicado em branco.
+     */
+    fun unmarkSpHexCleanly(
+        keySet: LinkedHashSet<String>,
+        tier: String,
+        q: Int,
+        r: Int,
+        maxTotalKeys: Int = 4000
+    ) {
+        val myIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(tier)
+        if (myIdx < 0) return
+        val spacing = spacingForHexMode(tier)
+        val (tLat, tLng) = hexCenterLatLng(q, r, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+
+        // Subdivide qualquer camada macro mais ampla que contenha (tLat, tLng)
+        for (i in (HEX_TIERS_FINE_TO_COARSE.size - 1) downTo (myIdx + 1)) {
+            val ct = HEX_TIERS_FINE_TO_COARSE[i]
+            val ctSpacing = spacingForHexMode(ct)
+            val (cq, cr) = latLngToHexAxial(tLat, tLng, SP_CENTER_LAT, SP_CENTER_LNG, ctSpacing)
+            val coarseKey = makeSpHexKey(ct, cq, cr)
+            if (!keySet.remove(coarseKey)) continue
+
+            val subTier = HEX_TIERS_FINE_TO_COARSE[i - 1]
+            val subSpacing = spacingForHexMode(subTier)
+            val (centerSubQ, centerSubR) = latLngToHexAxial(tLat, tLng, SP_CENTER_LAT, SP_CENTER_LNG, subSpacing)
+            val rad = kotlin.math.ceil(ctSpacing / subSpacing).toInt() + 2
+            for (dq in -rad..rad) {
+                for (dr in -rad..rad) {
+                    val sq = centerSubQ + dq
+                    val sr = centerSubR + dr
+                    val (sLat, sLng) = hexCenterLatLng(sq, sr, SP_CENTER_LAT, SP_CENTER_LNG, subSpacing)
+                    val owner = latLngToHexAxial(sLat, sLng, SP_CENTER_LAT, SP_CENTER_LNG, ctSpacing)
+                    if (owner.first == cq && owner.second == cr) {
+                        val subKey = makeSpHexKey(subTier, sq, sr)
+                        if (keySet.size < maxTotalKeys) {
+                            keySet.add(subKey)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Remove o próprio hexágono e eventuais chaves mais finas dentro dele
+        val targetKey = makeSpHexKey(tier, q, r)
+        keySet.remove(targetKey)
+        if (myIdx > 0) {
+            val toRemove = mutableListOf<String>()
+            for (existing in keySet) {
+                val ep = parseSpHexKey(existing) ?: continue
+                val epIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(ep.first)
+                if (epIdx in 0 until myIdx) {
+                    val epSpacing = spacingForHexMode(ep.first)
+                    val (eLat, eLng) = hexCenterLatLng(ep.second, ep.third, SP_CENTER_LAT, SP_CENTER_LNG, epSpacing)
+                    val owner = latLngToHexAxial(eLat, eLng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+                    if (owner.first == q && owner.second == r) {
+                        toRemove.add(existing)
+                    }
+                }
+            }
+            keySet.removeAll(toRemove.toSet())
+        }
+    }
+
     fun applySpHexBrush(
         currentKeys: Set<String>,
         tier: String,
@@ -1173,11 +1252,20 @@ object RideStorage {
             val parsed = parseSpHexKey(rk) ?: continue
             nextSet.add(makeSpHexKey(parsed.first, parsed.second, parsed.third))
         }
-        val spacing = spacingForHexMode(tier)
-        val myIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(tier)
         val affected = spBrushHexKeys(tier, centerQ, centerR, brushRadius)
 
         if (paintAdd) {
+            // Toque simples (1 hex) em um hexágono já verde desmarca a região limpa
+            if (brushRadius == 0) {
+                val targetKey = makeSpHexKey(tier, centerQ, centerR)
+                val alreadyActive = targetKey in nextSet || isCoveredByCoarserGreen(centerQ, centerR, tier, nextSet)
+                if (alreadyActive) {
+                    unmarkSpHexCleanly(nextSet, tier, centerQ, centerR, maxTotalKeys)
+                    return nextSet
+                }
+            }
+
+            val spacing = spacingForHexMode(tier)
             for (key in affected) {
                 val parsed = parseSpHexKey(key) ?: continue
                 val (hcLat, hcLng) = hexCenterLatLng(parsed.second, parsed.third, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
@@ -1188,32 +1276,146 @@ object RideStorage {
             return healAndJoinSpHexKeys(nextSet, maxTotalKeys)
         } else {
             for (key in affected) {
-                nextSet.remove(key)
                 val parsed = parseSpHexKey(key) ?: continue
-                val (hcLat, hcLng) = hexCenterLatLng(parsed.second, parsed.third, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
-                if (myIdx > 0) {
-                    val toRemove = mutableListOf<String>()
-                    for (existing in nextSet) {
-                        val ep = parseSpHexKey(existing) ?: continue
-                        val epIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(ep.first)
-                        if (epIdx in 0 until myIdx) {
-                            val epSpacing = spacingForHexMode(ep.first)
-                            val (eLat, eLng) = hexCenterLatLng(ep.second, ep.third, SP_CENTER_LAT, SP_CENTER_LNG, epSpacing)
-                            val owner = latLngToHexAxial(eLat, eLng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
-                            if (owner.first == parsed.second && owner.second == parsed.third) {
-                                toRemove.add(existing)
-                            }
-                        }
-                    }
-                    nextSet.removeAll(toRemove.toSet())
-                }
-                for (i in (myIdx + 1) until HEX_TIERS_FINE_TO_COARSE.size) {
-                    val ct = HEX_TIERS_FINE_TO_COARSE[i]
-                    val (cq, cr) = latLngToHexAxial(hcLat, hcLng, SP_CENTER_LAT, SP_CENTER_LNG, spacingForHexMode(ct))
-                    nextSet.remove(makeSpHexKey(ct, cq, cr))
-                }
+                unmarkSpHexCleanly(nextSet, parsed.first, parsed.second, parsed.third, maxTotalKeys)
             }
             return nextSet
+        }
+    }
+
+    val SP_REGION_PRESETS: List<SpRegionPreset> = listOf(
+        // Centro
+        SpRegionPreset("centro_se", "Centro Histórico / Sé", "Centro", -23.5505, -46.6333, "c", 13.0),
+        SpRegionPreset("republica", "República / Sta. Cecília", "Centro", -23.5431, -46.6433, "c", 13.5),
+        SpRegionPreset("higienopolis", "Higienópolis / Pacaembu", "Centro", -23.5453, -46.6606, "c", 13.5),
+        SpRegionPreset("consolacao", "Consolação / Bela Vista", "Centro", -23.5569, -46.6531, "c", 13.5),
+        SpRegionPreset("paulista", "Av. Paulista / Jardins", "Centro", -23.5614, -46.6559, "c", 13.5),
+        SpRegionPreset("liberdade", "Liberdade / Aclimação", "Centro", -23.5665, -46.6345, "c", 13.5),
+        SpRegionPreset("bras", "Brás / Pari", "Centro", -23.5427, -46.6152, "c", 13.5),
+        SpRegionPreset("bom_retiro", "Bom Retiro / Luz", "Centro", -23.5284, -46.6368, "c", 13.5),
+        SpRegionPreset("cambuci", "Cambuci", "Centro", -23.5653, -46.6194, "c", 13.5),
+        // Zona Sul
+        SpRegionPreset("vila_mariana", "Vila Mariana", "Zona Sul", -23.5892, -46.6347, "c", 13.5),
+        SpRegionPreset("paraiso", "Paraíso", "Zona Sul", -23.5754, -46.6416, "c", 13.5),
+        SpRegionPreset("moema", "Moema", "Zona Sul", -23.6012, -46.6657, "c", 13.5),
+        SpRegionPreset("itaim_bibi", "Itaim Bibi", "Zona Sul", -23.5844, -46.6786, "c", 13.5),
+        SpRegionPreset("vila_olimpia", "Vila Olímpia", "Zona Sul", -23.5955, -46.6852, "c", 13.5),
+        SpRegionPreset("brooklin", "Brooklin", "Zona Sul", -23.6105, -46.6897, "c", 13.5),
+        SpRegionPreset("campo_belo", "Campo Belo", "Zona Sul", -23.6213, -46.6697, "c", 13.5),
+        SpRegionPreset("congonhas", "Aeroporto Congonhas", "Zona Sul", -23.6261, -46.6564, "c", 13.5),
+        SpRegionPreset("saude", "Saúde / Pça. da Árvore", "Zona Sul", -23.6143, -46.6378, "c", 13.5),
+        SpRegionPreset("ipiranga", "Ipiranga", "Zona Sul", -23.5868, -46.6095, "c", 13.5),
+        SpRegionPreset("jabaquara", "Jabaquara", "Zona Sul", -23.6462, -46.6413, "d", 12.5),
+        SpRegionPreset("morumbi", "Morumbi", "Zona Sul", -23.6001, -46.7165, "d", 12.5),
+        SpRegionPreset("santo_amaro", "Santo Amaro / Chác. Sto. Antônio", "Zona Sul", -23.6487, -46.7062, "d", 12.5),
+        SpRegionPreset("interlagos", "Interlagos / Socorro", "Zona Sul", -23.6869, -46.7009, "d", 12.5),
+        SpRegionPreset("capao_redondo", "Capão Redondo / Campo Limpo", "Zona Sul", -23.6615, -46.7689, "d", 12.0),
+        // Zona Oeste
+        SpRegionPreset("pinheiros", "Pinheiros", "Zona Oeste", -23.5673, -46.6939, "c", 13.5),
+        SpRegionPreset("vila_madalena", "Vila Madalena", "Zona Oeste", -23.5533, -46.6915, "c", 13.5),
+        SpRegionPreset("perdizes", "Perdizes / Pompeia", "Zona Oeste", -23.5356, -46.6789, "c", 13.5),
+        SpRegionPreset("barra_funda", "Barra Funda", "Zona Oeste", -23.5256, -46.6673, "c", 13.5),
+        SpRegionPreset("lapa", "Lapa", "Zona Oeste", -23.5218, -46.7024, "c", 13.5),
+        SpRegionPreset("vila_leopoldina", "Vila Leopoldina", "Zona Oeste", -23.5269, -46.7312, "c", 13.5),
+        SpRegionPreset("butanta", "Butantã / USP", "Zona Oeste", -23.5718, -46.7192, "d", 12.5),
+        SpRegionPreset("jaguare", "Jaguaré", "Zona Oeste", -23.5453, -46.7469, "c", 13.0),
+        SpRegionPreset("pirituba", "Pirituba", "Zona Oeste", -23.4882, -46.7279, "d", 12.5),
+        SpRegionPreset("jaragua", "Jaraguá / Perus", "Zona Oeste", -23.4508, -46.7468, "d", 12.0),
+        // Zona Norte
+        SpRegionPreset("serra_cantareira", "Serra da Cantareira (Toda)", "Zona Norte", -23.4375, -46.6365, "e", 10.0),
+        SpRegionPreset("santana", "Santana", "Zona Norte", -23.5028, -46.6258, "c", 13.0),
+        SpRegionPreset("tucuruvi", "Tucuruvi", "Zona Norte", -23.4796, -46.6031, "c", 13.0),
+        SpRegionPreset("mandaqui", "Mandaqui / Horto Florestal", "Zona Norte", -23.4748, -46.6433, "d", 12.5),
+        SpRegionPreset("tremembe", "Tremembé / Jaçanã", "Zona Norte", -23.4577, -46.5975, "d", 12.5),
+        SpRegionPreset("casa_verde", "Casa Verde", "Zona Norte", -23.5078, -46.6556, "c", 13.0),
+        SpRegionPreset("freguesia_o", "Freguesia do Ó", "Zona Norte", -23.4959, -46.6967, "c", 13.0),
+        SpRegionPreset("brasilandia", "Brasilândia / Cachoeirinha", "Zona Norte", -23.4654, -46.6836, "d", 12.5),
+        SpRegionPreset("vila_guilherme", "Vila Guilherme", "Zona Norte", -23.5131, -46.6079, "c", 13.0),
+        SpRegionPreset("vila_maria", "Vila Maria", "Zona Norte", -23.5122, -46.5889, "c", 13.0),
+        SpRegionPreset("tiete_anhembi", "Rod. Tietê / Anhembi", "Zona Norte", -23.5159, -46.6247, "c", 13.5),
+        // Zona Leste
+        SpRegionPreset("tatuape", "Tatuapé", "Zona Leste", -23.5401, -46.5766, "c", 13.0),
+        SpRegionPreset("analia_franco", "Anália Franco", "Zona Leste", -23.5597, -46.5644, "c", 13.0),
+        SpRegionPreset("mooca", "Mooca", "Zona Leste", -23.5553, -46.5961, "c", 13.5),
+        SpRegionPreset("belem_bresser", "Belém / Bresser", "Zona Leste", -23.5419, -46.5939, "c", 13.5),
+        SpRegionPreset("vila_prudente", "Vila Prudente", "Zona Leste", -23.5835, -46.5819, "c", 13.0),
+        SpRegionPreset("penha", "Penha", "Zona Leste", -23.5249, -46.5442, "c", 13.0),
+        SpRegionPreset("vila_matilde", "Vila Matilde", "Zona Leste", -23.5336, -46.5245, "c", 13.0),
+        SpRegionPreset("aricanduva", "Aricanduva / Vila Formosa", "Zona Leste", -23.5681, -46.5356, "d", 12.5),
+        SpRegionPreset("itaquera", "Itaquera", "Zona Leste", -23.5425, -46.4562, "d", 12.5),
+        SpRegionPreset("sao_miguel", "São Miguel Paulista", "Zona Leste", -23.4926, -46.4408, "d", 12.0),
+        SpRegionPreset("sao_mateus", "São Mateus", "Zona Leste", -23.6096, -46.4731, "d", 12.0),
+        // Grande SP
+        SpRegionPreset("gru_aeroporto", "Aeroporto de Guarulhos (GRU)", "Grande SP", -23.4356, -46.4731, "d", 12.0),
+        SpRegionPreset("guarulhos_centro", "Guarulhos (Centro)", "Grande SP", -23.4543, -46.5333, "e", 10.5),
+        SpRegionPreset("mairipora", "Mairiporã", "Grande SP", -23.3189, -46.5869, "e", 10.0),
+        SpRegionPreset("osasco", "Osasco", "Grande SP", -23.5325, -46.7917, "e", 11.0),
+        SpRegionPreset("barueri_alphaville", "Barueri / Alphaville", "Grande SP", -23.4995, -46.8511, "e", 10.5),
+        SpRegionPreset("taboao_serra", "Taboão da Serra", "Grande SP", -23.6089, -46.7575, "d", 12.0),
+        SpRegionPreset("sao_caetano", "São Caetano do Sul", "Grande SP", -23.6229, -46.5548, "d", 12.0),
+        SpRegionPreset("santo_andre", "Santo André", "Grande SP", -23.6639, -46.5383, "e", 11.0),
+        SpRegionPreset("sao_bernardo", "São Bernardo do Campo", "Grande SP", -23.6914, -46.5646, "e", 11.0),
+        SpRegionPreset("diadema", "Diadema", "Grande SP", -23.6865, -46.6205, "d", 12.0)
+    )
+
+    fun isSpRegionPresetSelected(preset: SpRegionPreset, preferredKeys: Set<String>): Boolean {
+        if (preferredKeys.isEmpty()) return false
+        return isLatLngInPreferredHex(preset.lat, preset.lng, preferredKeys)
+    }
+
+    fun toggleSpRegionPreset(
+        currentKeys: Set<String>,
+        preset: SpRegionPreset,
+        select: Boolean,
+        maxTotalKeys: Int = 4000
+    ): LinkedHashSet<String> {
+        val nextSet = sanitizeSpHexKeys(currentKeys)
+        val spacing = spacingForHexMode(preset.tier)
+        val (q, r) = latLngToHexAxial(preset.lat, preset.lng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+        return if (select) {
+            val key = makeSpHexKey(preset.tier, q, r)
+            if (nextSet.size < maxTotalKeys) nextSet.add(key)
+            healAndJoinSpHexKeys(nextSet, maxTotalKeys)
+        } else {
+            unmarkSpHexCleanly(nextSet, preset.tier, q, r, maxTotalKeys)
+            nextSet
+        }
+    }
+
+    fun applySpRegionPresetsBatch(
+        currentKeys: Set<String>,
+        presets: List<SpRegionPreset>,
+        select: Boolean,
+        maxTotalKeys: Int = 4000
+    ): LinkedHashSet<String> {
+        val nextSet = sanitizeSpHexKeys(currentKeys)
+        if (presets.isEmpty()) return nextSet
+        return if (select) {
+            for (preset in presets) {
+                val (q, r) = latLngToHexAxial(
+                    preset.lat,
+                    preset.lng,
+                    SP_CENTER_LAT,
+                    SP_CENTER_LNG,
+                    spacingForHexMode(preset.tier)
+                )
+                if (nextSet.size < maxTotalKeys) {
+                    nextSet.add(makeSpHexKey(preset.tier, q, r))
+                }
+            }
+            healAndJoinSpHexKeys(nextSet, maxTotalKeys)
+        } else {
+            for (preset in presets) {
+                val (q, r) = latLngToHexAxial(
+                    preset.lat,
+                    preset.lng,
+                    SP_CENTER_LAT,
+                    SP_CENTER_LNG,
+                    spacingForHexMode(preset.tier)
+                )
+                unmarkSpHexCleanly(nextSet, preset.tier, q, r, maxTotalKeys)
+            }
+            nextSet
         }
     }
 
@@ -1428,4 +1630,14 @@ data class HeatmapHexZone(
     val hasGps: Boolean = false,
     val centerLat: Double? = null,
     val centerLng: Double? = null
+)
+
+data class SpRegionPreset(
+    val id: String,
+    val name: String,
+    val zone: String,
+    val lat: Double,
+    val lng: Double,
+    val tier: String,
+    val defaultZoom: Double
 )

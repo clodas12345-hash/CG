@@ -268,7 +268,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
         val safeMode = if (mode == "auto" || mode in RideStorage.HEX_TIERS_FINE_TO_COARSE) mode else "auto"
         val modeChanged = gridMode != safeMode
         gridMode = safeMode
-        preferredKeys = RideStorage.healAndJoinSpHexKeys(keys)
+        preferredKeys = RideStorage.sanitizeSpHexKeys(keys)
         brushRadius = brush.coerceIn(0, 2)
         paintAddMode = addMode
         if (initialized) {
