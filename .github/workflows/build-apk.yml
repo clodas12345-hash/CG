@@ -139,9 +139,9 @@ jobs:
           EXIT_CODE=${PIPESTATUS[0]}
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "=== CAUSA EXATA DO ERRO ==="
-            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed)|file:///' /tmp/gradle.log \
+            grep -E '^(e: |ERROR:|AAPT|FAILURE:|> |Caused by:|Execution failed)|AAPT:|file:///|/res/' /tmp/gradle.log \
               | grep -vE 'Run with --|Get more help|help\.gradle\.org' \
-              | tail -n 10 | while IFS= read -r line; do
+              | tail -n 25 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit "$EXIT_CODE"
@@ -162,9 +162,9 @@ jobs:
           EXIT_CODE=${PIPESTATUS[0]}
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "=== CAUSA EXATA DO ERRO ==="
-            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed)|file:///' /tmp/gradle.log \
+            grep -E '^(e: |ERROR:|AAPT|FAILURE:|> |Caused by:|Execution failed)|AAPT:|file:///|/res/' /tmp/gradle.log \
               | grep -vE 'Run with --|Get more help|help\.gradle\.org' \
-              | tail -n 10 | while IFS= read -r line; do
+              | tail -n 25 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit "$EXIT_CODE"
@@ -179,9 +179,9 @@ jobs:
           EXIT_CODE=${PIPESTATUS[0]}
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "=== CAUSA EXATA DO ERRO ==="
-            grep -E '^(e: |FAILURE:|> |Caused by:|Execution failed)|file:///' /tmp/gradle.log \
+            grep -E '^(e: |ERROR:|AAPT|FAILURE:|> |Caused by:|Execution failed)|AAPT:|file:///|/res/' /tmp/gradle.log \
               | grep -vE 'Run with --|Get more help|help\.gradle\.org' \
-              | tail -n 10 | while IFS= read -r line; do
+              | tail -n 25 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit "$EXIT_CODE"
