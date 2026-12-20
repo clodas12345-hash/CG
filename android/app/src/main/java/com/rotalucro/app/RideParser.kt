@@ -1,5 +1,6 @@
 package com.rotalucro.app
 
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
 
@@ -49,7 +50,7 @@ object RideParser {
     private val CLOCK_REGEX = Regex("^\\d{1,2}:\\d{2}(?:\\s*[-–]\\s*\\d{1,2}:\\d{2})?$")
     private val DATE_ONLY_REGEX = Regex("^\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?(?:\\s+\\d{1,2}:\\d{2})?$")
     private val PURE_DIST_REGEX = Regex("^\\(?\\s*\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)?$", RegexOption.IGNORE_CASE)
-    private val PURE_DURATION_REGEX = Regex("^$DURATION_PATTERN\\s*\\(?$", RegexOption.IGNORE_CASE)
+    private val PURE_DURATION_REGEX = Regex("^$DURATION_PATTERN(?:\\s*[•·\\-])?\\s*\\(?$", RegexOption.IGNORE_CASE)
     private val PURE_DURATION_DOT_REGEX = Regex("^$DURATION_PATTERN\\.?$", RegexOption.IGNORE_CASE)
     private val RATING_ONLY_REGEX = Regex("^(?:[★⭐]\\s*)?[1-5][.,]\\d{1,2}(?:\\s*\\([\\d.,]+\\))?(?:\\s*[·•]\\s*\\+?\\d+\\s*corridas?)?$", RegexOption.IGNORE_CASE)
     private val PARADA_ONLY_REGEX = Regex("^(?:\\d+\\s+)?paradas?$", RegexOption.IGNORE_CASE)
@@ -362,16 +363,14 @@ object RideParser {
         "saldo"
     )
 
+    private val INVISIBLE_BIDI_REGEX = Regex("[\\u00AD\\u034F\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]")
+
     private fun normalizeSpaces(input: String): String {
         return input
             .replace('\u00A0', ' ')
             .replace('\u202F', ' ')
             .replace('\u2007', ' ')
-            .replace('\u200B', ' ')
-            .replace("\u200E", "")
-            .replace("\u200F", "")
-            .replace("\u2060", "")
-            .replace("\uFEFF", "")
+            .replace(INVISIBLE_BIDI_REGEX, "")
             .replace('\t', ' ')
             .trim()
     }
@@ -388,15 +387,35 @@ object RideParser {
         return normalized.toDoubleOrNull()
     }
 
+    private fun appendNormalizedLines(raw: CharSequence?, seenOnNode: MutableSet<String>, out: MutableList<String>) {
+        val normalized = raw?.toString()?.let { normalizeSpaces(it) } ?: return
+        if (normalized.isEmpty()) return
+        if (!seenOnNode.add(normalized)) return
+        normalized.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { out.add(it) }
+    }
+
     fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0) {
         if (node == null || depth > 95 || out.size > 3000) return
-        val txt = node.text?.toString()?.let { normalizeSpaces(it) }
-        val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
-        if (!txt.isNullOrEmpty()) {
-            txt.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { out.add(it) }
+        val seenOnNode = HashSet<String>(4)
+        appendNormalizedLines(node.text, seenOnNode, out)
+        appendNormalizedLines(node.contentDescription, seenOnNode, out)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                appendNormalizedLines(node.paneTitle, seenOnNode, out)
+            } catch (_: Throwable) {
+            }
         }
-        if (!desc.isNullOrEmpty() && desc != txt) {
-            desc.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { out.add(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                appendNormalizedLines(node.stateDescription, seenOnNode, out)
+            } catch (_: Throwable) {
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                appendNormalizedLines(node.hintText, seenOnNode, out)
+            } catch (_: Throwable) {
+            }
         }
         val count = try { node.childCount } catch (_: Exception) { 0 }
         for (i in 0 until count) {
@@ -492,7 +511,7 @@ object RideParser {
         for (btn in buttonNodes) {
             var current: AccessibilityNodeInfo? = btn
             var levels = 0
-            while (current != null && levels < 36) {
+            while (current != null && levels < 60) {
                 val candidateLines = ArrayList<String>(48)
                 collectNodes(current, candidateLines)
                 if (candidateLines.size >= 4) {
@@ -520,6 +539,7 @@ object RideParser {
                 (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
             val hasUberRateOrBadge = isUber && (
                 joined.contains("est. de") ||
+                    joined.contains("/km") ||
                     joined.contains("exclusivo") ||
                     joined.contains("priority") ||
                     joined.contains("prioritário") ||
@@ -527,6 +547,12 @@ object RideParser {
                     joined.contains("uberx") ||
                     joined.contains("uber x") ||
                     joined.contains("comfort") ||
+                    joined.contains("black") ||
+                    joined.contains("green") ||
+                    joined.contains("uber moto") ||
+                    joined.contains("viagem longa") ||
+                    joined.contains("incluído") ||
+                    joined.contains("incluido") ||
                     joined.contains("tenho interesse")
                 )
 
@@ -633,6 +659,36 @@ object RideParser {
         return STOP_ADDRESS_SCAN_KEYWORDS.any { lower.contains(it) }
     }
 
+    private fun isLocalFareNoise(beforeContext: String, afterContext: String): Boolean {
+        val tail = afterContext.lowercase().trimStart()
+        if (tail.startsWith("/km") || tail.startsWith("/h") || tail.startsWith("/hr") || tail.startsWith("/min")) {
+            return true
+        }
+        val beforeTrim = beforeContext.trimEnd()
+        if (beforeTrim.endsWith("+")) {
+            return true
+        }
+        val beforeWindow = beforeTrim.lowercase().takeLast(32)
+        val afterWindow = tail.take(28)
+        val beforeStop = listOf(
+            "tarifa base", "est. de", "incluído", "incluido", "incluída", "incluida",
+            "incluso", "inclusa", "para retirada", "retirada", "adicional", "ganhos",
+            "saldo", "carteira", "dinâmico", "dinamico", "bônus", "bonus", "gorjeta",
+            "pedágio", "pedagio", "taxa", "hoje", "semana", "meta", "mínimo", "minimo",
+            "promoção", "promocao", "missão", "missao", "mais tarde"
+        )
+        val afterStop = listOf(
+            "incluído", "incluido", "incluída", "incluida", "incluso", "inclusa",
+            "para retirada", "retirada", "adicional", "tarifa base", "ganhos", "saldo"
+        )
+        // Se houver outra ocorrência de "r$" separando no contexto antes/depois, limita ao trecho local
+        val localBefore = beforeWindow.substringAfterLast("r$", beforeWindow)
+        val localAfter = afterWindow.substringBefore("r$")
+        if (beforeStop.any { localBefore.contains(it) }) return true
+        if (afterStop.any { localAfter.startsWith(it) || localAfter.contains(" $it") }) return true
+        return false
+    }
+
     private fun extractMainFareOccurrences(lines: List<String>): List<FareOccurrence> {
         val candidates = mutableListOf<FareOccurrence>()
         for (i in lines.indices) {
@@ -641,14 +697,14 @@ object RideParser {
             val prevTrim = if (i > 0) lines[i - 1].trim() else ""
             val nextLower = if (i + 1 < lines.size) lines[i + 1].lowercase().trim() else ""
 
-            if (FARE_SKIP_LINE_CONTAINS.any { lower.contains(it) }) {
+            val fareMatches = FARE_REGEX.findAll(line).toList()
+            if (fareMatches.size <= 1 && FARE_SKIP_LINE_CONTAINS.any { lower.contains(it) }) {
                 continue
             }
             if (prevTrim == "+" || prevTrim.endsWith("+")) {
                 continue
             }
-            if (FARE_NEXT_LINE_SKIP.any { nextLower.startsWith(it) || nextLower.contains("incluíd") || nextLower.contains("incluid") || nextLower.contains("para retirada") }) {
-                // Só ignora se a próxima linha descrever diretamente este número (ex: "R$ 3,25" / "incluído")
+            if (fareMatches.size <= 1 && FARE_NEXT_LINE_SKIP.any { nextLower.startsWith(it) || nextLower.contains("incluíd") || nextLower.contains("incluid") || nextLower.contains("para retirada") }) {
                 if (!nextLower.contains("r$")) {
                     continue
                 }
@@ -669,15 +725,11 @@ object RideParser {
                 }
             }
 
-            FARE_REGEX.findAll(line).forEach { match ->
-                // Ignora valores com sinal '+' antes (ex: "+R$ 3,25", "+R$ 1,70", "+R$ 8,00")
-                val before = line.substring(0, match.range.first).trimEnd()
-                if (before.endsWith("+")) {
-                    return@forEach
-                }
+            fareMatches.forEach { match ->
+                val before = line.substring(0, match.range.first)
                 val endIdx = match.range.last + 1
-                val tail = line.substring(endIdx).lowercase().trimStart()
-                if (tail.startsWith("/km") || tail.startsWith("/h") || tail.startsWith("/hr") || tail.startsWith("/min")) {
+                val tail = line.substring(endIdx)
+                if (isLocalFareNoise(before, tail)) {
                     return@forEach
                 }
                 val value = parseFareValue(match.groupValues[1])
@@ -693,21 +745,27 @@ object RideParser {
         return extractMainFareOccurrences(lines).map { it.value }
     }
 
+    private val PAIR_NOISE_STRIP_REGEX = Regex(
+        "viagem\\s+longa(?:\\s*\\([^)]*\\))?|mais\\s+de\\s+\\d+\\s*min(?:uto)?s?|espera\\s+m[ée]dia[^•·\\n]*|chegue\\s+antes[^•·\\n]*|R\\$\\s*[\\d.,]+\\s*/\\s*(?:km|hr?|min)",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun extractTimeDistancePairs(lines: List<String>): List<PairOccurrence> {
         val pairs = mutableListOf<PairOccurrence>()
         for (i in lines.indices) {
-            val line = lines[i]
-            val lower = line.lowercase()
-            if (lower.contains("viagem longa") ||
-                lower.contains("mais de 45") ||
-                lower.contains("espera média") ||
-                lower.contains("espera media") ||
-                lower.contains("/km") ||
-                lower.contains("/h") ||
-                lower.contains("chegue antes")
+            val rawLine = lines[i]
+            val lower = rawLine.lowercase()
+            if (lower.trim().let {
+                    it.startsWith("viagem longa") ||
+                        it.startsWith("espera média") ||
+                        it.startsWith("espera media") ||
+                        it.startsWith("chegue antes")
+                }
             ) {
                 continue
             }
+            val line = PAIR_NOISE_STRIP_REGEX.replace(rawLine, " ")
+            if (line.isBlank()) continue
             var matchedForward = false
             for (regex in listOf(UBER_PAIR_REGEX, NINETY_NINE_POPUP_PAIR_REGEX, NINETY_NINE_LIST_PAIR_REGEX, SPACE_COMMA_PAIR_REGEX)) {
                 val matches = regex.findAll(line).toList()
@@ -972,10 +1030,17 @@ object RideParser {
                 joinedAll.contains("radar de viagens") ||
                 joinedAll.contains("exclusivo") ||
                 joinedAll.contains("priority") ||
+                joinedAll.contains("prioritário") ||
+                joinedAll.contains("prioritario") ||
                 joinedAll.contains("uberx") ||
                 joinedAll.contains("uber x") ||
                 joinedAll.contains("comfort") ||
-                joinedAll.contains("black")
+                joinedAll.contains("black") ||
+                joinedAll.contains("green") ||
+                joinedAll.contains("uber moto") ||
+                joinedAll.contains("viagem longa") ||
+                joinedAll.contains("incluído") ||
+                joinedAll.contains("incluido")
             )
         val has99ListHeader = is99 && (
             joinedAll.contains("solicitações") ||

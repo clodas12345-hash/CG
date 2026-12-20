@@ -1751,6 +1751,13 @@ class MainActivity : AppCompatActivity() {
 
         fun tag(ok: Boolean) = if (ok) "Liberado" else "Pendente"
 
+        val s = RideStorage.loadSettings(this)
+        val enabledReadApps = buildList {
+            if (s.readUberEnabled) add("Uber")
+            if (s.read99Enabled) add("99")
+            if (s.readInDriveEnabled) add("InDrive")
+        }.ifEmpty { listOf("Nenhum marcado!") }
+
         return buildString {
             appendLine("Modo de alerta: somente pop-up flutuante (sem barra superior)")
             appendLine("Sobrepor na Tela (Pop-up): ${tag(overlayOk)}")
@@ -1761,7 +1768,7 @@ class MainActivity : AppCompatActivity() {
                     "Acessibilidade: Desativada"
                 }
             )
-            appendLine("Escopo protegido: somente Uber, 99 e InDrive")
+            appendLine("Apps marcados p/ leitura: ${enabledReadApps.joinToString(", ")}")
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
             appendLine("Localização (GPS): ${tag(locOk)}")
             appendLine("Leitor conectado agora: ${if (TabletSplitAccessibilityService.isServiceRunning) "Sim" else "Não"}")
