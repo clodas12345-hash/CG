@@ -178,7 +178,7 @@ const SAMPLE_ROUTES: Array<{
 ];
 
 export const APP_CATEGORIES: Record<Exclude<RideApp, 'Outro'>, string[]> = {
-  Uber: ['Uber X', 'Comfort', 'Black', 'Green'],
+  Uber: ['Uber X', 'Priority', 'Comfort', 'Black', 'Green'],
   '99': ['Pop', 'Pop Express', 'Plus', '99 Eletric Pro'],
   InDrive: ['InDrive Carro', 'Oferta Passageiro', 'InDrive Conforto'],
 };
@@ -189,6 +189,7 @@ export const ALL_MAIN_CATEGORIES: string[] = [
   'Plus',
   '99 Eletric Pro',
   'Uber X',
+  'Priority',
   'Comfort',
   'Black',
   'Green',

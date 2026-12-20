@@ -28,7 +28,7 @@ const SINGLE_RIDE_PROPERTIES = {
   category: {
     type: "string",
     description:
-      "Ride category normalized strictly to one of: 'Pop', 'Pop Express', 'Plus', '99 Eletric Pro' (for 99); 'Uber X', 'Comfort', 'Black', 'Green' (for Uber); or visible InDrive category.",
+      "Ride category normalized strictly to one of: 'Pop', 'Pop Express', 'Plus', '99 Eletric Pro' (for 99); 'Uber X', 'Priority', 'Comfort', 'Black', 'Green', 'Exclusivo' (for Uber); or visible InDrive category.",
   },
   fareBRL: {
     type: "number",
@@ -140,14 +140,16 @@ const TABLET_SPLIT_SCHEMA = {
 
 const REAL_APP_TRAINING_RULES =
   "REGRAS DE LEITURA TREINADAS EM TELAS REAIS DO BRASIL:\n" +
-  "1) UBER DRIVER (cartão claro com categoria preta ex: 'Black', 'UberX', 'Comfort', botão 'Tenho interesse', 'Aceitar' ou 'Confirmar'):\n" +
-  "   - Valor da corrida (fareBRL): número GRANDE em destaque no topo (ex: 'R$ 120,36' -> 120.36; 'R$ 137,07' -> 137.07).\n" +
-  "   - PEGADINHAS UBER (NUNCA usar como fareBRL): 'Est. de R$4,05/km' ou 'Est. de R$4,22/km' vão em appDisplayedPerKm; '+R$ 30,00 incluído' ou '+R$ 12,00 incluído' vão em dynamicBoost (já estão INCLUÍDOS no fareBRL, não somar novamente!).\n" +
-  "   - Embarque (ícone azul de boneco): formato '6 min • 1.2 km' ou '4 min • 0.6 km'. ATENÇÃO: a Uber usa PONTO decimal nas distâncias em km (ex: 1.2, 28.5, 0.6, 31.9).\n" +
-  "   - Viagem (ícone quadrado preto): formato '1 h e 3 min • 28.5 km' -> tripTimeMin=63, tripDistanceKm=28.5; '1 h e 45 min • 31.9 km' -> tripTimeMin=105, tripDistanceKm=31.9. SEMPRE converta horas para minutos (1 h = 60 min)!\n" +
+  "1) UBER DRIVER (cartão claro com selos/badges no topo ex: 'UberX', 'Priority' + 'Exclusivo', 'Comfort', 'Black', botão azul 'Aceitar' ou botão escuro 'Tenho interesse' / 'Confirmar'):\n" +
+  "   - Valor da corrida (fareBRL): número GRANDE em destaque no topo (ex: 'R$ 7,07' -> 7.07; 'R$ 18,08' -> 18.08; 'R$ 120,36' -> 120.36; 'R$ 137,07' -> 137.07).\n" +
+  "   - PEGADINHAS UBER (NUNCA usar como fareBRL): 'Est. de R$3,54/km', 'Est. de R$1,63/km', 'Est. de R$4,05/km' vão em appDisplayedPerKm; '+R$ 1,45 incluída para retirada', '+R$ 30,00 incluído' ou '+R$ 12,00 incluído' vão em dynamicBoost (já estão INCLUÍDOS no fareBRL, não somar novamente!).\n" +
+  "   - Categorias/badges no topo: se aparecer 'Priority' (mesmo acompanhado da tag 'Exclusivo'), normalize category='Priority'; 'UberX' -> category='Uber X'; se aparecer só 'Exclusivo' sem outra categoria, use 'Uber X' ou 'Exclusivo'.\n" +
+  "   - Embarque (ícone pino oco/boneco azul acima da linha vertical): pode vir como '3 min (0.7 km)', '3 min (1.9 km)', '6 min • 1.2 km' ou '4 min • 0.6 km'. ATENÇÃO: a Uber exibe km entre parênteses ou após '•' e costuma usar PONTO decimal nas distâncias (ex: 0.7, 1.9, 1.3, 9.2, 28.5).\n" +
+  "   - Viagem (ícone quadrado preto abaixo da linha vertical): pode vir como '5 minutos (1.3 km)', '19 minutos (9.2 km)', '1 h e 3 min • 28.5 km' -> tripTimeMin=63, tripDistanceKm=28.5. Aceite tanto 'min' quanto 'minutos' por extenso e SEMPRE converta horas para minutos (1 h = 60 min)!\n" +
+  "   - Endereços quebrados em 2 linhas na Uber: junte a continuação do bairro/cidade numa única string limpa (ex: 'Av. Amador Bueno da Veiga, Penha de França, São Paulo' e 'Avenida Manuel Antônio Gonçalves, 560, Vila Medeiros, São Paulo').\n" +
   "   - PEGADINHA 'Viagem longa (mais de 45 min)': NÃO é o tempo da viagem! Ignore o '45 min' desse selo.\n" +
-  "   - Passageiro: '★ 4,85 (1659) Verificado' -> passengerRating='4.85', passengerTrips='1659', paymentBadge='Verificado'.\n" +
-  "   - Fundo de mapa/navegação atrás do cartão (ex: cabeçalho escuro Waze/Maps no topo 'R. Mesquita', 'Praça Florence Nightingale... ▲ Ir', 'Largo da Concordia', '1,0 km • 15:13', 'Chegue antes de 16:14'): IGNORE completamente!\n" +
+  "   - Passageiro: '★ 4,90 (897)' + selo 'Verificado' -> passengerRating='4.90', passengerTrips='897', paymentBadge='Verificado'; '★ 4,83 (77)' -> passengerRating='4.83', passengerTrips='77', paymentBadge=''.\n" +
+  "   - Fundo de mapa/navegação atrás do cartão (ex: nomes de bairros em azul 'VILA BEATRIZ', 'VILA LAÍS', 'MARANHÃO', rodovias 'BR-381', 'BR-116', 'RODOVIA AYRTON', comércios 'Smart Fit', 'Lavoisier Medicina Diagnóstica', 'Atacadão Vila Maria', 'RUA EVANS', cabeçalho '▲ Ir', '1,0 km • 15:13', 'Chegue antes de 16:14'): IGNORE completamente!\n" +
   "2) 99 MOTORISTA — MODELO A: Popup escuro de chamada (ex: 'Plus · Pgto. no app', 'Prioritário'):\n" +
   "   - Valor (fareBRL): número maior em branco (ex: 'R$199,60' -> 199.60). Multiplicador '⚡1,8x' vai em dynamicBoost.\n" +
   "   - PEGADINHAS 99 (NUNCA usar como fareBRL): 'R$2,23 Tarifa base dinâmica incl.' é apenas info da tarifa base; '4,88/km' (às vezes cortado como '88/km' pela bolha flutuante) é R$/km exibido.\n" +
@@ -161,9 +163,7 @@ const REAL_APP_TRAINING_RULES =
   "   - Embarque/Destino: formato '(8 min 1,9 km) Rua...' e '(13 min 2,7 km) Alameda...'. Ignore rodapé 'Isso é tudo por enquanto' e filtro 'Km até o embarque'.\n" +
   "   - Se houver 2 ou mais cartões visíveis na lista 'Solicitações', extraia o cartão SUPERIOR completo nos campos principais e resuma brevemente o(s) outro(s) cartão(ões) visível(is) (valor, km total, tempo total, R$/km e R$/h) em confidenceNote.\n" +
   "   - Categorias 99 (normalize EXATAMENTE para): 'Pop', 'Pop Express', 'Plus', '99 Eletric Pro' (ex: 'electric-Pro' / 'Eletric Pro' -> '99 Eletric Pro'; '99Pop' -> 'Pop').\n" +
-  "   - Categorias Uber (normalize EXATAMENTE para): 'Uber X', 'Comfort', 'Black', 'Green' (ex: 'UberX' -> 'Uber X').\n" +
-  "   - Categorias 99 (normalize EXATAMENTE para): 'Pop', 'Pop Express', 'Plus', '99 Eletric Pro' (ex: 'electric-Pro' / 'Eletric Pro' -> '99 Eletric Pro'; '99Pop' -> 'Pop').\n" +
-  "   - Categorias Uber (normalize EXATAMENTE para): 'Uber X', 'Comfort', 'Black', 'Green' (ex: 'UberX' -> 'Uber X').\n" +
+  "   - Categorias Uber (normalize EXATAMENTE para): 'Uber X', 'Priority', 'Comfort', 'Black', 'Green' (ex: 'UberX' -> 'Uber X'; 'Priority' + 'Exclusivo' -> 'Priority').\n" +
   "4) BOLHAS E SOBREPOSIÇÕES FLUTUANTES (IGNORAR SEMPRE):\n" +
   "   - Bolha preta flutuante 'Uber →', pílula cinza '»', mira azul com número '1', ícones da barra de status (ex: '210 m', '10 m', '99', bateria, relógio) são sobreposições de outros apps/sistema. NUNCA classifique uma tela da 99 como 'Uber' só por causa da bolha flutuante 'Uber →'!\n" +
   "   - Se a bolha sobrepuser parte de um endereço ou símbolo 'R$', leia os dígitos visíveis e o contexto numérico ao redor com precisão.\n" +
