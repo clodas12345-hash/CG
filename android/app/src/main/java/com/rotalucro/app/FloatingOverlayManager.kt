@@ -150,15 +150,20 @@ class FloatingOverlayManager(private val context: Context) {
             tvApp.text = if (categoryShort == "Padrão") offer.appName else "${offer.appName} $categoryShort"
             tvSummary.text = "${formatDurationCompact(calc.totalTimeMin)} · ${String.format(ptBr, "%.2f", calc.totalDistanceKm)}km"
 
-            val safeWidth = if (windowBounds.width() > 0) windowBounds.width() else context.resources.displayMetrics.widthPixels
+            val dm = context.resources.displayMetrics
+            val safeWidth = if (windowBounds.width() > 0) windowBounds.width() else dm.widthPixels
             val desiredWidth = (224 * density).toInt()
             val popupWidth = desiredWidth.coerceAtMost((safeWidth * 0.68f).toInt()).coerceAtLeast((190 * density).toInt())
             val sideMargin = (12 * density).toInt()
-            val targetX = when (settings.popupPosition) {
+            val rawTargetX = when (settings.popupPosition) {
                 PopupPosition.LEFT -> windowBounds.left + sideMargin
                 PopupPosition.CENTER -> windowBounds.left + ((safeWidth - popupWidth) / 2)
                 PopupPosition.RIGHT -> windowBounds.left + (safeWidth - popupWidth - sideMargin).coerceAtLeast(0)
             }
+            val maxX = (dm.widthPixels - popupWidth).coerceAtLeast(0)
+            val targetX = rawTargetX.coerceIn(0, maxX)
+            val maxY = (dm.heightPixels - (180 * density).toInt()).coerceAtLeast(0)
+            val targetY = (windowBounds.top + (38 * density).toInt()).coerceIn(0, maxY)
 
             val params = WindowManager.LayoutParams(
                 popupWidth,
@@ -169,7 +174,7 @@ class FloatingOverlayManager(private val context: Context) {
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 x = targetX
-                y = windowBounds.top + (38 * density).toInt()
+                y = targetY
                 windowAnimations = 0
             }
 

@@ -138,7 +138,7 @@ object RideNotificationHelper {
         val builder = NotificationCompat.Builder(context, CHANNEL_ID_HEADS_UP)
             .setSmallIcon(R.drawable.ic_notification_giro_certo)
             .setColor(Color.parseColor(BRAND_COLOR_BLUE))
-            .setContentTitle("Giro Certo · Notificação Flutuante Ativa")
+            .setContentTitle("Click Certo · Notificação Flutuante Ativa")
             .setContentText("Push e alertas flutuantes (heads-up) liberados para Uber, 99 e InDrive.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)

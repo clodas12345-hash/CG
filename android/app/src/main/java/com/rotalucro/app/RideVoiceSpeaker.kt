@@ -11,6 +11,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     private val appContext = context.applicationContext
     private var tts: TextToSpeech? = TextToSpeech(appContext, this)
     private var isReady = false
+    private var initFailed = false
     private var pendingText: String? = null
 
     override fun onInit(status: Int) {
@@ -22,16 +23,20 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             }
             tts?.setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
             tts?.setSpeechRate(1.08f)
             isReady = true
+            initFailed = false
             pendingText?.let { text ->
                 pendingText = null
                 speakRaw(text)
             }
+        } else {
+            isReady = false
+            initFailed = true
         }
     }
 
@@ -48,6 +53,18 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     private fun speakRaw(message: String) {
         if (!isReady || tts == null) {
             pendingText = message
+            if (initFailed || tts == null) {
+                initFailed = false
+                try {
+                    tts?.shutdown()
+                } catch (_: Exception) {
+                }
+                tts = try {
+                    TextToSpeech(appContext, this)
+                } catch (_: Exception) {
+                    null
+                }
+            }
             return
         }
         try {

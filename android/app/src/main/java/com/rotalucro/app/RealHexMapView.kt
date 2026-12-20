@@ -7,8 +7,6 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
@@ -76,16 +74,16 @@ class RealHexMapView @JvmOverloads constructor(
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 12f * density
-            setColor(Color.parseColor("#0C1322"))
-            setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor("#1E293B"))
+            setColor(Color.parseColor("#E2E8F0"))
+            setStroke((1 * density).toInt().coerceAtLeast(1), Color.parseColor("#334155"))
         }
 
-        // Placeholder leve — evita inicializar o osmdroid antes de abrir a aba Histórico
+        // Placeholder leve — evita inicializar o osmdroid antes de abrir a aba Calor
         placeholderView = TextView(context).apply {
             text = "Carregando mapa real..."
             textSize = 12f
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#334155"))
         }
         addView(
             placeholderView,
@@ -105,7 +103,7 @@ class RealHexMapView @JvmOverloads constructor(
                 minZoomLevel = 10.0
                 maxZoomLevel = 19.0
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
-                overlayManager.tilesOverlay.setColorFilter(createDarkMapColorFilter())
+                overlayManager.tilesOverlay.setColorFilter(null)
                 controller.setZoom(14.5)
                 controller.setCenter(getDriverLocationGeoPoint() ?: defaultCityCenter)
             }
@@ -183,11 +181,11 @@ class RealHexMapView @JvmOverloads constructor(
             val attribution = TextView(context).apply {
                 text = "© OpenStreetMap"
                 textSize = 9f
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#1E293B"))
                 setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())
                 background = GradientDrawable().apply {
                     cornerRadius = 4f * density
-                    setColor(Color.parseColor("#AA0B1220"))
+                    setColor(Color.parseColor("#D9FFFFFF"))
                 }
             }
             addView(
@@ -214,24 +212,11 @@ class RealHexMapView @JvmOverloads constructor(
 
     private fun configureOsmdroid(ctx: Context) {
         val cfg = Configuration.getInstance()
-        cfg.userAgentValue = "GiroCertoGKD/1.2 (${ctx.packageName}; Android)"
+        cfg.userAgentValue = "ClickCertoGKD/1.2 (${ctx.packageName}; Android)"
         val baseDir = File(ctx.cacheDir, "osmdroid").apply { mkdirs() }
         val tileDir = File(baseDir, "tiles").apply { mkdirs() }
         cfg.osmdroidBasePath = baseDir
         cfg.osmdroidTileCache = tileDir
-    }
-
-    private fun createDarkMapColorFilter(): ColorMatrixColorFilter {
-        // Inverte e suaviza tiles OpenStreetMap para tema escuro estilo Uber (zero API key!)
-        val matrix = ColorMatrix(
-            floatArrayOf(
-                -0.88f, 0f, 0f, 0f, 232f,
-                0f, -0.86f, 0f, 0f, 236f,
-                0f, 0f, -0.80f, 0f, 245f,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-        return ColorMatrixColorFilter(matrix)
     }
 
     private fun getDriverLocationGeoPoint(): GeoPoint? {
@@ -282,17 +267,17 @@ class RealHexMapView @JvmOverloads constructor(
             heat >= 0.22f -> Color.parseColor("#CA8A04")
             else -> Color.parseColor("#0F766E")
         }
-        val alpha = (115 + (heat * 65)).toInt().coerceIn(110, 185)
+        val alpha = (130 + (heat * 62)).toInt().coerceIn(125, 195)
         return Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base))
     }
 
     private fun strokeColorForHeat(heat: Float): Int {
         return when {
-            heat >= 0.82f -> Color.parseColor("#FCA5A5")
-            heat >= 0.62f -> Color.parseColor("#FDBA74")
-            heat >= 0.42f -> Color.parseColor("#FCD34D")
-            heat >= 0.22f -> Color.parseColor("#FEF08A")
-            else -> Color.parseColor("#5EEAD4")
+            heat >= 0.82f -> Color.parseColor("#991B1B")
+            heat >= 0.62f -> Color.parseColor("#9A3412")
+            heat >= 0.42f -> Color.parseColor("#92400E")
+            heat >= 0.22f -> Color.parseColor("#854D0E")
+            else -> Color.parseColor("#115E59")
         }
     }
 
@@ -444,8 +429,8 @@ class RealHexMapView @JvmOverloads constructor(
                 val hexPolygon = Polygon(mv).apply {
                     points = buildHexGeoVertices(center, RideStorage.HEX_SPACING_METERS)
                     fillPaint.color = fillColorForHeat(zone.heatScore)
-                    outlinePaint.color = if (isSelected) Color.WHITE else strokeColorForHeat(zone.heatScore)
-                    outlinePaint.strokeWidth = (if (isSelected) 3.2f else 1.6f) * density
+                    outlinePaint.color = if (isSelected) Color.parseColor("#0F172A") else strokeColorForHeat(zone.heatScore)
+                    outlinePaint.strokeWidth = (if (isSelected) 3.4f else 1.8f) * density
                     setOnClickListener { _, _, _ ->
                         selectZoneDeferred(zone)
                         true

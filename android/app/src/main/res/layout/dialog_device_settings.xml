@@ -40,25 +40,10 @@
             android:textSize="12sp" />
 
         <Button
-            android:id="@+id/btnDialogBankMode"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="10dp"
-            android:backgroundTint="#E11D48"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:text="Modo Banco (Pausar Acessibilidade)"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            app:cornerRadius="12dp" />
-
-        <Button
             android:id="@+id/btnDialogGrantAllPermissions"
             android:layout_width="match_parent"
             android:layout_height="44dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="10dp"
             android:backgroundTint="#059669"
             android:insetTop="0dp"
             android:insetBottom="0dp"
@@ -163,7 +148,7 @@
             android:background="@drawable/bg_dark_card"
             android:lineSpacingExtra="3dp"
             android:padding="12dp"
-            android:text="1. Libere todas as permissões acima (Notificações, Sobrepor Tela, Segundo Plano e Acessibilidade).\n\n2. Se o Android mostrar 'Configurações restritas' ao ativar a Acessibilidade: abra Configurações do celular → Aplicativos → Giro Certo → toque nos 3 pontinhos (⋮) no topo → Permitir configurações restritas.\n\n3. Tela dividida no tablet: abra Uber, 99 e InDrive divididos na tela. O Giro Certo lê as 3 janelas de forma independente e envia cliques apenas para a janela escolhida.\n\n4. Pop-up de corrida: ao surgir corrida, o clicador pausa por 10 segundos. Toque uma vez no pop-up para fechá-lo e liberar o toque direto na corrida.\n\n5. Histórico e Mapa de Calor: somente corridas aceitas entram no mapa de calor de hora em hora.\n\n6. Modo Banco (1 toque): bancos brasileiros bloqueiam qualquer app de fora da Play Store enquanto a Acessibilidade estiver ligada. Toque em 'Banco' no topo do Giro Certo (ou adicione o botão 'Giro Certo / Banco' no painel rápido de notificações) para pausar na hora e abrir o banco sem bloqueio."
+            android:text="1. Libere todas as permissões acima (Notificações, Sobrepor Tela, Segundo Plano e Acessibilidade).\n\n2. Se o Android mostrar 'Configurações restritas' ao ativar a Acessibilidade: abra Configurações do celular → Aplicativos → Click Certo → toque nos 3 pontinhos (⋮) no topo → Permitir configurações restritas.\n\n3. Tela dividida no tablet: abra Uber, 99 e InDrive divididos na tela. O Click Certo lê as 3 janelas de forma independente e envia cliques apenas para a janela escolhida.\n\n4. Pop-up de corrida: ao surgir corrida, o clicador pausa por 10 segundos. Toque uma vez no pop-up para fechá-lo e liberar o toque direto na corrida.\n\n5. Histórico e Mapa de Calor: somente corridas aceitas entram no mapa de calor de hora em hora.\n\n6. Escopo restrito: o Click Certo monitora exclusivamente Uber, 99 e InDrive e ignora todos os outros aplicativos. Caso algum banco solicite, desative o serviço diretamente nas Configurações de Acessibilidade do Android."
             android:textColor="#CBD5E1"
             android:textSize="12sp" />
 
@@ -175,7 +160,7 @@
             android:background="@drawable/bg_btn_outline_slate"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:text="Sobre o Giro Certo · GKD Mobility"
+            android:text="Sobre o Click Certo · GKD Mobility"
             android:textAllCaps="false"
             android:textColor="#34D399"
             android:textSize="12.5sp"

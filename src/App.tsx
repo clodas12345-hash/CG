@@ -531,7 +531,7 @@ export default function App() {
         >
           <img
             src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
-            alt="Giro Certo — GKD Mobility"
+            alt="Click Certo — GKD Mobility"
             className="w-60 h-60 sm:w-72 sm:h-72 object-contain"
           />
           <p className="mt-4 text-xs font-medium text-slate-500 tracking-wide">
@@ -548,12 +548,12 @@ export default function App() {
               type="button"
               onClick={() => setIsLogoZoomOpen(true)}
               className="w-10 h-10 p-0.5 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white shrink-0 hover:scale-105 transition-transform focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
-              title="Ampliar logotipo Giro Certo"
-              aria-label="Abrir logotipo Giro Certo em tamanho grande"
+              title="Ampliar logotipo Click Certo"
+              aria-label="Abrir logotipo Click Certo em tamanho grande"
             >
               <img
                 src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
-                alt="Logotipo Giro Certo — GKD Mobility"
+                alt="Logotipo Click Certo — GKD Mobility"
                 className="w-full h-full object-contain"
               />
             </button>
@@ -561,10 +561,10 @@ export default function App() {
               type="button"
               onClick={() => setIsAboutOpen(true)}
               className="text-left group focus:outline-none"
-              title="Clique para saber para que serve o Giro Certo"
+              title="Clique para saber para que serve o Click Certo"
             >
               <span className="block text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors whitespace-nowrap leading-tight">
-                Giro Certo
+                Click Certo
               </span>
               <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
                 GKD Mobility

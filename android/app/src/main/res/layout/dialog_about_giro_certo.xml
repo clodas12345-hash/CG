@@ -37,7 +37,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="Giro Certo · GKD Mobility"
+            android:text="Click Certo · GKD Mobility"
             android:textColor="#FFFFFF"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -47,7 +47,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:lineSpacingExtra="3dp"
-            android:text="O Giro Certo serve para ajudar motoristas da Uber, 99 e InDrive a identificar em segundos quais corridas realmente dão lucro.\n\n• Calcula automaticamente R$/km, R$/hora e lucro líquido descontando o custo do carro.\n• Exibe pop-up flutuante em semáforo (Verde, Amarelo ou Vermelho) que fecha com 1 toque para liberar o clique na corrida.\n• Funciona em tablet com tela dividida em 3 e clicador autônomo em apenas uma janela, com pausa de 10 segundos ao surgir corrida.\n• Salva cartões completos no histórico e monta mapa de calor por região e horário."
+            android:text="O Click Certo serve para ajudar motoristas da Uber, 99 e InDrive a identificar em segundos quais corridas realmente dão lucro.\n\n• Calcula automaticamente R$/km, R$/hora e lucro líquido descontando o custo do carro.\n• Exibe pop-up flutuante em semáforo (Verde, Amarelo ou Vermelho) que fecha com 1 toque para liberar o clique na corrida.\n• Funciona em tablet com tela dividida em 3 e clicador autônomo em apenas uma janela, com pausa de 10 segundos ao surgir corrida.\n• Salva cartões completos no histórico e monta mapa de calor por região e horário."
             android:textColor="#CBD5E1"
             android:textSize="13sp" />
     </LinearLayout>

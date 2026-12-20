@@ -50,7 +50,7 @@ export function DeviceSettingsModal({
     const res = await Notification.requestPermission();
     setNotifStatus(res);
     if (res === 'granted') {
-      new Notification('Giro Certo · Notificações Ativas', {
+      new Notification('Click Certo · Notificações Ativas', {
         body: 'Alertas flutuantes e push liberados para novas corridas.',
         icon: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
         badge: '/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png',
@@ -122,7 +122,7 @@ export function DeviceSettingsModal({
               Configurações do Aparelho
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Notificações, permissões, manual de instruções e informações do Giro Certo
+              Notificações, permissões, manual de instruções e informações do Click Certo
             </p>
           </div>
           <button
@@ -224,7 +224,7 @@ export function DeviceSettingsModal({
             </div>
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-4 space-y-2.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
               <p>
-                <strong>1. Metas e semáforo:</strong> defina seus valores mínimos de R$/km, R$/hora e o custo do veículo por km. O Giro Certo classifica corridas em <strong>Verde (Ótima)</strong>, <strong>Amarela (Avaliar)</strong> ou <strong>Vermelha (Ruim)</strong>.
+                <strong>1. Metas e semáforo:</strong> defina seus valores mínimos de R$/km, R$/hora e o custo do veículo por km. O Click Certo classifica corridas em <strong>Verde (Ótima)</strong>, <strong>Amarela (Avaliar)</strong> ou <strong>Vermelha (Ruim)</strong>.
               </p>
               <p>
                 <strong>2. Tablet com tela dividida em 3:</strong> abra Uber, 99 e InDrive divididos na tela. O leitor acompanha as 3 janelas de forma independente, enquanto o clicador automático atua em apenas 1 janela escolhida.
@@ -233,7 +233,7 @@ export function DeviceSettingsModal({
                 <strong>3. Pop-up e pausa de 10 segundos:</strong> quando aparece uma corrida, o clicador pausa automaticamente por 10s. Ao tocar no pop-up flutuante, ele fecha na hora para liberar o clique direto na corrida.
               </p>
               <p>
-                <strong>4. Acessibilidade no Android 13+ (Configurações restritas):</strong> se o Android bloquear a ativação de Acessibilidade para APK instalado fora da loja, abra <em>Configurações → Aplicativos → Giro Certo → menu ⋮ (canto superior direito) → Permitir configurações restritas</em> e ative novamente.
+                <strong>4. Acessibilidade no Android 13+ (Configurações restritas):</strong> se o Android bloquear a ativação de Acessibilidade para APK instalado fora da loja, abra <em>Configurações → Aplicativos → Click Certo → menu ⋮ (canto superior direito) → Permitir configurações restritas</em> e ative novamente.
               </p>
               <p>
                 <strong>5. Histórico e Mapa de Calor:</strong> todas as corridas exibidas e aceitas são salvas localmente com endereço, nota do passageiro, tempos de busca e viagem, alimentando o mapa de calor por região e horário.
@@ -248,11 +248,11 @@ export function DeviceSettingsModal({
                 type="button"
                 onClick={onOpenLogoZoom}
                 className="w-12 h-12 p-1 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white shrink-0 hover:scale-105 transition-transform"
-                title="Ampliar logotipo Giro Certo"
+                title="Ampliar logotipo Click Certo"
               >
                 <img
                   src="/assets/aistudio/file_00000000b978820eadb31c8522769835_8c1a0927.png"
-                  alt="Giro Certo · GKD Mobility"
+                  alt="Click Certo · GKD Mobility"
                   className="w-full h-full object-contain"
                 />
               </button>
@@ -265,7 +265,7 @@ export function DeviceSettingsModal({
                   }}
                   className="text-sm font-bold text-slate-900 dark:text-white hover:text-emerald-500 dark:hover:text-emerald-400 transition-colors text-left"
                 >
-                  Giro Certo · GKD Mobility
+                  Click Certo · GKD Mobility
                 </button>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   Toque no logotipo para ampliar ou veja sobre o aplicativo

@@ -41,13 +41,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private var settingsDialogStatusText: TextView? = null
-    private var settingsDialogBankModeButton: Button? = null
     private var voiceSpeaker: RideVoiceSpeaker? = null
     private var selectedHeatmapHour: Int? = null
     private var activeTab: Int = 1
     private var historyDirty: Boolean = true
     private var heatmapDirty: Boolean = true
     private var cachedCards: List<SavedRideCard> = emptyList()
+    private var cachedHeatmapCards: List<SavedRideCard> = emptyList()
 
     // State mirrors for preview-matched interactive buttons
     private var selectedEvaluateOn: String = "gross"
@@ -105,10 +105,6 @@ class MainActivity : AppCompatActivity() {
             showAboutDialog()
         }
 
-        binding.btnBankMode.setOnClickListener {
-            toggleBankMode()
-        }
-
         binding.btnSettingsGear.setOnClickListener {
             showDeviceSettingsDialog()
         }
@@ -139,7 +135,7 @@ class MainActivity : AppCompatActivity() {
             if (cachedCards.isEmpty()) return@setOnClickListener
             AlertDialog.Builder(this)
                 .setTitle("Limpar histórico")
-                .setMessage("Deseja excluir todas as corridas salvas?")
+                .setMessage("Deseja excluir todas as corridas da lista? O mapa de calor continuará salvo.")
                 .setPositiveButton("Limpar") { _, _ ->
                     RideStorage.clearAllCards(this)
                     refreshHistoryAndHeatmap()
@@ -345,7 +341,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Sobre o Giro Certo")
+            .setTitle("Sobre o Click Certo")
             .setView(view)
             .setPositiveButton("Fechar", null)
             .show()
@@ -573,15 +569,8 @@ class MainActivity : AppCompatActivity() {
     private fun showDeviceSettingsDialog() {
         val view = layoutInflater.inflate(R.layout.dialog_device_settings, null)
         val tvStatus = view.findViewById<TextView>(R.id.tvDialogPermissionStatus)
-        val btnDialogBankMode = view.findViewById<Button>(R.id.btnDialogBankMode)
         settingsDialogStatusText = tvStatus
-        settingsDialogBankModeButton = btnDialogBankMode
         tvStatus.text = buildPermissionStatusReport()
-        updateBankModeButtons()
-
-        btnDialogBankMode.setOnClickListener {
-            toggleBankMode()
-        }
 
         view.findViewById<Button>(R.id.btnDialogGrantAllPermissions).setOnClickListener {
             requestAllStandardPermissions()
@@ -651,7 +640,6 @@ class MainActivity : AppCompatActivity() {
 
         dialog.setOnDismissListener {
             settingsDialogStatusText = null
-            settingsDialogBankModeButton = null
         }
 
         dialog.show()
@@ -706,7 +694,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (_: Exception) {
-                Toast.makeText(this, "Abra Configurações → Aplicativos → Giro Certo → Bateria", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Abra Configurações → Aplicativos → Click Certo → Bateria", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -751,7 +739,7 @@ class MainActivity : AppCompatActivity() {
                 binding.hexHeatmapView.ensureInitialized()
                 binding.hexHeatmapView.onResume()
                 if (heatmapDirty) {
-                    renderHeatmapSection(cachedCards)
+                    renderHeatmapSection(cachedHeatmapCards)
                 }
                 binding.hexHeatmapView.post { binding.hexHeatmapView.centerOnDriverOrZones() }
             }
@@ -907,7 +895,7 @@ class MainActivity : AppCompatActivity() {
                 if (accessOk) {
                     "Acessibilidade (Leitura + Clicador): Liberado"
                 } else {
-                    "Modo Banco: ATIVO (bancos liberados)"
+                    "Acessibilidade: Desativada"
                 }
             )
             appendLine("Escopo protegido: somente Uber, 99 e InDrive")
@@ -919,56 +907,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun toggleBankMode() {
-        if (isAccessibilityEnabled()) {
-            val paused = TabletSplitAccessibilityService.pauseForBankMode(this)
-            if (paused) {
-                Toast.makeText(
-                    this,
-                    "Modo Banco ativado — pode abrir o app do banco!",
-                    Toast.LENGTH_LONG
-                ).show()
-                updatePermissionStatus()
-                binding.root.postDelayed({ updatePermissionStatus() }, 350L)
-            } else {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                Toast.makeText(
-                    this,
-                    "Desative o Giro Certo na Acessibilidade para abrir o banco",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        } else {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            Toast.makeText(
-                this,
-                "Ative o Giro Certo para retomar a leitura das corridas",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    private fun updateBankModeButtons() {
-        val active = isAccessibilityEnabled()
-        // Matches preview header button: Rose (#E11D48) when active/running, Emerald (#059669) to activate
-        val headerBg = ColorStateList.valueOf(Color.parseColor(if (active) "#E11D48" else "#059669"))
-        binding.btnBankMode.backgroundTintList = headerBg
-        binding.btnBankMode.text = if (active) "Banco" else "Ativar"
-
-        settingsDialogBankModeButton?.let { btn ->
-            btn.backgroundTintList = headerBg
-            btn.text = if (active) {
-                "Modo Banco (Pausar Acessibilidade)"
-            } else {
-                "Reativar Leitor (Sair do Modo Banco)"
-            }
-        }
-    }
-
     private fun updatePermissionStatus() {
         settingsDialogStatusText?.text = buildPermissionStatusReport()
-        updateBankModeButtons()
-        TabletSplitAccessibilityService.requestTileRefresh(this)
     }
 
     private fun isLocatableAddress(address: String): Boolean {
@@ -1026,14 +966,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshHistoryAndHeatmap() {
         val cards = RideStorage.loadCards(this)
+        val heatmapCards = RideStorage.loadHeatmapCards(this)
         cachedCards = cards
+        cachedHeatmapCards = heatmapCards
         renderSummaryKpis(cards)
         historyDirty = true
         heatmapDirty = true
         if (activeTab == 3) {
             renderHistoryCards(cards)
         } else if (activeTab == 4) {
-            renderHeatmapSection(cards)
+            renderHeatmapSection(heatmapCards)
         }
     }
 
@@ -1174,7 +1116,7 @@ class MainActivity : AppCompatActivity() {
             btnDeleteCard.setOnClickListener {
                 AlertDialog.Builder(this)
                     .setTitle("Excluir corrida")
-                    .setMessage("Deseja remover esta corrida do histórico?")
+                    .setMessage("Deseja remover esta corrida do histórico? O mapa de calor continuará salvo.")
                     .setPositiveButton("Excluir") { _, _ ->
                         RideStorage.deleteCard(this, c.offer.id)
                         refreshHistoryAndHeatmap()
@@ -1210,7 +1152,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderHeatmapSection(cards: List<SavedRideCard> = cachedCards) {
+    private fun renderHeatmapSection(cards: List<SavedRideCard> = cachedHeatmapCards) {
         heatmapDirty = false
         val hours = RideStorage.getAcceptedHoursFromCards(cards)
         if (selectedHeatmapHour != null && selectedHeatmapHour !in hours) {
@@ -1238,7 +1180,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
                 setOnClickListener {
                     selectedHeatmapHour = hourValue
-                    renderHeatmapSection(cachedCards)
+                    renderHeatmapSection(cachedHeatmapCards)
                 }
             }
             val lp = LinearLayout.LayoutParams(

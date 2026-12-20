@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Giro Certo</string>
-    <string name="accessibility_service_label">Giro Certo Leitor Multi-Tela e Clicador</string>
-    <string name="accessibility_service_desc">Lê corridas da Uber, 99 e InDrive em tela dividida no tablet, calcula R$/km e R$/h no card flutuante e automatiza cliques ou arraste de atualização em apenas uma janela com pausa de 10 segundos.</string>
-    <string name="bank_mode_tile_label">Giro Certo / Banco</string>
+    <string name="app_name">Click Certo</string>
+    <string name="accessibility_service_label">Click Certo</string>
+    <string name="accessibility_service_desc">Monitora exclusivamente Uber, 99 e InDrive para calcular R$/km e R$/h no card flutuante em tela dividida.</string>
 </resources>

@@ -41,7 +41,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Giro Certo"
+                android:text="Click Certo"
                 android:textColor="#FFFFFF"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -65,29 +65,6 @@
             android:padding="9dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_settings_gear" />
-
-        <Button
-            android:id="@+id/btnBankMode"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:layout_marginStart="8dp"
-            android:backgroundTint="#059669"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:maxLines="1"
-            android:minWidth="0dp"
-            android:minHeight="38dp"
-            android:paddingStart="14dp"
-            android:paddingTop="0dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="0dp"
-            android:singleLine="true"
-            android:text="Ativar"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            app:cornerRadius="12dp" />
     </LinearLayout>
 
     <View
@@ -700,7 +677,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="O Giro Certo só lerá e mostrará o pop-up flutuante nos apps marcados."
+                        android:text="O Click Certo só lerá e mostrará o pop-up flutuante nos apps marcados."
                         android:textColor="#94A3B8"
                         android:textSize="11.5sp" />
 

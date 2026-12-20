@@ -25,6 +25,12 @@ object RideParser {
         RegexOption.IGNORE_CASE
     )
 
+    // Formatos invertidos: "1,2 km • 6 min", "2.5 km (8 min)", "4,0 km - 11 min"
+    private val REVERSE_PAIR_REGEX = Regex(
+        "(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*(?:[•·\\-]|\\()\\s*$DURATION_PATTERN\\s*\\)?",
+        RegexOption.IGNORE_CASE
+    )
+
     private val PREFIX_PAIR_CLEAN_REGEX = Regex(
         "^\\s*(?:\\(\\s*$DURATION_PATTERN\\s+\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)|$DURATION_PATTERN\\s*(?:[•·\\-]|\\()\\s*\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)?)\\s*",
         RegexOption.IGNORE_CASE
@@ -239,8 +245,8 @@ object RideParser {
     )
 
     private val OFFER_BUTTON_REGEX = Regex(
-        "^\\s*(?:aceitar|corresponder|selecionar|tenho interesse|ofertar|recusar)" +
-            "(?:\\s+(?:corrida|viagem|agora|oferta|pedido|\\(?\\d+\\s*s?\\)?))?\\s*$",
+        "^\\s*(?:aceitar|corresponder|match|selecionar|confirmar|tenho\\s+interesse|ofertar|oferecer|enviar\\s+oferta|recusar)" +
+            "(?:\\s+(?:corrida|viagem|agora|oferta|pedido|tarifa|por\\s+R\\$\\s*[\\d.,]+|[·•\\-]?\\s*\\(?\\d+\\s*s?\\)?))*\\s*$",
         RegexOption.IGNORE_CASE
     )
 
@@ -359,38 +365,52 @@ object RideParser {
     fun extractOfferCardLines(root: AccessibilityNodeInfo?, packageName: String): List<String> {
         if (root == null) return emptyList()
         val isUber = packageName == DriverSettings.PACKAGE_UBER || packageName.lowercase().contains("ubercab.driver")
-        val minPairs = if (isUber) 2 else 1
+        val minPreferredPairs = if (isUber) 2 else 1
 
         val buttonNodes = mutableListOf<AccessibilityNodeInfo>()
         findOfferButtonNodes(root, buttonNodes)
 
+        var singlePairFallback: List<String>? = null
         for (btn in buttonNodes) {
             var current: AccessibilityNodeInfo? = btn
             var levels = 0
-            while (current != null && levels < 12) {
+            while (current != null && levels < 18) {
                 val candidateLines = ArrayList<String>(40)
                 collectNodes(current, candidateLines)
                 if (candidateLines.size >= 4) {
                     val fares = extractMainFareOccurrences(candidateLines)
                     val pairs = extractTimeDistancePairs(candidateLines)
-                    if (fares.isNotEmpty() && pairs.size >= minPairs) {
+                    if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
                         return candidateLines
+                    }
+                    if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
+                        singlePairFallback = candidateLines
                     }
                 }
                 current = try { current.parent } catch (_: Exception) { null }
                 levels++
             }
         }
+        if (singlePairFallback != null) {
+            return singlePairFallback
+        }
 
-        // Suporte exclusivo para lista de "Solicitações" / "Escolha uma" da 99 (sem botão Aceitar único)
-        if (DriverSettings.is99Package(packageName) || packageName.lowercase().contains("99")) {
-            val allLines = ArrayList<String>(80)
-            collectNodes(root, allLines)
-            val joined = allLines.joinToString(" ").lowercase()
-            if (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma")) {
-                if (extractMainFareOccurrences(allLines).isNotEmpty() && extractTimeDistancePairs(allLines).size >= 2) {
-                    return allLines
-                }
+        // Fallback seguro no root quando o botão estiver em container irmão ou Compose profundo
+        val allLines = ArrayList<String>(80)
+        collectNodes(root, allLines)
+        if (allLines.isEmpty()) return emptyList()
+
+        val joined = allLines.joinToString(" ").lowercase()
+        val hasOfferBtnInAll = allLines.any { OFFER_BUTTON_REGEX.matches(it.trim()) }
+        val is99List = (DriverSettings.is99Package(packageName) || packageName.lowercase().contains("99")) &&
+            (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
+        val hasIdleMarker = IDLE_SCREEN_MARKERS.any { joined.contains(it) }
+
+        if ((hasOfferBtnInAll && !hasIdleMarker) || is99List) {
+            val fares = extractMainFareOccurrences(allLines)
+            val pairs = extractTimeDistancePairs(allLines)
+            if (fares.isNotEmpty() && pairs.isNotEmpty()) {
+                return allLines
             }
         }
 
@@ -465,7 +485,8 @@ object RideParser {
         }
         return UBER_PAIR_REGEX.containsMatchIn(line) ||
             NINETY_NINE_POPUP_PAIR_REGEX.containsMatchIn(line) ||
-            NINETY_NINE_LIST_PAIR_REGEX.containsMatchIn(line)
+            NINETY_NINE_LIST_PAIR_REGEX.containsMatchIn(line) ||
+            REVERSE_PAIR_REGEX.containsMatchIn(line)
     }
 
     private fun isStopActionLine(line: String): Boolean {
@@ -548,9 +569,11 @@ object RideParser {
             ) {
                 continue
             }
+            var matchedForward = false
             for (regex in listOf(UBER_PAIR_REGEX, NINETY_NINE_POPUP_PAIR_REGEX, NINETY_NINE_LIST_PAIR_REGEX)) {
                 val matches = regex.findAll(line).toList()
                 if (matches.isEmpty()) continue
+                matchedForward = true
                 for (m in matches) {
                     val mins = parseDurationFromGroups(m.groupValues[1], m.groupValues[2], m.groupValues[3])
                     val km = parseDistanceKm(m.groupValues[4], m.groupValues[5])
@@ -568,6 +591,25 @@ object RideParser {
                     }
                 }
                 break
+            }
+            if (!matchedForward) {
+                val revMatches = REVERSE_PAIR_REGEX.findAll(line).toList()
+                for (m in revMatches) {
+                    val km = parseDistanceKm(m.groupValues[1], m.groupValues[2])
+                    val mins = parseDurationFromGroups(m.groupValues[3], m.groupValues[4], m.groupValues[5])
+                    if (mins != null && km != null && km >= 0.0 && mins > 0) {
+                        val afterMatch = line.substring(m.range.last + 1)
+                        val remainder = cleanAddressText(afterMatch)
+                        val last = pairs.lastOrNull()
+                        val isDupOfPrev = last != null &&
+                            last.mins == mins &&
+                            abs(last.km - km) < 0.001 &&
+                            i == last.lineIndex
+                        if (!isDupOfPrev) {
+                            pairs.add(PairOccurrence(i, mins, km, remainder))
+                        }
+                    }
+                }
             }
         }
         return pairs
@@ -711,7 +753,8 @@ object RideParser {
 
         // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas, ganhos ou bolhas soltas)
         if (isUber) {
-            if (!hasOfferButton || structuredPairs.size < 2) return null
+            val hasIdle = IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }
+            if (!hasOfferButton || structuredPairs.isEmpty() || (structuredPairs.size < 2 && hasIdle)) return null
         } else {
             val validNonUberCard = (hasOfferButton && structuredPairs.isNotEmpty()) ||
                 (has99ListHeader && structuredPairs.size >= 2)

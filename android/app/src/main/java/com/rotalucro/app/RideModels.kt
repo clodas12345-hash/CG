@@ -256,6 +256,7 @@ object RideStorage {
     private const val PREFS_NAME = "rotalucro_prefs"
     private const val KEY_SETTINGS = "driver_settings"
     private const val KEY_CARDS = "saved_ride_cards"
+    private const val KEY_HEATMAP_ARCHIVE = "heatmap_ride_archive"
 
     fun loadSettings(context: Context): DriverSettings {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -343,7 +344,7 @@ object RideStorage {
             .apply()
     }
 
-    private fun persistCards(context: Context, cards: List<SavedRideCard>) {
+    private fun serializeCards(cards: List<SavedRideCard>): String {
         val arr = JSONArray()
         for (item in cards) {
             val obj = JSONObject().apply {
@@ -369,47 +370,11 @@ object RideStorage {
             }
             arr.put(obj)
         }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_CARDS, arr.toString())
-            .apply()
+        return arr.toString()
     }
 
-    fun saveCard(context: Context, card: SavedRideCard) {
-        val existing = loadCards(context).toMutableList()
-        existing.removeAll { it.offer.id == card.offer.id }
-        existing.add(0, card)
-        persistCards(context, existing.take(150))
-    }
-
-    fun updateCardDecision(context: Context, cardId: String, newDecision: String): Boolean {
-        val existing = loadCards(context).toMutableList()
-        val idx = existing.indexOfFirst { it.offer.id == cardId }
-        if (idx < 0) return false
-        val current = existing[idx]
-        if (current.decision == newDecision) return true
-        existing[idx] = current.copy(decision = newDecision)
-        persistCards(context, existing)
-        return true
-    }
-
-    fun deleteCard(context: Context, cardId: String) {
-        val existing = loadCards(context).toMutableList()
-        existing.removeAll { it.offer.id == cardId }
-        persistCards(context, existing)
-    }
-
-    fun clearAllCards(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_CARDS, "[]")
-            .apply()
-    }
-
-    fun loadCards(context: Context): List<SavedRideCard> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_CARDS, null) ?: return emptyList()
-        val settings = loadSettings(context)
+    private fun parseCardsJson(raw: String?, settings: DriverSettings): List<SavedRideCard> {
+        if (raw.isNullOrBlank()) return emptyList()
         val result = mutableListOf<SavedRideCard>()
         try {
             val arr = JSONArray(raw)
@@ -441,6 +406,105 @@ object RideStorage {
             return emptyList()
         }
         return result
+    }
+
+    private fun persistCards(context: Context, cards: List<SavedRideCard>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CARDS, serializeCards(cards))
+            .apply()
+    }
+
+    private fun persistHeatmapArchive(context: Context, cards: List<SavedRideCard>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_HEATMAP_ARCHIVE, serializeCards(cards.take(1000)))
+            .apply()
+    }
+
+    private fun upsertHeatmapArchive(context: Context, card: SavedRideCard) {
+        val archive = loadHeatmapCards(context).toMutableList()
+        archive.removeAll { it.offer.id == card.offer.id }
+        archive.add(0, card)
+        persistHeatmapArchive(context, archive)
+    }
+
+    private fun updateHeatmapArchiveDecision(context: Context, cardId: String, newDecision: String) {
+        val archive = loadHeatmapCards(context).toMutableList()
+        val idx = archive.indexOfFirst { it.offer.id == cardId }
+        if (idx < 0) return
+        val current = archive[idx]
+        if (current.decision == newDecision) return
+        archive[idx] = current.copy(decision = newDecision)
+        persistHeatmapArchive(context, archive)
+    }
+
+    fun saveCard(context: Context, card: SavedRideCard) {
+        val existing = loadCards(context).toMutableList()
+        existing.removeAll { it.offer.id == card.offer.id }
+        existing.add(0, card)
+        persistCards(context, existing.take(150))
+        // Arquivo independente para que o mapa de calor fique salvo mesmo após excluir corridas
+        upsertHeatmapArchive(context, card)
+    }
+
+    fun updateCardDecision(context: Context, cardId: String, newDecision: String): Boolean {
+        val existing = loadCards(context).toMutableList()
+        val idx = existing.indexOfFirst { it.offer.id == cardId }
+        if (idx < 0) return false
+        val current = existing[idx]
+        if (current.decision != newDecision) {
+            existing[idx] = current.copy(decision = newDecision)
+            persistCards(context, existing)
+        }
+        updateHeatmapArchiveDecision(context, cardId, newDecision)
+        return true
+    }
+
+    fun deleteCard(context: Context, cardId: String) {
+        // Garante que corridas antigas sejam migradas para o arquivo antes de excluir do histórico
+        loadHeatmapCards(context)
+        val existing = loadCards(context).toMutableList()
+        existing.removeAll { it.offer.id == cardId }
+        persistCards(context, existing)
+    }
+
+    fun clearAllCards(context: Context) {
+        // Garante preservação do mapa de calor antes de limpar o histórico visível
+        loadHeatmapCards(context)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CARDS, "[]")
+            .apply()
+    }
+
+    fun loadCards(context: Context): List<SavedRideCard> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val settings = loadSettings(context)
+        return parseCardsJson(prefs.getString(KEY_CARDS, null), settings)
+    }
+
+    fun loadHeatmapCards(context: Context): List<SavedRideCard> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val settings = loadSettings(context)
+        val archive = parseCardsJson(prefs.getString(KEY_HEATMAP_ARCHIVE, null), settings).toMutableList()
+        val history = parseCardsJson(prefs.getString(KEY_CARDS, null), settings)
+
+        // Migra/mescla automaticamente corridas existentes do histórico para o arquivo permanente do mapa de calor
+        val archiveIds = archive.mapTo(HashSet()) { it.offer.id }
+        var changed = false
+        for (card in history) {
+            if (card.offer.id !in archiveIds) {
+                archive.add(card)
+                archiveIds.add(card.offer.id)
+                changed = true
+            }
+        }
+        if (changed) {
+            archive.sortByDescending { it.offer.timestamp }
+            persistHeatmapArchive(context, archive)
+        }
+        return archive
     }
 
     fun buildHeatmapSummary(context: Context): List<String> =
