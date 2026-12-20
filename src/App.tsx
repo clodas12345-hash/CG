@@ -245,6 +245,22 @@ export default function App() {
     []
   );
 
+  const handleClearFiltered = useCallback(
+    (appFilter: 'Todas' | RideApp, decisionFilter: 'Todas' | 'accepted' | 'rejected') => {
+      setHistory((prev) => {
+        return prev.filter((item) => {
+          const matchApp = appFilter === 'Todas' || item.offer.app === appFilter;
+          const matchDecision =
+            decisionFilter === 'Todas' || item.decision === decisionFilter;
+          // Se o item casa com os filtros atuais, removemos (limpamos); caso contrário, mantemos.
+          const matchesFilter = matchApp && matchDecision;
+          return !matchesFilter;
+        });
+      });
+    },
+    []
+  );
+
   const notifyRideOffer = useCallback((offer: RideOffer, calc: RideCalculation) => {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       try {
@@ -913,7 +929,7 @@ export default function App() {
             onDeleteRecord={(id) =>
               setHistory((prev) => prev.filter((item) => item.offer.id !== id))
             }
-            onClearAll={() => setHistory([])}
+            onClearFiltered={handleClearFiltered}
           />
         )}
 

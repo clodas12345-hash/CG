@@ -45,13 +45,13 @@ function buildMapsDirectionsUrl(origin: string, destination: string): string {
 interface RideHistoryPanelProps {
   records: AnalyzedRideRecord[];
   onDeleteRecord: (id: string) => void;
-  onClearAll: () => void;
+  onClearFiltered: (appFilter: 'Todas' | RideApp, decisionFilter: 'Todas' | 'accepted' | 'rejected') => void;
 }
 
 export function RideHistoryPanel({
   records,
   onDeleteRecord,
-  onClearAll,
+  onClearFiltered,
 }: RideHistoryPanelProps) {
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [appFilter, setAppFilter] = useState<'Todas' | RideApp>('Todas');
@@ -289,10 +289,18 @@ export function RideHistoryPanel({
           {records.length > 0 && (
             <button
               type="button"
-              onClick={onClearAll}
+              onClick={() => onClearFiltered(appFilter, decisionFilter)}
               className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
             >
-              Limpar
+              {appFilter === 'Todas' && decisionFilter === 'Todas'
+                ? 'Limpar Tudo'
+                : `Limpar (${appFilter === 'Todas' ? 'Todos apps' : appFilter} · ${
+                    decisionFilter === 'Todas'
+                      ? 'Todas decisões'
+                      : decisionFilter === 'accepted'
+                        ? 'Só Aceitas'
+                        : 'Só Recusadas'
+                  })`}
             </button>
           )}
         </div>
