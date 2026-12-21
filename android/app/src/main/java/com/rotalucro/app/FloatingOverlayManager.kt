@@ -154,7 +154,8 @@ class FloatingOverlayManager(private val context: Context) {
             val dm = context.resources.displayMetrics
             val safeWidth = if (windowBounds.width() > 0) windowBounds.width() else dm.widthPixels
             val desiredWidth = (224 * density).toInt()
-            val popupWidth = desiredWidth.coerceAtMost((safeWidth * 0.68f).toInt()).coerceAtLeast((190 * density).toInt())
+            val maxPaneWidth = (safeWidth - (16 * density).toInt()).coerceAtLeast((150 * density).toInt())
+            val popupWidth = desiredWidth.coerceAtMost((safeWidth * 0.82f).toInt()).coerceAtMost(maxPaneWidth).coerceAtLeast((150 * density).toInt())
             val sideMargin = (12 * density).toInt()
             val rawTargetX = when (settings.popupPosition) {
                 PopupPosition.LEFT -> windowBounds.left + sideMargin

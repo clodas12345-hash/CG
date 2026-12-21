@@ -270,7 +270,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 DriverSettings.PACKAGE_99_LEGACY,
                 DriverSettings.PACKAGE_99_DIDI,
                 "com.taxis99",
-                "com.app99.driver",
                 "com.didi.global.driver",
                 DriverSettings.PACKAGE_INDRIVE
             )
@@ -304,15 +303,25 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (cardLines.isEmpty()) {
             checkInTripTransition(pkg, root)
             val appName = DriverSettings.appNameFromPackage(pkg)
-            if (!lastScanStatus.startsWith("Sem permissão") && !lastScanStatus.startsWith("Falha ao abrir")) {
-                lastScanStatus = "Monitorando $appName (aguardando cartaz de corrida)"
+            if (!lastScanStatus.startsWith("Sem permissão") &&
+                !lastScanStatus.startsWith("Falha ao abrir") &&
+                !lastScanStatus.startsWith("Oferta lida:")
+            ) {
+                val diagLines = if (DriverSettings.is99Package(pkg)) {
+                    val sample = ArrayList<String>(48)
+                    RideParser.collectNodes(root, sample)
+                    " (${sample.size} textos)"
+                } else ""
+                lastScanStatus = "Monitorando $appName$diagLines (aguardando cartaz de corrida)"
             }
             return false
         }
 
         val rawOffer = RideParser.parseRideOffer(pkg, cardLines)
         if (rawOffer == null) {
-            lastScanStatus = "Cartaz visto (${cardLines.size} textos), validando oferta"
+            val appName = DriverSettings.appNameFromPackage(pkg)
+            val hasFare = cardLines.any { it.contains("R$", ignoreCase = true) }
+            lastScanStatus = "$appName: cartaz visto (${cardLines.size} textos, R$=${if (hasFare) "sim" else "não"}), validando oferta"
             return false
         }
         val coords = getLastKnownLocationSafe()
