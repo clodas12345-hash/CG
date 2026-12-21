@@ -36,6 +36,45 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         @Volatile
         private var currentService: TabletSplitAccessibilityService? = null
 
+        @Volatile
+        private var settingsCacheDirty: Boolean = true
+
+        fun invalidateSettingsCache() {
+            settingsCacheDirty = true
+        }
+
+        fun showTestPopup(settings: DriverSettings, onError: ((String) -> Unit)? = null): Boolean {
+            val svc = currentService ?: return false
+            if (!svc.isOverlayReady()) return false
+            val dm = svc.resources.displayMetrics
+            val sampleOffer = RideOffer(
+                id = "test_overlay_svc",
+                packageName = DriverSettings.PACKAGE_99,
+                appName = "99",
+                fareBRL = 24.50,
+                pickupDistanceKm = 1.4,
+                pickupTimeMin = 5,
+                tripDistanceKm = 7.2,
+                tripTimeMin = 17,
+                originAddress = "Teste de pop-up flutuante",
+                destinationAddress = "Toque em qualquer lugar para fechar",
+                originRegion = "Centro",
+                passengerRating = "4.95",
+                timestamp = System.currentTimeMillis(),
+                category = "Pop"
+            )
+            val sampleCalc = RideCalculator.calculate(sampleOffer, settings)
+            svc.overlayManager.showSemaphorePopup(
+                packageName = "test_overlay",
+                windowBounds = Rect(0, 0, dm.widthPixels, dm.heightPixels),
+                offer = sampleOffer,
+                calc = sampleCalc,
+                settings = settings,
+                onError = onError
+            )
+            return true
+        }
+
         fun isFloatingBarVisible(): Boolean = currentService?.floatingClicker?.isVisible == true
 
         fun toggleFloatingBar(): Boolean {
@@ -59,6 +98,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private lateinit var overlayManager: FloatingOverlayManager
     private lateinit var voiceSpeaker: RideVoiceSpeaker
     private var floatingClicker: FloatingClickerController? = null
+
+    private fun isOverlayReady(): Boolean = ::overlayManager.isInitialized
 
     private var cachedSettings: DriverSettings = DriverSettings()
     private var lastSettingsLoadMs: Long = 0L
@@ -211,9 +252,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private fun getSettingsFast(forceRefresh: Boolean = false): DriverSettings {
         val now = SystemClock.elapsedRealtime()
-        if (forceRefresh || lastSettingsLoadMs == 0L || (now - lastSettingsLoadMs) > 2000L) {
+        if (forceRefresh || settingsCacheDirty || lastSettingsLoadMs == 0L || (now - lastSettingsLoadMs) > 2000L) {
             cachedSettings = RideStorage.loadSettings(this)
             lastSettingsLoadMs = now
+            settingsCacheDirty = false
         }
         return cachedSettings
     }
@@ -267,23 +309,35 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         currentService = this
         cachedSettings = RideStorage.loadSettings(this)
         lastSettingsLoadMs = SystemClock.elapsedRealtime()
-        serviceInfo = serviceInfo.apply {
-            notificationTimeout = 0
-            packageNames = arrayOf(
-                DriverSettings.PACKAGE_UBER,
-                DriverSettings.PACKAGE_99,
-                DriverSettings.PACKAGE_99_LEGACY,
-                DriverSettings.PACKAGE_99_DIDI,
-                "com.taxis99",
-                "com.didi.global.driver",
-                DriverSettings.PACKAGE_INDRIVE
-            )
-            flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
-                AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
-                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        settingsCacheDirty = false
+        val targetPackages = arrayOf(
+            DriverSettings.PACKAGE_UBER,
+            DriverSettings.PACKAGE_99,
+            DriverSettings.PACKAGE_99_LEGACY,
+            DriverSettings.PACKAGE_99_DIDI,
+            "com.taxis99",
+            "com.didi.global.driver",
+            DriverSettings.PACKAGE_INDRIVE
+        )
+        try {
+            val info = (serviceInfo ?: AccessibilityServiceInfo()).apply {
+                eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_CLICKED
+                feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+                notificationTimeout = 0L
+                packageNames = targetPackages
+                flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                    AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
+                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            }
+            serviceInfo = info
+            lastScanStatus = "Leitor conectado (${targetPackages.size} pacotes · Uber/99/InDrive)"
+        } catch (e: Throwable) {
+            lastScanStatus = "Erro ao configurar leitor: ${e.javaClass.simpleName}"
         }
         isServiceRunning = true
-        lastScanStatus = "Leitor conectado e pronto"
         handler.postDelayed(clickerRunnable, 2000L)
     }
 
@@ -300,31 +354,38 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (!scannedNodeHashes.add(nodeIdentity)) return false
         lastSeenAppPackage = pkg
 
-        var cardLines = RideParser.extractOfferCardLines(root, pkg)
-        var offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
-        if (offer == null) {
-            // Faz refresh via IPC apenas quando a leitura inicial vier vazia ou incompleta (sem atrasar ofertas válidas da Uber)
-            val refreshed = try { root.refresh() } catch (_: Exception) { false }
-            if (refreshed) {
-                cardLines = RideParser.extractOfferCardLines(root, pkg)
-                offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
+        var cardLines: List<String>
+        var offer: RideOffer?
+        try {
+            cardLines = RideParser.extractOfferCardLines(root, pkg)
+            offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
+            if (offer == null) {
+                // Faz refresh via IPC apenas quando a leitura inicial vier vazia ou incompleta (sem atrasar ofertas válidas da Uber)
+                val refreshed = try { root.refresh() } catch (_: Exception) { false }
+                if (refreshed) {
+                    cardLines = RideParser.extractOfferCardLines(root, pkg)
+                    offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
+                }
             }
+        } catch (t: Throwable) {
+            val appName = DriverSettings.appNameFromPackage(pkg)
+            lastScanStatus = "Erro lendo $appName: ${t.javaClass.simpleName}"
+            return false
         }
         if (cardLines.isEmpty()) {
-            checkInTripTransition(pkg, root)
+            try { checkInTripTransition(pkg, root) } catch (_: Throwable) {}
             val appName = DriverSettings.appNameFromPackage(pkg)
             if (!lastScanStatus.startsWith("Sem permissão") &&
                 !lastScanStatus.startsWith("Falha ao abrir") &&
-                !lastScanStatus.startsWith("Oferta lida:")
+                !lastScanStatus.startsWith("Oferta lida:") &&
+                !lastScanStatus.startsWith("Erro ")
             ) {
                 val nowMono = SystemClock.elapsedRealtime()
-                if (DriverSettings.is99Package(pkg) && (nowMono - last99DiagMs) >= 2000L) {
+                if ((nowMono - last99DiagMs) >= 2000L) {
                     last99DiagMs = nowMono
                     val sample = ArrayList<String>(48)
-                    RideParser.collectNodes(root, sample)
-                    lastScanStatus = "Monitorando $appName (${sample.size} textos) (aguardando cartaz de corrida)"
-                } else if (!DriverSettings.is99Package(pkg)) {
-                    lastScanStatus = "Monitorando $appName (aguardando cartaz de corrida)"
+                    try { RideParser.collectNodes(root, sample) } catch (_: Throwable) {}
+                    lastScanStatus = "Monitorando $appName (${sample.size} textos) (aguardando corrida)"
                 }
             }
             return false
@@ -333,7 +394,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (offer == null) {
             val appName = DriverSettings.appNameFromPackage(pkg)
             val hasFare = cardLines.any { it.contains("R$", ignoreCase = true) }
-            lastScanStatus = "$appName: cartaz visto (${cardLines.size} textos, R$=${if (hasFare) "sim" else "não"}), validando oferta"
+            val pairsCount = try { RideParser.extractTimeDistancePairsCount(cardLines) } catch (_: Throwable) { -1 }
+            lastScanStatus = "$appName: cartaz visto (${cardLines.size} textos, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount)"
             return false
         }
 
@@ -363,8 +425,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val lastFare = lastSig?.substringBefore("_")
         val isOverlayCurrentlyOpen = ::overlayManager.isInitialized && pkg in overlayManager.getActivePackages()
         val isSameFareRecent = isOverlayCurrentlyOpen && lastFare == fareFormatted && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 4_000L
+        val isBounceRecent = (now - lastShownSame) < (if (isOverlayCurrentlyOpen) sameOfferCooldownMs else 1_200L)
         val nowMono = SystemClock.elapsedRealtime()
-        if (isSameFareRecent || (now - lastShownSame) < sameOfferCooldownMs || recentlyDismissedSame) {
+        if (isSameFareRecent || isBounceRecent || recentlyDismissedSame) {
             activeOfferLastSeenMs[pkg] = nowMono
             missedOfferScanCount[pkg] = 0
             foundOfferPackages.add(pkg)
@@ -388,7 +451,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val calc = RideCalculator.calculate(offer, settings)
-        lastScanStatus = "Oferta lida: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
+        lastScanStatus = "Oferta lida: ${offer.appName} ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
 
         // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente (< 1ms na main thread)
         if (::overlayManager.isInitialized) {
@@ -403,7 +466,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 },
                 onError = { err ->
                     lastScanStatus = err
-                    // Permite tentar exibir novamente no próximo evento se falhou (ex: permissão liberada depois)
+                    // Permite tentar exibir novamente no próximo evento se falhou
+                    clearOverlayTracking(pkg)
                     lastOfferSignatures.remove(pkg)
                     lastOfferTimestamps.remove(pkg)
                     recentOfferShownMs.remove(offerKey)
@@ -1062,7 +1126,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val nowMono = SystemClock.elapsedRealtime()
         val settings = getSettingsFast(forceRefresh = isWindowChange)
         val isEventEnabledForRead = isPackageEnabledForReading(eventPkg, settings)
-        if (!isEventEnabledForRead && !isWindowChange) return
+        if (!isEventEnabledForRead) {
+            lastSeenAppPackage = eventPkg
+            val appName = DriverSettings.appNameFromPackage(eventPkg)
+            lastScanStatus = "$appName detectado, mas leitura está DESMARCADA na aba Ganhos"
+            if (!isWindowChange) return
+        }
 
         // Throttle ultracurto (35ms) apenas em rajadas contínuas (nunca atrasa o 1º evento nem troca de janela)
         if (!isWindowChange) {

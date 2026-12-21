@@ -499,6 +499,7 @@ object RideStorage {
             .edit()
             .putString(KEY_SETTINGS, json.toString())
             .apply()
+        TabletSplitAccessibilityService.invalidateSettingsCache()
     }
 
     private fun serializeCards(cards: List<SavedRideCard>): String {

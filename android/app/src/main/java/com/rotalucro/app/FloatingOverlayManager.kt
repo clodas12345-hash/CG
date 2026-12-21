@@ -1,35 +1,50 @@
 package com.rotalucro.app
 
+import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
-import kotlin.math.abs
 
 class FloatingOverlayManager(private val context: Context) {
 
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeOverlays = mutableMapOf<String, View>()
+
     @Volatile
     private var activePackageSnapshot: Set<String> = emptySet()
 
     fun hasActiveOverlays(): Boolean = activePackageSnapshot.isNotEmpty()
 
     fun getActivePackages(): Set<String> = activePackageSnapshot
+
+    private fun getScreenSize(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val bounds = windowManager.maximumWindowMetrics.bounds
+                if (bounds.width() > 0 && bounds.height() > 0) {
+                    return bounds.width() to bounds.height()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        val dm = context.resources.displayMetrics
+        return dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+    }
 
     private fun makeCardBackground(verdict: RideVerdict, density: Float): GradientDrawable {
         val fillColor = when (verdict) {
@@ -91,7 +106,9 @@ class FloatingOverlayManager(private val context: Context) {
         onUserDismissed: ((String) -> Unit)? = null,
         onError: ((String) -> Unit)? = null
     ) {
-        if (!Settings.canDrawOverlays(context)) {
+        val isAccessibilityCtx = context is AccessibilityService
+        val canDrawAppOverlay = Settings.canDrawOverlays(context)
+        if (!isAccessibilityCtx && !canDrawAppOverlay) {
             onError?.invoke("Sem permissão de Sobrepor Tela")
             return
         }
@@ -99,7 +116,12 @@ class FloatingOverlayManager(private val context: Context) {
         val renderNow = Runnable {
             dismissPopupImmediate(packageName)
 
-            val view = LayoutInflater.from(context).inflate(R.layout.overlay_semaphore_card, null)
+            val view = try {
+                LayoutInflater.from(context).inflate(R.layout.overlay_semaphore_card, null)
+            } catch (e: Throwable) {
+                onError?.invoke("Falha ao inflar pop-up: ${e.javaClass.simpleName}")
+                return@Runnable
+            }
             val density = context.resources.displayMetrics.density
             val ptBr = Locale("pt", "BR")
 
@@ -157,27 +179,38 @@ class FloatingOverlayManager(private val context: Context) {
             tvApp.text = if (categoryShort == "Padrão") offer.appName else "${offer.appName} $categoryShort"
             tvSummary.text = "${formatDurationCompact(calc.totalTimeMin)} · ${String.format(ptBr, "%.2f", calc.totalDistanceKm)}km"
 
-            val dm = context.resources.displayMetrics
-            val safeWidth = if (windowBounds.width() > 0) windowBounds.width() else dm.widthPixels
+            val (screenW, screenH) = getScreenSize()
+            val safeWidth = if (windowBounds.width() > 0) windowBounds.width() else screenW
             val desiredWidth = (224 * density).toInt()
             val maxPaneWidth = (safeWidth - (16 * density).toInt()).coerceAtLeast((150 * density).toInt())
-            val popupWidth = desiredWidth.coerceAtMost((safeWidth * 0.82f).toInt()).coerceAtMost(maxPaneWidth).coerceAtLeast((150 * density).toInt())
+            val popupWidth = desiredWidth
+                .coerceAtMost((safeWidth * 0.82f).toInt())
+                .coerceAtMost(maxPaneWidth)
+                .coerceAtLeast((150 * density).toInt())
+                .coerceAtMost(screenW)
             val sideMargin = (12 * density).toInt()
             val rawTargetX = when (settings.popupPosition) {
                 PopupPosition.LEFT -> windowBounds.left + sideMargin
                 PopupPosition.CENTER -> windowBounds.left + ((safeWidth - popupWidth) / 2)
                 PopupPosition.RIGHT -> windowBounds.left + (safeWidth - popupWidth - sideMargin).coerceAtLeast(0)
             }
-            val maxX = (dm.widthPixels - popupWidth).coerceAtLeast(0)
+            val maxX = (screenW - popupWidth).coerceAtLeast(0)
             val targetX = rawTargetX.coerceIn(0, maxX)
-            val maxY = (dm.heightPixels - (180 * density).toInt()).coerceAtLeast(0)
+            val maxY = (screenH - (180 * density).toInt()).coerceAtLeast(0)
             val targetY = (windowBounds.top + (38 * density).toInt()).coerceIn(0, maxY)
 
-            val params = WindowManager.LayoutParams(
+            val primaryType = if (isAccessibilityCtx) {
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            }
+
+            fun buildParams(winType: Int): WindowManager.LayoutParams = WindowManager.LayoutParams(
                 popupWidth,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                winType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
@@ -198,12 +231,31 @@ class FloatingOverlayManager(private val context: Context) {
                 onUserDismissed?.invoke(packageName)
             }
 
+            var added = false
+            var lastErr: Throwable? = null
             try {
-                windowManager.addView(view, params)
+                windowManager.addView(view, buildParams(primaryType))
+                added = true
+            } catch (e: Throwable) {
+                lastErr = e
+            }
+
+            // Fallback automático se TYPE_ACCESSIBILITY_OVERLAY for recusado por alguma ROM
+            if (!added && isAccessibilityCtx && canDrawAppOverlay) {
+                try {
+                    windowManager.addView(view, buildParams(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY))
+                    added = true
+                } catch (e: Throwable) {
+                    lastErr = e
+                }
+            }
+
+            if (added) {
                 activeOverlays[packageName] = view
                 activePackageSnapshot = activeOverlays.keys.toSet()
-            } catch (e: Exception) {
-                onError?.invoke("Falha ao abrir pop-up: ${e.javaClass.simpleName}")
+            } else {
+                val detail = lastErr?.let { "${it.javaClass.simpleName}: ${it.message?.take(60).orEmpty()}" } ?: "Erro desconhecido"
+                onError?.invoke("Falha ao abrir pop-up: $detail")
             }
         }
 

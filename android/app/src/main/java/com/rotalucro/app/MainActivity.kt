@@ -267,6 +267,26 @@ class MainActivity : AppCompatActivity() {
             updateEvalModeButtons()
         }
 
+        // Salva imediatamente ao marcar/desmarcar apps de leitura ou voz (sem depender do botão Salvar)
+        val autoSaveReadPrefs = android.widget.CompoundButton.OnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+                updatePermissionStatus()
+            }
+        }
+        binding.cbReadUber.setOnCheckedChangeListener(autoSaveReadPrefs)
+        binding.cbRead99.setOnCheckedChangeListener(autoSaveReadPrefs)
+        binding.cbReadInDrive.setOnCheckedChangeListener(autoSaveReadPrefs)
+        binding.switchVoiceReadEnabled.setOnCheckedChangeListener(autoSaveReadPrefs)
+        binding.spinnerPopupPosition.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (!suppressAutoAcceptDialog) {
+                    RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+                }
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+
         // Toggle Clicador Ativado/Desativado
         binding.btnToggleClicker.setOnClickListener {
             selectedClickerEnabled = !selectedClickerEnabled
@@ -779,20 +799,29 @@ class MainActivity : AppCompatActivity() {
             )
             val sampleSettings = collectSettingsFromUi()
             val sampleCalc = RideCalculator.calculate(sampleOffer, sampleSettings)
-            FloatingOverlayManager(this).showSemaphorePopup(
-                packageName = "test_overlay",
-                windowBounds = android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels),
-                offer = sampleOffer,
-                calc = sampleCalc,
+            val sentViaService = TabletSplitAccessibilityService.showTestPopup(
                 settings = sampleSettings,
                 onError = { err ->
                     Toast.makeText(this, err, Toast.LENGTH_LONG).show()
                 }
             )
+            if (!sentViaService) {
+                FloatingOverlayManager(this).showSemaphorePopup(
+                    packageName = "test_overlay",
+                    windowBounds = android.graphics.Rect(0, 0, dm.widthPixels, dm.heightPixels),
+                    offer = sampleOffer,
+                    calc = sampleCalc,
+                    settings = sampleSettings,
+                    onError = { err ->
+                        Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
             if (sampleSettings.voiceReadEnabled) {
                 voiceSpeaker?.speakRideVerdict(sampleOffer.fareBRL, sampleCalc.verdict)
             }
-            Toast.makeText(this, "Teste de pop-up flutuante enviado", Toast.LENGTH_SHORT).show()
+            val viaLabel = if (sentViaService) "via Acessibilidade" else "via Sobrepor Tela"
+            Toast.makeText(this, "Teste de pop-up flutuante enviado ($viaLabel)", Toast.LENGTH_SHORT).show()
         }
 
         val dialog = AlertDialog.Builder(this)
@@ -1660,6 +1689,7 @@ class MainActivity : AppCompatActivity() {
         updateClickerStepsSummary(s.clickerSteps)
         updateFloatingBarButtonLabel()
 
+        suppressAutoAcceptDialog = true
         binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
         binding.cbReadUber.isChecked = s.readUberEnabled
         binding.cbRead99.isChecked = s.read99Enabled
@@ -1672,7 +1702,6 @@ class MainActivity : AppCompatActivity() {
         }
         binding.spinnerPopupPosition.setSelection(posIdx)
 
-        suppressAutoAcceptDialog = true
         binding.switchAutoAcceptEnabled.isChecked = s.autoAcceptEnabled
         binding.switchClicadorAutoAccept.isChecked = s.autoAcceptEnabled
         binding.etAutoAcceptMinKm.setText(formatCompactDecimal(s.autoAcceptMinPerKm))
@@ -1791,9 +1820,16 @@ class MainActivity : AppCompatActivity() {
             if (s.readInDriveEnabled) add("InDrive")
         }.ifEmpty { listOf("Nenhum marcado!") }
 
+        val svcRunning = TabletSplitAccessibilityService.isServiceRunning
+        val overlayMode = when {
+            svcRunning -> "Ativo via Acessibilidade (não depende de Sobrepor Tela)"
+            overlayOk -> "Sobrepor Tela liberado (aguardando ativar Acessibilidade)"
+            else -> "Pendente (ative Acessibilidade ou Sobrepor Tela)"
+        }
+
         return buildString {
-            appendLine("Modo de alerta: somente pop-up flutuante (sem barra superior)")
-            appendLine("Sobrepor na Tela (Pop-up): ${tag(overlayOk)}")
+            appendLine("Modo de pop-up: $overlayMode")
+            appendLine("Sobrepor na Tela (extra/teste): ${tag(overlayOk)}")
             appendLine(
                 if (accessOk) {
                     "Acessibilidade (Leitura + Clicador): Liberado"
@@ -1804,7 +1840,7 @@ class MainActivity : AppCompatActivity() {
             appendLine("Apps marcados p/ leitura: ${enabledReadApps.joinToString(", ")}")
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
             appendLine("Localização (GPS): ${tag(locOk)}")
-            appendLine("Leitor conectado agora: ${if (TabletSplitAccessibilityService.isServiceRunning) "Sim" else "Não"}")
+            appendLine("Leitor conectado agora: ${if (svcRunning) "Sim" else "Não"}")
             appendLine("Último app lido: ${TabletSplitAccessibilityService.lastSeenAppPackage}")
             append("Status: ${TabletSplitAccessibilityService.lastScanStatus}")
         }

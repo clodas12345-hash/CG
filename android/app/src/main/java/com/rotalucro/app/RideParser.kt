@@ -44,7 +44,20 @@ object RideParser {
         RegexOption.IGNORE_CASE
     )
 
-    private val FARE_REGEX = Regex("R\\$\\s*(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?)")
+    private val FARE_REGEX = Regex(
+        "R\\$\\s*(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val NINE_NINE_BADGE_REGEX = Regex(
+        "[\\p{L}\\d\\- ]{2,24}\\s*[·•]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val NINE_NINE_BADGE_LINE_REGEX = Regex(
+        "^\\s*([\\p{L}\\d\\- ]{2,22})\\s*[·•]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)",
+        RegexOption.IGNORE_CASE
+    )
 
     private val TIME_WORD_REGEX = Regex("\\b\\d+\\s*(?:min(?:uto)?s?|h(?:ora)?s?)\\b", RegexOption.IGNORE_CASE)
     private val DIST_WORD_REGEX = Regex("\\b\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\b", RegexOption.IGNORE_CASE)
@@ -406,7 +419,7 @@ object RideParser {
     }
 
     fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0) {
-        if (node == null || depth > 95 || out.size > 3000) return
+        if (node == null || depth > 48 || out.size > 600) return
         val seenOnNode = HashSet<String>(4)
         appendNormalizedLines(node.text, seenOnNode, out)
         appendNormalizedLines(node.contentDescription, seenOnNode, out)
@@ -440,7 +453,7 @@ object RideParser {
         out: MutableList<AccessibilityNodeInfo>,
         depth: Int = 0
     ) {
-        if (node == null || depth > 80 || out.size >= 24) return
+        if (node == null || depth > 48 || out.size >= 8) return
         val txt = node.text?.toString()?.let { normalizeSpaces(it) }
         val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
         if (isOfferButtonText(txt) || isOfferButtonText(desc)) {
@@ -488,8 +501,7 @@ object RideParser {
         ) {
             return true
         }
-        return Regex("[\\p{L}\\d\\- ]{2,24}\\s*[·•]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)", RegexOption.IGNORE_CASE)
-            .containsMatchIn(joinedLower)
+        return NINE_NINE_BADGE_REGEX.containsMatchIn(joinedLower)
     }
 
     private fun hasStrongOfferHint(joinedLower: String, pairsCount: Int): Boolean {
@@ -536,7 +548,7 @@ object RideParser {
             return lines.subList(0, firstEscolherIdx + 1)
         }
 
-        if (pairs.size >= 3) {
+        if (pairs.size >= 3 && thirdPairLine > secondPairLine + 1) {
             val fares = extractMainFareOccurrences(lines)
             val nextCardFareIdx = fares.firstOrNull { it.lineIndex > secondPairLine && it.lineIndex < thirdPairLine }?.lineIndex
             val cutIdx = if (nextCardFareIdx != null) {
@@ -603,17 +615,22 @@ object RideParser {
         for (btn in buttonNodes) {
             var current: AccessibilityNodeInfo? = btn
             var levels = 0
-            while (current != null && levels < 60) {
-                val candidateLines = ArrayList<String>(48)
-                collectNodes(current, candidateLines)
-                if (candidateLines.size >= 4) {
-                    val fares = extractMainFareOccurrences(candidateLines)
-                    val pairs = extractTimeDistancePairs(candidateLines)
-                    if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
-                        return if (is99) sliceTop99ListCard(candidateLines) else candidateLines
-                    }
-                    if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
-                        singlePairFallback = candidateLines
+            var lastChildCount = -1
+            while (current != null && levels < 16) {
+                val curChildren = try { current.childCount } catch (_: Exception) { 0 }
+                if (curChildren > lastChildCount) {
+                    lastChildCount = curChildren
+                    val candidateLines = ArrayList<String>(48)
+                    collectNodes(current, candidateLines)
+                    if (candidateLines.size >= 4) {
+                        val fares = extractMainFareOccurrences(candidateLines)
+                        val pairs = extractTimeDistancePairs(candidateLines)
+                        if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
+                            return if (is99) sliceTop99ListCard(candidateLines) else candidateLines
+                        }
+                        if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
+                            singlePairFallback = candidateLines
+                        }
                     }
                 }
                 current = try { current.parent } catch (_: Exception) { null }
@@ -749,7 +766,7 @@ object RideParser {
         if (NOISE_CONTAINS.any { lower.contains(it) }) return true
         if (ADDRESS_UI_PHRASE_CONTAINS.any { lower.contains(it) }) return true
         // Ignora selos genéricos de categoria + pagamento da 99 (ex: "Pop · Dinheiro", "Moto · Pix", "Entrega · Pgto. no app")
-        if (Regex("^[\\p{L}\\d\\- ]{2,24}\\s*[·•]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
+        if (NINE_NINE_BADGE_LINE_REGEX.containsMatchIn(cleaned)) {
             return true
         }
         // Precisa conter letras (evita números/símbolos soltos)
@@ -1006,6 +1023,8 @@ object RideParser {
         return pairs
     }
 
+    fun extractTimeDistancePairsCount(lines: List<String>): Int = extractTimeDistancePairs(lines).size
+
     private fun extractRating(lines: List<String>): String {
         val starRegex = Regex("(?:★|⭐)\\s*([34][.,]\\d{1,2}|5[.,]0{1,2})")
         val reviewRegex = Regex("\\b([34][.,]\\d{1,2}|5[.,]0{1,2})\\s*(?:\\([\\d.,]+\\)|·\\s*\\+?\\d+\\s*corridas)", RegexOption.IGNORE_CASE)
@@ -1032,9 +1051,7 @@ object RideParser {
         val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
         if (is99) {
             val dynamicBadge = lines.firstNotNullOfOrNull { line ->
-                val m = Regex("^\\s*([\\p{L}\\d\\- ]{2,22})\\s*[·•]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)", RegexOption.IGNORE_CASE)
-                    .find(line.trim())
-                m?.groupValues?.getOrNull(1)?.trim()
+                NINE_NINE_BADGE_LINE_REGEX.find(line.trim())?.groupValues?.getOrNull(1)?.trim()
             }
             val badgeSource = dynamicBadge?.takeIf { it.isNotBlank() && !it.lowercase().contains("corrida") }
             val classifyFrom = (badgeSource ?: joined).lowercase()
