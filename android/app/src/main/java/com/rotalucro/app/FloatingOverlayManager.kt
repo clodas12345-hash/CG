@@ -24,6 +24,12 @@ class FloatingOverlayManager(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeOverlays = mutableMapOf<String, View>()
+    @Volatile
+    private var activePackageSnapshot: Set<String> = emptySet()
+
+    fun hasActiveOverlays(): Boolean = activePackageSnapshot.isNotEmpty()
+
+    fun getActivePackages(): Set<String> = activePackageSnapshot
 
     private fun makeCardBackground(verdict: RideVerdict, density: Float): GradientDrawable {
         val fillColor = when (verdict) {
@@ -195,6 +201,7 @@ class FloatingOverlayManager(private val context: Context) {
             try {
                 windowManager.addView(view, params)
                 activeOverlays[packageName] = view
+                activePackageSnapshot = activeOverlays.keys.toSet()
             } catch (e: Exception) {
                 onError?.invoke("Falha ao abrir pop-up: ${e.javaClass.simpleName}")
             }
@@ -209,6 +216,7 @@ class FloatingOverlayManager(private val context: Context) {
 
     private fun dismissPopupImmediate(packageName: String) {
         val view = activeOverlays.remove(packageName) ?: return
+        activePackageSnapshot = activeOverlays.keys.toSet()
         try {
             windowManager.removeView(view)
         } catch (_: Exception) {
@@ -216,16 +224,25 @@ class FloatingOverlayManager(private val context: Context) {
     }
 
     fun dismissPopup(packageName: String) {
-        mainHandler.post {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             dismissPopupImmediate(packageName)
+        } else {
+            mainHandler.post {
+                dismissPopupImmediate(packageName)
+            }
         }
     }
 
     fun dismissAll() {
-        mainHandler.post {
+        val task = Runnable {
             activeOverlays.keys.toList().forEach { pkg ->
                 dismissPopupImmediate(pkg)
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            mainHandler.post(task)
         }
     }
 }

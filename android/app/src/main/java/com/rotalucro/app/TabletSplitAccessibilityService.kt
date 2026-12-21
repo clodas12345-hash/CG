@@ -79,6 +79,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val lastInTripCheckMs = mutableMapOf<String, Long>()
     private val lastScanByPackageMs = mutableMapOf<String, Long>()
     private val dismissRunnables = mutableMapOf<String, Runnable>()
+    private val activeOfferShownMs = mutableMapOf<String, Long>()
+    private val activeOfferLastSeenMs = mutableMapOf<String, Long>()
+    private val missedOfferScanCount = mutableMapOf<String, Int>()
     private var alternateSwipe = false
     private var lastFullWindowScanMs: Long = 0L
     private var lastAutoAcceptMs: Long = 0L
@@ -139,8 +142,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         "concluir viagem"
     )
 
-    private val burstScan250 = Runnable { scanAllMonitoredWindows(force = true) }
-    private val burstScan650 = Runnable { scanAllMonitoredWindows(force = true) }
+    private var last99DiagMs: Long = 0L
+    private val burstScanFast = Runnable { scanAllMonitoredWindows(force = true) }
+    private val burstScanFollow = Runnable { scanAllMonitoredWindows(force = true) }
     private var foregroundWatchActive = false
     private val foregroundWatchRunnable = object : Runnable {
         override fun run() {
@@ -149,12 +153,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 return
             }
             val stillInMonitored = hasAnyVisibleMonitoredWindow()
-            if (!stillInMonitored) {
+            val hasOpenPopup = ::overlayManager.isInitialized && overlayManager.hasActiveOverlays()
+            if (!stillInMonitored && !hasOpenPopup) {
                 foregroundWatchActive = false
                 return
             }
-            scanAllMonitoredWindows(force = true)
-            handler.postDelayed(this, 450L)
+            scanAllMonitoredWindows(force = false)
+            handler.postDelayed(this, 300L)
         }
     }
 
@@ -173,7 +178,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (!foregroundWatchActive) {
             foregroundWatchActive = true
             handler.removeCallbacks(foregroundWatchRunnable)
-            handler.postDelayed(foregroundWatchRunnable, 450L)
+            handler.postDelayed(foregroundWatchRunnable, 300L)
         }
     }
 
@@ -293,13 +298,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (!isPackageEnabledForReading(pkg, settings)) return false
         val nodeIdentity = System.identityHashCode(root)
         if (!scannedNodeHashes.add(nodeIdentity)) return false
-        try {
-            root.refresh()
-        } catch (_: Exception) {
-        }
         lastSeenAppPackage = pkg
 
-        val cardLines = RideParser.extractOfferCardLines(root, pkg)
+        var cardLines = RideParser.extractOfferCardLines(root, pkg)
+        if (cardLines.isEmpty()) {
+            // Só faz refresh via IPC se a leitura inicial vier vazia (elimina atraso na exibição do pop-up da Uber)
+            val refreshed = try { root.refresh() } catch (_: Exception) { false }
+            if (refreshed) {
+                cardLines = RideParser.extractOfferCardLines(root, pkg)
+            }
+        }
         if (cardLines.isEmpty()) {
             checkInTripTransition(pkg, root)
             val appName = DriverSettings.appNameFromPackage(pkg)
@@ -307,28 +315,25 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 !lastScanStatus.startsWith("Falha ao abrir") &&
                 !lastScanStatus.startsWith("Oferta lida:")
             ) {
-                val diagLines = if (DriverSettings.is99Package(pkg)) {
+                val nowMono = SystemClock.elapsedRealtime()
+                if (DriverSettings.is99Package(pkg) && (nowMono - last99DiagMs) >= 2000L) {
+                    last99DiagMs = nowMono
                     val sample = ArrayList<String>(48)
                     RideParser.collectNodes(root, sample)
-                    " (${sample.size} textos)"
-                } else ""
-                lastScanStatus = "Monitorando $appName$diagLines (aguardando cartaz de corrida)"
+                    lastScanStatus = "Monitorando $appName (${sample.size} textos) (aguardando cartaz de corrida)"
+                } else if (!DriverSettings.is99Package(pkg)) {
+                    lastScanStatus = "Monitorando $appName (aguardando cartaz de corrida)"
+                }
             }
             return false
         }
 
-        val rawOffer = RideParser.parseRideOffer(pkg, cardLines)
-        if (rawOffer == null) {
+        val offer = RideParser.parseRideOffer(pkg, cardLines)
+        if (offer == null) {
             val appName = DriverSettings.appNameFromPackage(pkg)
             val hasFare = cardLines.any { it.contains("R$", ignoreCase = true) }
             lastScanStatus = "$appName: cartaz visto (${cardLines.size} textos, R$=${if (hasFare) "sim" else "não"}), validando oferta"
             return false
-        }
-        val coords = getLastKnownLocationSafe()
-        val offer = if (coords != null) {
-            rawOffer.copy(originLat = coords.first, originLng = coords.second)
-        } else {
-            rawOffer
         }
 
         val now = System.currentTimeMillis()
@@ -356,7 +361,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val lastSig = lastOfferSignatures[pkg]
         val lastFare = lastSig?.substringBefore("_")
         val isSameFareRecent = lastFare == fareFormatted && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 8_000L
+        val nowMono = SystemClock.elapsedRealtime()
         if (isSameFareRecent || (now - lastShownSame) < sameOfferCooldownMs || recentlyDismissedSame) {
+            activeOfferLastSeenMs[pkg] = nowMono
+            missedOfferScanCount[pkg] = 0
             foundOfferPackages.add(pkg)
             return true
         }
@@ -365,6 +373,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         recentOfferShownMs[offerKey] = now
         dismissedOfferSignatures.remove(pkg)
         dismissedOfferTimestamps.remove(pkg)
+        activeOfferShownMs[pkg] = nowMono
+        activeOfferLastSeenMs[pkg] = nowMono
+        missedOfferScanCount[pkg] = 0
         foundOfferPackages.add(pkg)
 
         val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
@@ -398,11 +409,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             )
         }
 
-        // Reinicia o timer de fechamento automático (não deixa o timer antigo fechar o cartão novo)
+        // Reinicia o timer de fechamento automático (teto de segurança; normalmente fecha assim que a corrida sai da tela)
         dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
-        val dismissTask = Runnable { overlayManager.dismissPopup(pkg) }
+        val dismissTask = Runnable { dismissOverlayTracking(pkg) }
         dismissRunnables[pkg] = dismissTask
         handler.postDelayed(dismissTask, 18_000L)
+        ensureForegroundWatchdog()
 
         // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
         pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
@@ -412,12 +424,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName)
         }
 
-        // 3) Histórico (salva como DETECTED até o motorista aceitar!) — sem notificação na barra superior
+        // 3) Histórico (busca GPS em segundo plano para nunca atrasar o pop-up)
         val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
         pendingOffers[pkg] = PendingOffer(id = offer.id, timestampMs = now, savedCard = savedCard)
         ioExecutor.execute {
             try {
-                RideStorage.saveCard(applicationContext, savedCard)
+                val coords = getLastKnownLocationSafe()
+                val enrichedCard = if (coords != null) {
+                    val enrichedOffer = offer.copy(originLat = coords.first, originLng = coords.second)
+                    savedCard.copy(offer = enrichedOffer)
+                } else {
+                    savedCard
+                }
+                RideStorage.saveCard(applicationContext, enrichedCard)
             } catch (_: Exception) {
             }
         }
@@ -796,8 +815,64 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun markOfferDismissedByUser(pkg: String) {
+    private fun clearOverlayTracking(pkg: String) {
         dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
+        activeOfferShownMs.remove(pkg)
+        activeOfferLastSeenMs.remove(pkg)
+        missedOfferScanCount.remove(pkg)
+    }
+
+    private fun dismissOverlayTracking(pkg: String) {
+        clearOverlayTracking(pkg)
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissPopup(pkg)
+        }
+    }
+
+    private fun reconcileActiveOverlays(
+        visiblePackages: Set<String>,
+        foundOfferPackages: Set<String>,
+        nowMono: Long,
+        hasWindowSnapshot: Boolean
+    ) {
+        if (!::overlayManager.isInitialized || !overlayManager.hasActiveOverlays()) return
+        val activePkgs = overlayManager.getActivePackages()
+
+        for (pkg in activePkgs) {
+            if (pkg in foundOfferPackages) {
+                activeOfferLastSeenMs[pkg] = nowMono
+                missedOfferScanCount[pkg] = 0
+                continue
+            }
+
+            val shownAt = activeOfferShownMs[pkg] ?: nowMono
+            val lastSeenAt = activeOfferLastSeenMs[pkg] ?: shownAt
+            val sinceShown = nowMono - shownAt
+            val sinceLastSeen = nowMono - lastSeenAt
+
+            if (hasWindowSnapshot && pkg !in visiblePackages) {
+                // O aplicativo de corrida saiu da tela (fechou, minimizou ou trocou de app)
+                if (sinceShown >= 400L && sinceLastSeen >= 350L) {
+                    dismissOverlayTracking(pkg)
+                    lastOfferSignatures.remove(pkg)
+                    lastOfferTimestamps.remove(pkg)
+                }
+                continue
+            }
+
+            val missed = (missedOfferScanCount[pkg] ?: 0) + 1
+            missedOfferScanCount[pkg] = missed
+            // A corrida sumiu da tela (expirou, foi pega por outro ou voltou ao mapa)
+            if (sinceShown >= 700L && sinceLastSeen >= 450L && missed >= 2) {
+                dismissOverlayTracking(pkg)
+                lastOfferSignatures.remove(pkg)
+                lastOfferTimestamps.remove(pkg)
+            }
+        }
+    }
+
+    private fun markOfferDismissedByUser(pkg: String) {
+        clearOverlayTracking(pkg)
         val sig = lastOfferSignatures[pkg]
         if (sig != null) {
             dismissedOfferSignatures[pkg] = sig
@@ -810,7 +885,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val ageMs = System.currentTimeMillis() - pending.timestampMs
         if (ageMs > 45_000L) return
 
-        dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
+        clearOverlayTracking(pkg)
         dismissedOfferSignatures.remove(pkg)
         dismissedOfferTimestamps.remove(pkg)
         overlayManager.dismissPopup(pkg)
@@ -909,12 +984,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val settings = getSettingsFast(forceRefresh = force)
         val scannedNodeHashes = mutableSetOf<Int>()
         val foundOfferPackages = mutableSetOf<String>()
+        val visiblePackages = mutableSetOf<String>()
 
         // 1) Varre janelas visíveis do topo para baixo (overlays / bottom-sheets / Radar ficam por último na lista)
         val windowList = try { windows } catch (_: Exception) { emptyList() }
         for (window in windowList.asReversed()) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
             val pkg = try { root.packageName?.toString() } catch (_: Exception) { null } ?: continue
+            visiblePackages.add(pkg)
             if (!isPackageEnabledForReading(pkg, settings) || pkg in foundOfferPackages) continue
 
             val bounds = Rect()
@@ -925,18 +1002,28 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         // 2) Garante leitura também via rootInActiveWindow caso alguma janela não esteja em windows
         val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = try { activeRoot?.packageName?.toString() } catch (_: Exception) { null }
+        if (activePkg != null) {
+            visiblePackages.add(activePkg)
+        }
         if (activeRoot != null && activePkg != null && activePkg !in foundOfferPackages && isPackageEnabledForReading(activePkg, settings)) {
             val bounds = Rect()
             activeRoot.getBoundsInScreen(bounds)
             processRootNode(activePkg, activeRoot, bounds, settings, scannedNodeHashes, foundOfferPackages)
         }
+
+        reconcileActiveOverlays(
+            visiblePackages = visiblePackages,
+            foundOfferPackages = foundOfferPackages,
+            nowMono = nowMono,
+            hasWindowSnapshot = windowList.isNotEmpty() || activeRoot != null
+        )
     }
 
     private fun scheduleBurstFollowUp() {
-        handler.removeCallbacks(burstScan250)
-        handler.removeCallbacks(burstScan650)
-        handler.postDelayed(burstScan250, 250L)
-        handler.postDelayed(burstScan650, 650L)
+        handler.removeCallbacks(burstScanFast)
+        handler.removeCallbacks(burstScanFollow)
+        handler.postDelayed(burstScanFast, 90L)
+        handler.postDelayed(burstScanFollow, 260L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -973,10 +1060,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val isEventEnabledForRead = isPackageEnabledForReading(eventPkg, settings)
         if (!isEventEnabledForRead && !isWindowChange) return
 
-        // Throttle leve apenas em rajadas de contentChanged (nunca atrasa o 1º evento nem troca de janela)
+        // Throttle ultracurto (35ms) apenas em rajadas contínuas (nunca atrasa o 1º evento nem troca de janela)
         if (!isWindowChange) {
             val lastPkgScan = lastScanByPackageMs[eventPkg] ?: 0L
-            if ((nowMono - lastPkgScan) < 80L) return
+            if ((nowMono - lastPkgScan) < 35L) return
             lastScanByPackageMs[eventPkg] = nowMono
         } else {
             lastScanByPackageMs[eventPkg] = nowMono
@@ -984,12 +1071,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         val scannedNodeHashes = mutableSetOf<Int>()
         val foundOfferPackages = mutableSetOf<String>()
+        val visiblePackages = mutableSetOf<String>()
 
-        // 1) Varre todas as janelas visíveis do topo para baixo (essencial para bottom-sheets, Radar e tela dividida)
+        // 1) Prioriza as janelas do próprio app que disparou o evento (pop-up instantâneo na Uber/99!) e em seguida lê as demais janelas da tela dividida
         val windowList = try { windows } catch (_: Exception) { emptyList() }
-        for (window in windowList.asReversed()) {
+        val orderedWindows = windowList.asReversed().sortedBy { w ->
+            val p = try { w.root?.packageName?.toString() } catch (_: Exception) { null }
+            if (isSameMonitoredApp(p, eventPkg)) 0 else 1
+        }
+        for (window in orderedWindows) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
             val pkg = try { root.packageName?.toString() } catch (_: Exception) { null } ?: continue
+            visiblePackages.add(pkg)
             if (!isPackageEnabledForReading(pkg, settings) || pkg in foundOfferPackages) continue
 
             val bounds = Rect()
@@ -1000,6 +1093,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         // 2) Escaneia também a janela ativa completa (caso o sistema não a inclua em windows)
         val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = try { activeRoot?.packageName?.toString() } catch (_: Exception) { null }
+        if (activePkg != null) {
+            visiblePackages.add(activePkg)
+        }
         if (activeRoot != null && activePkg != null && activePkg !in foundOfferPackages && isPackageEnabledForReading(activePkg, settings)) {
             val bounds = Rect()
             activeRoot.getBoundsInScreen(bounds)
@@ -1019,11 +1115,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 }
                 val bounds = Rect()
                 rootNode.getBoundsInScreen(bounds)
-                if (processRootNode(eventPkg, rootNode, bounds, settings, scannedNodeHashes, foundOfferPackages)) {
-                    return
-                }
+                processRootNode(eventPkg, rootNode, bounds, settings, scannedNodeHashes, foundOfferPackages)
             }
         }
+
+        reconcileActiveOverlays(
+            visiblePackages = visiblePackages,
+            foundOfferPackages = foundOfferPackages,
+            nowMono = nowMono,
+            hasWindowSnapshot = windowList.isNotEmpty() || activeRoot != null
+        )
 
         if (isWindowChange && isEventEnabledForRead) {
             scheduleBurstFollowUp()
@@ -1071,7 +1172,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         isServiceRunning = false
         foregroundWatchActive = false
         handler.removeCallbacksAndMessages(null)
+        dismissRunnables.clear()
+        activeOfferShownMs.clear()
+        activeOfferLastSeenMs.clear()
+        missedOfferScanCount.clear()
         floatingClicker?.hide()
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissAll()
+        }
         currentService = null
         return super.onUnbind(intent)
     }
@@ -1081,6 +1189,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         foregroundWatchActive = false
         handler.removeCallbacksAndMessages(null)
         dismissRunnables.clear()
+        activeOfferShownMs.clear()
+        activeOfferLastSeenMs.clear()
+        missedOfferScanCount.clear()
         floatingClicker?.hide()
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
@@ -1099,6 +1210,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
         dismissRunnables.clear()
+        activeOfferShownMs.clear()
+        activeOfferLastSeenMs.clear()
+        missedOfferScanCount.clear()
         ioExecutor.shutdownNow()
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()

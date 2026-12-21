@@ -192,7 +192,9 @@ object RideParser {
         "não afeta a ta",
         "nao afeta a ta",
         "negocia · pgto",
-        "negocia"
+        "negocia",
+        "pgto no app",
+        "pagamento no app"
     )
 
     private val ADDRESS_EXACT_NOISE = setOf(
@@ -209,6 +211,8 @@ object RideParser {
         "plus · cartao", "pop · cartao", "plus · pgto. no app", "pop · pgto. no app",
         "dinheiro", "cartão", "cartao", "pix", "fechar", "pedido de viagem",
         "negocia", "negocia · pgto. no app", "não afeta a ta", "nao afeta a ta",
+        "99moto", "moto", "99entrega", "entrega", "99táxi", "99taxi", "táxi", "taxi",
+        "99mulher", "mulher", "executivo", "conforto", "pgto no app", "pagamento no app",
         "→", "»", "1", "a", "b", "x", "×", "✕", "✖"
     )
 
@@ -493,8 +497,15 @@ object RideParser {
             joinedLower.contains("cartao verif") ||
             joinedLower.contains("perfil premium") ||
             joinedLower.contains("pgto. no app") ||
+            joinedLower.contains("pgto no app") ||
+            joinedLower.contains("pagamento no app") ||
             joinedLower.contains("99pop") ||
             joinedLower.contains("99plus") ||
+            joinedLower.contains("99moto") ||
+            joinedLower.contains("99entrega") ||
+            joinedLower.contains("99taxi") ||
+            joinedLower.contains("99táxi") ||
+            joinedLower.contains("99mulher") ||
             joinedLower.contains("electric-pro") ||
             joinedLower.contains("eletric-pro") ||
             joinedLower.contains("eletric pro") ||
@@ -502,7 +513,7 @@ object RideParser {
         ) {
             return true
         }
-        return Regex("\\b(?:plus|pop|negocia)\\s*·\\s*(?:dinheiro|cart[ãa]o|pix|pgto)", RegexOption.IGNORE_CASE)
+        return Regex("[\\p{L}\\d\\- ]{2,24}\\s*[·•]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)", RegexOption.IGNORE_CASE)
             .containsMatchIn(joinedLower)
     }
 
@@ -748,6 +759,10 @@ object RideParser {
         if (RATING_ONLY_REGEX.matches(lower) || PARADA_ONLY_REGEX.matches(lower)) return true
         if (NOISE_CONTAINS.any { lower.contains(it) }) return true
         if (ADDRESS_UI_PHRASE_CONTAINS.any { lower.contains(it) }) return true
+        // Ignora selos genéricos de categoria + pagamento da 99 (ex: "Pop · Dinheiro", "Moto · Pix", "Entrega · Pgto. no app")
+        if (Regex("^[\\p{L}\\d\\- ]{2,24}\\s*[·•]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)) {
+            return true
+        }
         // Precisa conter letras (evita números/símbolos soltos)
         if (!lower.any { it.isLetter() }) return true
         return false
@@ -1025,16 +1040,29 @@ object RideParser {
         val pkgLower = packageName.lowercase()
         val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
         if (is99) {
+            val dynamicBadge = lines.firstNotNullOfOrNull { line ->
+                val m = Regex("^\\s*([\\p{L}\\d\\- ]{2,22})\\s*[·•]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)", RegexOption.IGNORE_CASE)
+                    .find(line.trim())
+                m?.groupValues?.getOrNull(1)?.trim()
+            }
+            val badgeSource = dynamicBadge?.takeIf { it.isNotBlank() && !it.lowercase().contains("corrida") }
+            val classifyFrom = (badgeSource ?: joined).lowercase()
             return when {
-                joined.contains("negocia") || joined.contains("99negocia") -> "Negocia"
-                joined.contains("electric-pro") ||
-                    joined.contains("electric pro") ||
-                    joined.contains("eletric pro") ||
-                    joined.contains("eletric-pro") ||
-                    joined.contains("99 eletric") -> "99 Eletric Pro"
-                joined.contains("pop express") || joined.contains("99pop express") -> "Pop Express"
-                joined.contains("plus") || joined.contains("99plus") -> "Plus"
-                joined.contains("99pop") || Regex("\\bpop\\b").containsMatchIn(joined) -> "Pop"
+                classifyFrom.contains("negocia") || classifyFrom.contains("99negocia") -> "Negocia"
+                classifyFrom.contains("electric-pro") ||
+                    classifyFrom.contains("electric pro") ||
+                    classifyFrom.contains("eletric pro") ||
+                    classifyFrom.contains("eletric-pro") ||
+                    classifyFrom.contains("99 eletric") -> "99 Eletric Pro"
+                classifyFrom.contains("pop express") || classifyFrom.contains("99pop express") -> "Pop Express"
+                classifyFrom.contains("99moto") || Regex("\\bmoto\\b").containsMatchIn(classifyFrom) -> "99 Moto"
+                classifyFrom.contains("99entrega") || classifyFrom.contains("entrega") -> "99 Entrega"
+                classifyFrom.contains("99táxi") || classifyFrom.contains("99taxi") || Regex("\\bt[aá]xi\\b").containsMatchIn(classifyFrom) -> "99 Táxi"
+                classifyFrom.contains("99mulher") || Regex("\\bmulher\\b").containsMatchIn(classifyFrom) -> "99 Mulher"
+                classifyFrom.contains("comfort") || classifyFrom.contains("conforto") -> "99 Comfort"
+                classifyFrom.contains("plus") || classifyFrom.contains("99plus") -> "Plus"
+                classifyFrom.contains("99pop") || Regex("\\bpop\\b").containsMatchIn(classifyFrom) -> "Pop"
+                !badgeSource.isNullOrBlank() -> badgeSource
                 else -> "Pop"
             }
         }
@@ -1228,8 +1256,8 @@ object RideParser {
             if (!validNonUberCard) return null
         }
 
-        // No inDrive e na 99 Negocia, corta antes de "Ofereça sua tarifa" / "Aceitar por" para ignorar os botões de contraproposta (ex.: R$ 22,06, R$ 23,11, R$ 24,16)
-        val fareSearchLines = if (isInDrive || (is99 && joinedAll.contains("negocia"))) {
+        // No inDrive e em qualquer cartão da 99 (Negocia, Pop, Plus, Moto, Entrega, etc.), corta antes de "Ofereça sua tarifa" / "Aceitar por" para ignorar botões de contraproposta
+        val fareSearchLines = if (isInDrive || is99) {
             val cutIdx = lines.indexOfFirst { l ->
                 val ll = l.lowercase()
                 ll.contains("ofereça sua tarifa") || ll.contains("ofereca sua tarifa") || ll.contains("aceitar por")
