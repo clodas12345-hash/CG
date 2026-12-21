@@ -63,9 +63,9 @@ object RideParser {
     private val DIST_WORD_REGEX = Regex("\\b\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\b", RegexOption.IGNORE_CASE)
     private val CLOCK_REGEX = Regex("^\\d{1,2}:\\d{2}(?:\\s*[-–]\\s*\\d{1,2}:\\d{2})?$")
     private val DATE_ONLY_REGEX = Regex("^\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?(?:\\s+\\d{1,2}:\\d{2})?$")
-    private val PURE_DIST_REGEX = Regex("^\\(?\\s*\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)?$", RegexOption.IGNORE_CASE)
-    private val PURE_DURATION_REGEX = Regex("^$DURATION_PATTERN(?:\\s*[•·\\-])?\\s*\\(?$", RegexOption.IGNORE_CASE)
-    private val PURE_DURATION_DOT_REGEX = Regex("^$DURATION_PATTERN\\.?$", RegexOption.IGNORE_CASE)
+    private val PURE_DIST_REGEX = Regex("^[•·●■▪↑↓→\\-\\s]*\\(?\\s*\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)?$", RegexOption.IGNORE_CASE)
+    private val PURE_DURATION_REGEX = Regex("^[•·●■▪↑↓→\\-\\s]*$DURATION_PATTERN(?:\\s*[•·\\-])?\\s*\\(?$", RegexOption.IGNORE_CASE)
+    private val PURE_DURATION_DOT_REGEX = Regex("^[•·●■▪↑↓→\\-\\s]*$DURATION_PATTERN\\.?$", RegexOption.IGNORE_CASE)
     private val RATING_ONLY_REGEX = Regex("^(?:[★⭐]\\s*)?[1-5][.,]\\d{1,2}(?:\\s*\\([\\d.,]+\\))?(?:\\s*[·•]\\s*\\+?\\d+\\s*corridas?)?$", RegexOption.IGNORE_CASE)
     private val PARADA_ONLY_REGEX = Regex("^(?:\\d+\\s+)?paradas?$", RegexOption.IGNORE_CASE)
     private val LEADING_BULLET_REGEX = Regex("^[•·●■▪▸►→»\\-–—,:;\\s]+")
@@ -456,7 +456,8 @@ object RideParser {
     ): Boolean {
         val rawText = node.text?.toString()?.let { normalizeSpaces(it) }.orEmpty()
         val rawDesc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }.orEmpty()
-        val combined = "$rawText $rawDesc".trim()
+        if (rawText.isEmpty() && rawDesc.isEmpty()) return false
+        val combined = if (rawDesc.isEmpty()) rawText else if (rawText.isEmpty()) rawDesc else "$rawText $rawDesc"
         val combinedLower = combined.lowercase()
 
         // Ignora pílula de ganhos com seta dropdown ("R$ 67,05 ▾", "R$184,89 ▾")
@@ -464,14 +465,6 @@ object RideParser {
             return true
         }
 
-        val viewId = try { node.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-        val hasEarningsId = viewId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { viewId.contains(it) }
-        val hasCurrency = combinedLower.contains("r$") || EARNINGS_AMOUNT_ONLY_REGEX.matches(rawText)
-
-        // Bloqueia qualquer campo/pílula explicitamente de ganhos, saldo, 99 Abastece ou Missão
-        if (hasEarningsId && (hasCurrency || combinedLower.contains("hoje"))) {
-            return true
-        }
         if (combinedLower.contains("valor recebido") ||
             combinedLower.contains("99 abastece") ||
             combinedLower.contains("99abastece") ||
@@ -481,9 +474,22 @@ object RideParser {
             return true
         }
 
-        // Bloqueia o campo de valor recebido no topo da tela da Uber ("R$ 67,05") e da 99 ("R$184,89")
-        // usando a posição real dentro da janela (0%–14% da altura superior), independente do valor exibido.
-        if (windowBounds != null && windowBounds.width() > 100 && windowBounds.height() > 100 && hasCurrency) {
+        // Só faz chamadas IPC extras (viewId / bounds / parent) em nós que realmente contêm valor monetário!
+        val hasCurrency = combinedLower.contains("r$") || EARNINGS_AMOUNT_ONLY_REGEX.matches(rawText)
+        if (!hasCurrency) return false
+
+        val viewId = try { node.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
+        if (viewId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { viewId.contains(it) }) {
+            return true
+        }
+
+        // Bloqueia o campo de valor recebido no topo da janela principal da Uber ("R$ 67,05") e da 99 ("R$184,89")
+        // (somente em janelas principais altas que começam perto do topo, nunca em diálogos compactos de oferta).
+        if (windowBounds != null &&
+            windowBounds.top <= 180 &&
+            windowBounds.width() > 100 &&
+            windowBounds.height() >= 650
+        ) {
             val isRealOfferText = TOP_PILL_OFFER_SAFE_KEYWORDS.any { combinedLower.contains(it) }
             if (!isRealOfferText) {
                 val rect = Rect()
@@ -492,8 +498,8 @@ object RideParser {
                 } catch (_: Throwable) {
                 }
                 if (rect.width() > 0 && rect.height() > 0) {
-                    val topZoneBottom = windowBounds.top + (windowBounds.height() * 0.145f)
-                    val maxPillHeight = windowBounds.height() * 0.12f
+                    val topZoneBottom = windowBounds.top + (windowBounds.height() * 0.12f)
+                    val maxPillHeight = windowBounds.height() * 0.11f
                     if (rect.centerY() <= topZoneBottom && rect.height() <= maxPillHeight) {
                         return true
                     }
@@ -502,16 +508,14 @@ object RideParser {
         }
 
         // Checa também o pai imediato caso o TextView seja apenas o número dentro do pill de ganhos
-        if (hasCurrency) {
-            val parent = try { node.parent } catch (_: Throwable) { null }
-            if (parent != null) {
-                val pId = try { parent.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-                val pDesc = try { parent.contentDescription?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-                if ((pId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { pId.contains(it) }) ||
-                    EARNINGS_ID_OR_DESC_KEYWORDS.any { pDesc.contains(it) }
-                ) {
-                    return true
-                }
+        val parent = try { node.parent } catch (_: Throwable) { null }
+        if (parent != null) {
+            val pId = try { parent.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
+            val pDesc = try { parent.contentDescription?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" }
+            if ((pId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { pId.contains(it) }) ||
+                EARNINGS_ID_OR_DESC_KEYWORDS.any { pDesc.contains(it) }
+            ) {
+                return true
             }
         }
         return false
@@ -521,9 +525,10 @@ object RideParser {
         node: AccessibilityNodeInfo?,
         out: MutableList<String>,
         depth: Int = 0,
-        windowBounds: Rect? = null
+        windowBounds: Rect? = null,
+        maxNodes: Int = 900
     ) {
-        if (node == null || depth > 72 || out.size > 1500) return
+        if (node == null || depth > 52 || out.size >= maxNodes) return
         if (isTopEarningsOrNonOfferNode(node, windowBounds)) return
         val seenOnNode = HashSet<String>(4)
         appendNormalizedLines(node.text, seenOnNode, out)
@@ -548,8 +553,9 @@ object RideParser {
         }
         val count = try { node.childCount } catch (_: Exception) { 0 }
         for (i in 0 until count) {
+            if (out.size >= maxNodes) break
             val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-            collectNodes(child, out, depth + 1, windowBounds)
+            collectNodes(child, out, depth + 1, windowBounds, maxNodes)
         }
     }
 
@@ -558,7 +564,7 @@ object RideParser {
         out: MutableList<AccessibilityNodeInfo>,
         depth: Int = 0
     ) {
-        if (node == null || depth > 72 || out.size >= 16) return
+        if (node == null || depth > 52 || out.size >= 10) return
         val txt = node.text?.toString()?.let { normalizeSpaces(it) }
         val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
         if (isOfferButtonText(txt) || isOfferButtonText(desc)) {
@@ -695,7 +701,9 @@ object RideParser {
         val isUber = packageName == DriverSettings.PACKAGE_UBER || pkgLower.contains("ubercab")
         val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
         val isInDrive = packageName == DriverSettings.PACKAGE_INDRIVE || pkgLower.contains("indriver")
-        val minPreferredPairs = if (isUber || isInDrive) 2 else 1
+        // Todos os cartões completos (Uber, 99 e InDrive) têm 2 trechos (embarque + destino);
+        // se algum cartão raro só exibir 1 trecho + R$/km, singlePairFallback ainda captura ao subir.
+        val minPreferredPairs = 2
 
         // No inDrive, os selos de tempo/km ("3 min"/"1,3 km" e "23 min"/"9,7 km") ficam no mapa acima do cartão
         if (isInDrive) {
@@ -734,21 +742,38 @@ object RideParser {
         for (btn in buttonNodes) {
             var current: AccessibilityNodeInfo? = btn
             var levels = 0
+            var lastScannedBounds: Rect? = null
             while (current != null && levels < 22) {
                 val curChildren = try { current.childCount } catch (_: Exception) { 0 }
                 val isSingleChildWrapper = levels > 0 && curChildren == 1
                 if (!isSingleChildWrapper) {
-                    val candidateLines = ArrayList<String>(48)
-                    collectNodes(current, candidateLines, windowBounds = resolvedWindowBounds)
-                    if (candidateLines.size >= 4) {
-                        val fares = extractMainFareOccurrences(candidateLines)
-                        val pairs = extractTimeDistancePairs(candidateLines)
-                        if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
-                            return if (is99) sliceTop99ListCard(candidateLines) else candidateLines
+                    val curRect = Rect()
+                    try {
+                        current.getBoundsInScreen(curRect)
+                    } catch (_: Exception) {
+                    }
+                    // Pula sub-botões ou linhas finas (< 140px de altura) para não varrer subárvores inúteis
+                    val tooSmallForCard = curRect.height() in 1..140
+                    val sameSizeAsPrev = lastScannedBounds != null &&
+                        curRect.height() > 0 &&
+                        curRect == lastScannedBounds
+                    if (!tooSmallForCard && !sameSizeAsPrev) {
+                        if (curRect.height() > 0) {
+                            lastScannedBounds = Rect(curRect)
                         }
-                        if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
-                            singlePairFallback = candidateLines
+                        val candidateLines = ArrayList<String>(64)
+                        collectNodes(current, candidateLines, windowBounds = resolvedWindowBounds, maxNodes = 320)
+                        if (candidateLines.size >= 4) {
+                            val fares = extractMainFareOccurrences(candidateLines)
+                            val pairs = extractTimeDistancePairs(candidateLines)
+                            if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
+                                return if (is99) sliceTop99ListCard(candidateLines) else candidateLines
+                            }
+                            if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
+                                singlePairFallback = candidateLines
+                            }
                         }
+                        if (candidateLines.size >= 320) break
                     }
                 }
                 current = try { current.parent } catch (_: Exception) { null }

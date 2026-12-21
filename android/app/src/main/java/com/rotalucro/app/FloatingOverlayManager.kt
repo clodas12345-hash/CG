@@ -202,7 +202,11 @@ class FloatingOverlayManager(private val context: Context) {
             tvFare.text = RideCalculator.formatBRL(offer.fareBRL)
 
             val categoryShort = offer.category.take(12)
-            tvApp.text = if (categoryShort == "Padrão") offer.appName else "${offer.appName} $categoryShort"
+            tvApp.text = when {
+                categoryShort == "Padrão" -> offer.appName
+                categoryShort.startsWith(offer.appName, ignoreCase = true) -> categoryShort
+                else -> "${offer.appName} $categoryShort"
+            }
             tvSummary.text = "${formatDurationCompact(calc.totalTimeMin)} · ${String.format(ptBr, "%.2f", calc.totalDistanceKm)}km"
 
             val (screenW, screenH) = getScreenSize()
@@ -262,7 +266,8 @@ class FloatingOverlayManager(private val context: Context) {
                 }
             }
             view.setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                val action = event.actionMasked
+                if (action == MotionEvent.ACTION_OUTSIDE || action == MotionEvent.ACTION_DOWN) {
                     if ((SystemClock.elapsedRealtime() - shownAtMono) >= 120L) {
                         if (dismissPopupImmediate(packageName)) {
                             onUserDismissed?.invoke(packageName)
@@ -335,8 +340,16 @@ class FloatingOverlayManager(private val context: Context) {
         val entry = activeOverlays.remove(packageName) ?: return false
         activePackageSnapshot = activeOverlays.keys.toSet()
         try {
-            entry.wm.removeView(entry.view)
-        } catch (_: Exception) {
+            entry.view.visibility = View.GONE
+        } catch (_: Throwable) {
+        }
+        try {
+            entry.wm.removeViewImmediate(entry.view)
+        } catch (_: Throwable) {
+            try {
+                entry.wm.removeView(entry.view)
+            } catch (_: Throwable) {
+            }
         }
         return true
     }

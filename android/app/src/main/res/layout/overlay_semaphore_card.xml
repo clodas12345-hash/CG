@@ -42,12 +42,12 @@
 
         <TextView
             android:id="@+id/tvOverlayClose"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:gravity="center"
             android:text="✕"
-            android:textColor="#CBD5E1"
-            android:textSize="12sp"
+            android:textColor="#E2E8F0"
+            android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>
 

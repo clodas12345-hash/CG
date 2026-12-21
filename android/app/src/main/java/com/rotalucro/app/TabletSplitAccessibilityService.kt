@@ -19,7 +19,9 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class TabletSplitAccessibilityService : AccessibilityService() {
 
@@ -94,14 +96,25 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val scanExecutor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val scanInProgress = AtomicBoolean(false)
+    private val rescanRequested = AtomicBoolean(false)
+    @Volatile
+    private var pendingScanPriorityPkg: String? = null
+    @Volatile
+    private var pendingScanForce: Boolean = false
+    @Volatile
+    private var hasVisibleMonitoredInLastScan: Boolean = false
     private lateinit var overlayManager: FloatingOverlayManager
     private lateinit var voiceSpeaker: RideVoiceSpeaker
     private var floatingClicker: FloatingClickerController? = null
 
     private fun isOverlayReady(): Boolean = ::overlayManager.isInitialized
 
+    @Volatile
     private var cachedSettings: DriverSettings = DriverSettings()
+    @Volatile
     private var lastSettingsLoadMs: Long = 0L
 
     private data class PendingOffer(
@@ -110,29 +123,38 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val savedCard: SavedRideCard
     )
 
+    @Volatile
     private var pausedUntilMs: Long = 0L
-    private val lastOfferSignatures = mutableMapOf<String, String>()
-    private val lastOfferTimestamps = mutableMapOf<String, Long>()
-    private val recentOfferShownMs = mutableMapOf<String, Long>()
-    private val dismissedOfferSignatures = mutableMapOf<String, String>()
-    private val dismissedOfferTimestamps = mutableMapOf<String, Long>()
-    private val lastSpokenSignatureByPkg = mutableMapOf<String, String>()
-    private val lastSpokenSignatureAtMs = mutableMapOf<String, Long>()
-    private val pendingOffers = mutableMapOf<String, PendingOffer>()
-    private val lastInTripCheckMs = mutableMapOf<String, Long>()
-    private val lastScanByPackageMs = mutableMapOf<String, Long>()
-    private val dismissRunnables = mutableMapOf<String, Runnable>()
-    private val activeOfferShownMs = mutableMapOf<String, Long>()
-    private val activeOfferLastSeenMs = mutableMapOf<String, Long>()
-    private val missedOfferScanCount = mutableMapOf<String, Int>()
+    private val lastOfferSignatures = ConcurrentHashMap<String, String>()
+    private val lastOfferTimestamps = ConcurrentHashMap<String, Long>()
+    private val recentOfferShownMs = ConcurrentHashMap<String, Long>()
+    private val dismissedOfferSignatures = ConcurrentHashMap<String, String>()
+    private val dismissedOfferTimestamps = ConcurrentHashMap<String, Long>()
+    private val lastSpokenSignatureByPkg = ConcurrentHashMap<String, String>()
+    private val lastSpokenSignatureAtMs = ConcurrentHashMap<String, Long>()
+    private val pendingOffers = ConcurrentHashMap<String, PendingOffer>()
+    private val lastInTripCheckMs = ConcurrentHashMap<String, Long>()
+    private val lastScanByPackageMs = ConcurrentHashMap<String, Long>()
+    private val lastRefreshByPackageMs = ConcurrentHashMap<String, Long>()
+    private val dismissRunnables = ConcurrentHashMap<String, Runnable>()
+    private val dismissLock = Any()
+    private val activeOfferShownMs = ConcurrentHashMap<String, Long>()
+    private val activeOfferLastSeenMs = ConcurrentHashMap<String, Long>()
+    private val missedOfferScanCount = ConcurrentHashMap<String, Int>()
+    private val perAppDiagStatus = ConcurrentHashMap<String, String>()
+    @Volatile
     private var lastOfferErrorToastMs: Long = 0L
     private var alternateSwipe = false
+    @Volatile
     private var lastFullWindowScanMs: Long = 0L
+    @Volatile
     private var lastAutoAcceptMs: Long = 0L
     private val geocodeCache = object : LinkedHashMap<String, Pair<Double, Double>?>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Double, Double>?>?): Boolean = size > 120
     }
+    @Volatile
     private var cachedLocation: Pair<Double, Double>? = null
+    @Volatile
     private var cachedLocationMs: Long = 0L
 
     private val acceptClickRegex = Regex(
@@ -186,9 +208,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         "concluir viagem"
     )
 
+    @Volatile
     private var last99DiagMs: Long = 0L
-    private val burstScanFast = Runnable { scanAllMonitoredWindows(force = true) }
-    private val burstScanFollow = Runnable { scanAllMonitoredWindows(force = true) }
+    private val lastDiagByAppMs = ConcurrentHashMap<String, Long>()
+    private val burstScanFast = Runnable { scheduleBackgroundScan(force = true) }
+    private val burstScanFollow = Runnable { scheduleBackgroundScan(force = true) }
+    @Volatile
     private var foregroundWatchActive = false
     private val foregroundWatchRunnable = object : Runnable {
         override fun run() {
@@ -196,33 +221,25 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 foregroundWatchActive = false
                 return
             }
-            val stillInMonitored = hasAnyVisibleMonitoredWindow()
             val hasOpenPopup = ::overlayManager.isInitialized && overlayManager.hasActiveOverlays()
-            if (!stillInMonitored && !hasOpenPopup) {
+            if (!hasVisibleMonitoredInLastScan && !hasOpenPopup) {
                 foregroundWatchActive = false
                 return
             }
-            scanAllMonitoredWindows(force = false)
-            handler.postDelayed(this, 300L)
+            scheduleBackgroundScan(force = false)
+            handler.postDelayed(this, 350L)
         }
-    }
-
-    private fun hasAnyVisibleMonitoredWindow(): Boolean {
-        val activePkg = try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
-        if (activePkg != null && isMonitoredPackage(activePkg)) return true
-        val windowList = try { windows } catch (_: Exception) { emptyList() }
-        for (w in windowList) {
-            val pkg = try { w.root?.packageName?.toString() } catch (_: Exception) { null }
-            if (pkg != null && isMonitoredPackage(pkg)) return true
-        }
-        return false
     }
 
     private fun ensureForegroundWatchdog() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { ensureForegroundWatchdog() }
+            return
+        }
         if (!foregroundWatchActive) {
             foregroundWatchActive = true
             handler.removeCallbacks(foregroundWatchRunnable)
-            handler.postDelayed(foregroundWatchRunnable, 300L)
+            handler.postDelayed(foregroundWatchRunnable, 350L)
         }
     }
 
@@ -231,6 +248,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         DriverSettings.PACKAGE_99,
         DriverSettings.PACKAGE_99_LEGACY,
         DriverSettings.PACKAGE_99_DIDI,
+        "com.app99",
+        "com.taxis99",
+        "com.didi.global.driver",
+        "com.didi.brazil.driver",
         DriverSettings.PACKAGE_INDRIVE
     )
 
@@ -243,11 +264,40 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             lower.contains("indrive")
     }
 
+    private fun appSlotKey(pkg: String): String {
+        val lower = pkg.lowercase(Locale.ROOT)
+        return when {
+            pkg == DriverSettings.PACKAGE_UBER || lower.contains("ubercab") -> DriverSettings.PACKAGE_UBER
+            DriverSettings.is99Package(pkg) || lower.contains("99") -> DriverSettings.PACKAGE_99
+            pkg == DriverSettings.PACKAGE_INDRIVE || lower.contains("indriver") || lower.contains("indrive") -> DriverSettings.PACKAGE_INDRIVE
+            else -> pkg
+        }
+    }
+
+    private fun updateCombinedDiagStatus(prefixError: String? = null) {
+        if (prefixError != null) {
+            lastScanStatus = prefixError
+            return
+        }
+        if (lastScanStatus.startsWith("Sem permissão") ||
+            lastScanStatus.startsWith("Falha ao abrir") ||
+            lastScanStatus.startsWith("Falha pop-up:")
+        ) {
+            return
+        }
+        if (perAppDiagStatus.isEmpty()) return
+        val order = listOf("99", "Uber", "InDrive")
+        val parts = order.mapNotNull { name -> perAppDiagStatus[name] }
+        if (parts.isNotEmpty()) {
+            lastScanStatus = parts.joinToString(" | ")
+        }
+    }
+
     private fun isPackageEnabledForReading(pkg: String, settings: DriverSettings): Boolean {
         val lower = pkg.lowercase(Locale.ROOT)
         return when {
             pkg == DriverSettings.PACKAGE_UBER || lower.contains("ubercab") -> settings.readUberEnabled
-            DriverSettings.is99Package(pkg) -> settings.read99Enabled
+            DriverSettings.is99Package(pkg) || lower.contains("99") -> settings.read99Enabled
             pkg == DriverSettings.PACKAGE_INDRIVE || lower.contains("indriver") || lower.contains("indrive") -> settings.readInDriveEnabled
             else -> false
         }
@@ -318,8 +368,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             DriverSettings.PACKAGE_99,
             DriverSettings.PACKAGE_99_LEGACY,
             DriverSettings.PACKAGE_99_DIDI,
+            "com.app99",
             "com.taxis99",
             "com.didi.global.driver",
+            "com.didi.brazil.driver",
             DriverSettings.PACKAGE_INDRIVE
         )
         try {
@@ -353,53 +405,55 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         foundOfferPackages: MutableSet<String>
     ): Boolean {
         if (!isPackageEnabledForReading(pkg, settings)) return false
+        val appKey = appSlotKey(pkg)
         val nodeIdentity = System.identityHashCode(root)
         if (!scannedNodeHashes.add(nodeIdentity)) return false
         lastSeenAppPackage = pkg
 
+        val appName = DriverSettings.appNameFromPackage(pkg)
         var cardLines: List<String>
         var offer: RideOffer?
         try {
             cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
             offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
             if (offer == null) {
-                // Faz refresh via IPC apenas quando a leitura inicial vier vazia ou incompleta (sem atrasar ofertas válidas da Uber)
-                val refreshed = try { root.refresh() } catch (_: Exception) { false }
-                if (refreshed) {
-                    cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
-                    offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
+                // Só força root.refresh() quando já há sinal de cartão incompleto ou a cada 2s por app
+                val nowRefresh = SystemClock.elapsedRealtime()
+                val lastRefresh = lastRefreshByPackageMs[appKey] ?: 0L
+                val minRefreshInterval = if (cardLines.isNotEmpty()) 450L else 2_000L
+                if ((nowRefresh - lastRefresh) >= minRefreshInterval) {
+                    lastRefreshByPackageMs[appKey] = nowRefresh
+                    val refreshed = try { root.refresh() } catch (_: Exception) { false }
+                    if (refreshed) {
+                        cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
+                        offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
+                    }
                 }
             }
         } catch (t: Throwable) {
-            val appName = DriverSettings.appNameFromPackage(pkg)
-            lastScanStatus = "Erro lendo $appName: ${t.javaClass.simpleName}"
+            perAppDiagStatus[appName] = "$appName: erro (${t.javaClass.simpleName})"
+            updateCombinedDiagStatus()
             return false
         }
         if (cardLines.isEmpty()) {
-            try { checkInTripTransition(pkg, root) } catch (_: Throwable) {}
-            val appName = DriverSettings.appNameFromPackage(pkg)
-            if (!lastScanStatus.startsWith("Sem permissão") &&
-                !lastScanStatus.startsWith("Falha ao abrir") &&
-                !lastScanStatus.startsWith("Falha pop-up:") &&
-                !lastScanStatus.startsWith("Oferta lida:") &&
-                !lastScanStatus.startsWith("Erro ")
-            ) {
-                val nowMono = SystemClock.elapsedRealtime()
-                if ((nowMono - last99DiagMs) >= 2000L) {
-                    last99DiagMs = nowMono
-                    val sample = ArrayList<String>(48)
-                    try { RideParser.collectNodes(root, sample, windowBounds = bounds) } catch (_: Throwable) {}
-                    lastScanStatus = "Monitorando $appName (${sample.size} textos) (aguardando corrida)"
-                }
+            try { checkInTripTransition(appKey, root) } catch (_: Throwable) {}
+            val nowMono = SystemClock.elapsedRealtime()
+            val lastDiag = lastDiagByAppMs[appName] ?: 0L
+            if ((nowMono - lastDiag) >= 2_500L) {
+                lastDiagByAppMs[appName] = nowMono
+                val sample = ArrayList<String>(48)
+                try { RideParser.collectNodes(root, sample, windowBounds = bounds, maxNodes = 48) } catch (_: Throwable) {}
+                perAppDiagStatus[appName] = "$appName: aguardando (${sample.size} txt)"
+                updateCombinedDiagStatus()
             }
             return false
         }
 
         if (offer == null) {
-            val appName = DriverSettings.appNameFromPackage(pkg)
             val hasFare = cardLines.any { it.contains("R$", ignoreCase = true) }
             val pairsCount = try { RideParser.extractTimeDistancePairsCount(cardLines) } catch (_: Throwable) { -1 }
-            lastScanStatus = "$appName: cartaz visto (${cardLines.size} textos, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount)"
+            perAppDiagStatus[appName] = "$appName: cartaz (${cardLines.size} txt, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount)"
+            updateCombinedDiagStatus()
             return false
         }
 
@@ -411,7 +465,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             .replace(Regex("\\s+"), " ")
         val fareFormatted = String.format(java.util.Locale.US, "%.2f", offer.fareBRL)
         val signature = "${fareFormatted}_$normalizedDest"
-        val offerKey = "$pkg|$signature"
+        val offerKey = "$appKey|$signature"
 
         // Limpa registros antigos para manter o mapa enxuto
         val it = recentOfferShownMs.entries.iterator()
@@ -422,31 +476,31 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val lastShownSame = recentOfferShownMs[offerKey] ?: 0L
-        val dismissedSig = dismissedOfferSignatures[pkg]
-        val dismissedAt = dismissedOfferTimestamps[pkg] ?: 0L
+        val dismissedSig = dismissedOfferSignatures[appKey]
+        val dismissedAt = dismissedOfferTimestamps[appKey] ?: 0L
         val recentlyDismissedSame = dismissedSig == signature && (now - dismissedAt) < sameOfferCooldownMs
-        val lastSig = lastOfferSignatures[pkg]
+        val lastSig = lastOfferSignatures[appKey]
         val lastFare = lastSig?.substringBefore("_")
-        val isOverlayCurrentlyOpen = ::overlayManager.isInitialized && pkg in overlayManager.getActivePackages()
-        val isSameOfferStillVisible = signature == lastSig && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 35_000L
-        val isSameFareRecent = isOverlayCurrentlyOpen && lastFare == fareFormatted && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 4_000L
+        val isOverlayCurrentlyOpen = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
+        val isSameOfferStillVisible = signature == lastSig && (now - (lastOfferTimestamps[appKey] ?: 0L)) < 35_000L
+        val isSameFareRecent = isOverlayCurrentlyOpen && lastFare == fareFormatted && (now - (lastOfferTimestamps[appKey] ?: 0L)) < 4_000L
         val isBounceRecent = (now - lastShownSame) < (if (isOverlayCurrentlyOpen) sameOfferCooldownMs else 1_200L)
         val nowMono = SystemClock.elapsedRealtime()
         if (isSameOfferStillVisible || isSameFareRecent || isBounceRecent || recentlyDismissedSame) {
-            activeOfferLastSeenMs[pkg] = nowMono
-            missedOfferScanCount[pkg] = 0
-            foundOfferPackages.add(pkg)
+            activeOfferLastSeenMs[appKey] = nowMono
+            missedOfferScanCount[appKey] = 0
+            foundOfferPackages.add(appKey)
             return true
         }
-        lastOfferSignatures[pkg] = signature
-        lastOfferTimestamps[pkg] = now
+        lastOfferSignatures[appKey] = signature
+        lastOfferTimestamps[appKey] = now
         recentOfferShownMs[offerKey] = now
-        dismissedOfferSignatures.remove(pkg)
-        dismissedOfferTimestamps.remove(pkg)
-        activeOfferShownMs[pkg] = nowMono
-        activeOfferLastSeenMs[pkg] = nowMono
-        missedOfferScanCount[pkg] = 0
-        foundOfferPackages.add(pkg)
+        dismissedOfferSignatures.remove(appKey)
+        dismissedOfferTimestamps.remove(appKey)
+        activeOfferShownMs[appKey] = nowMono
+        activeOfferLastSeenMs[appKey] = nowMono
+        missedOfferScanCount[appKey] = 0
+        foundOfferPackages.add(appKey)
 
         val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
             bounds
@@ -456,12 +510,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val calc = RideCalculator.calculate(offer, settings)
-        lastScanStatus = "Oferta lida: ${offer.appName} ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
+        perAppDiagStatus[appName] = "$appName: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
+        updateCombinedDiagStatus()
 
-        // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente (< 1ms na main thread)
+        // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente na main thread livre
         if (::overlayManager.isInitialized) {
             overlayManager.showSemaphorePopup(
-                packageName = pkg,
+                packageName = appKey,
                 windowBounds = effectiveBounds,
                 offer = offer,
                 calc = calc,
@@ -471,9 +526,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 },
                 onError = { err ->
                     lastScanStatus = err
-                    clearOverlayTracking(pkg)
-                    // Mantém a assinatura para não repetir a voz a cada 12s na mesma corrida;
-                    // o Toast avisa o motivo exato imediatamente na tela.
+                    clearOverlayTracking(appKey)
                     val errNow = SystemClock.elapsedRealtime()
                     if ((errNow - lastOfferErrorToastMs) >= 6_000L) {
                         lastOfferErrorToastMs = errNow
@@ -493,27 +546,29 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         // Reinicia o timer de fechamento automático (teto de segurança; normalmente fecha assim que a corrida sai da tela)
-        dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
-        val dismissTask = Runnable { dismissOverlayTracking(pkg) }
-        dismissRunnables[pkg] = dismissTask
-        handler.postDelayed(dismissTask, 18_000L)
+        synchronized(dismissLock) {
+            dismissRunnables.remove(appKey)?.let { handler.removeCallbacks(it) }
+            val dismissTask = Runnable { dismissOverlayTracking(appKey) }
+            dismissRunnables[appKey] = dismissTask
+            handler.postDelayed(dismissTask, 18_000L)
+        }
         ensureForegroundWatchdog()
 
         // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
         pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
 
         // 2) Leitura em voz alta (apenas 1 vez por corrida enquanto o mesmo cartão estiver na tela)
-        val alreadySpokenSame = lastSpokenSignatureByPkg[pkg] == signature &&
-            (now - (lastSpokenSignatureAtMs[pkg] ?: 0L)) < 45_000L
+        val alreadySpokenSame = lastSpokenSignatureByPkg[appKey] == signature &&
+            (now - (lastSpokenSignatureAtMs[appKey] ?: 0L)) < 45_000L
         if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized && !alreadySpokenSame) {
-            lastSpokenSignatureByPkg[pkg] = signature
-            lastSpokenSignatureAtMs[pkg] = now
+            lastSpokenSignatureByPkg[appKey] = signature
+            lastSpokenSignatureAtMs[appKey] = now
             voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName)
         }
 
         // 3) Histórico (busca GPS em segundo plano para nunca atrasar o pop-up)
         val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
-        pendingOffers[pkg] = PendingOffer(id = offer.id, timestampMs = now, savedCard = savedCard)
+        pendingOffers[appKey] = PendingOffer(id = offer.id, timestampMs = now, savedCard = savedCard)
         ioExecutor.execute {
             try {
                 val coords = getLastKnownLocationSafe()
@@ -529,7 +584,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         // 4) Aceite automático inteligente (opcional, desligado por padrão)
-        maybeTriggerAutoAccept(pkg, offer, calc, settings)
+        maybeTriggerAutoAccept(appKey, offer, calc, settings)
         return true
     }
 
@@ -902,25 +957,27 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun clearOverlayTracking(pkg: String) {
-        dismissRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
-        activeOfferShownMs.remove(pkg)
-        activeOfferLastSeenMs.remove(pkg)
-        missedOfferScanCount.remove(pkg)
+    private fun clearOverlayTracking(appKey: String) {
+        synchronized(dismissLock) {
+            dismissRunnables.remove(appKey)?.let { handler.removeCallbacks(it) }
+        }
+        activeOfferShownMs.remove(appKey)
+        activeOfferLastSeenMs.remove(appKey)
+        missedOfferScanCount.remove(appKey)
     }
 
-    private fun dismissOverlayTracking(pkg: String) {
-        clearOverlayTracking(pkg)
+    private fun dismissOverlayTracking(appKey: String) {
+        clearOverlayTracking(appKey)
         if (::overlayManager.isInitialized) {
-            overlayManager.dismissPopup(pkg)
+            overlayManager.dismissPopup(appKey)
         }
     }
 
-    private fun clearOfferState(pkg: String) {
-        lastOfferSignatures.remove(pkg)
-        lastOfferTimestamps.remove(pkg)
-        lastSpokenSignatureByPkg.remove(pkg)
-        lastSpokenSignatureAtMs.remove(pkg)
+    private fun clearOfferState(appKey: String) {
+        lastOfferSignatures.remove(appKey)
+        lastOfferTimestamps.remove(appKey)
+        lastSpokenSignatureByPkg.remove(appKey)
+        lastSpokenSignatureAtMs.remove(appKey)
     }
 
     private fun reconcileActiveOverlays(
@@ -932,69 +989,71 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val activePkgs = if (::overlayManager.isInitialized) overlayManager.getActivePackages() else emptySet()
         val trackedPkgs = activePkgs + lastOfferSignatures.keys.toSet()
 
-        for (pkg in trackedPkgs) {
-            if (pkg in foundOfferPackages) {
-                activeOfferLastSeenMs[pkg] = nowMono
-                missedOfferScanCount[pkg] = 0
+        for (appKey in trackedPkgs) {
+            if (appKey in foundOfferPackages) {
+                activeOfferLastSeenMs[appKey] = nowMono
+                missedOfferScanCount[appKey] = 0
                 continue
             }
 
-            val isOverlayOpen = pkg in activePkgs
-            val shownAt = activeOfferShownMs[pkg] ?: nowMono
-            val lastSeenAt = activeOfferLastSeenMs[pkg] ?: shownAt
+            val isOverlayOpen = appKey in activePkgs
+            val shownAt = activeOfferShownMs[appKey] ?: nowMono
+            val lastSeenAt = activeOfferLastSeenMs[appKey] ?: shownAt
             val sinceShown = nowMono - shownAt
             val sinceLastSeen = nowMono - lastSeenAt
 
-            if (hasWindowSnapshot && pkg !in visiblePackages) {
+            if (hasWindowSnapshot && appKey !in visiblePackages) {
                 // O aplicativo de corrida saiu da tela (fechou, minimizou ou trocou de app)
                 if (isOverlayOpen) {
-                    if (sinceShown >= 400L && sinceLastSeen >= 350L) {
-                        dismissOverlayTracking(pkg)
-                        clearOfferState(pkg)
+                    if (sinceShown >= 350L && sinceLastSeen >= 300L) {
+                        dismissOverlayTracking(appKey)
+                        clearOfferState(appKey)
                     }
                 } else if (sinceLastSeen >= 900L) {
-                    clearOverlayTracking(pkg)
-                    clearOfferState(pkg)
+                    clearOverlayTracking(appKey)
+                    clearOfferState(appKey)
                 }
                 continue
             }
 
-            val missed = (missedOfferScanCount[pkg] ?: 0) + 1
-            missedOfferScanCount[pkg] = missed
+            val missed = (missedOfferScanCount[appKey] ?: 0) + 1
+            missedOfferScanCount[appKey] = missed
             // A corrida sumiu da tela (expirou, foi pega por outro ou voltou ao mapa)
             if (isOverlayOpen) {
-                if (sinceShown >= 700L && sinceLastSeen >= 450L && missed >= 2) {
-                    dismissOverlayTracking(pkg)
-                    clearOfferState(pkg)
+                if (sinceShown >= 500L && sinceLastSeen >= 350L && missed >= 2) {
+                    dismissOverlayTracking(appKey)
+                    clearOfferState(appKey)
                 }
             } else if (sinceLastSeen >= 900L && missed >= 2) {
-                clearOfferState(pkg)
-                activeOfferShownMs.remove(pkg)
-                activeOfferLastSeenMs.remove(pkg)
-                missedOfferScanCount.remove(pkg)
+                clearOverlayTracking(appKey)
+                clearOfferState(appKey)
             }
         }
     }
 
-    private fun markOfferDismissedByUser(pkg: String) {
-        clearOverlayTracking(pkg)
-        val sig = lastOfferSignatures[pkg]
+    private fun markOfferDismissedByUser(appKey: String) {
+        val slotKey = appSlotKey(appKey)
+        clearOverlayTracking(slotKey)
+        val sig = lastOfferSignatures[slotKey]
         if (sig != null) {
-            dismissedOfferSignatures[pkg] = sig
-            dismissedOfferTimestamps[pkg] = System.currentTimeMillis()
+            dismissedOfferSignatures[slotKey] = sig
+            dismissedOfferTimestamps[slotKey] = System.currentTimeMillis()
         }
     }
 
     private fun markPendingOfferDecision(pkg: String, decision: String, statusLabel: String) {
-        val pending = pendingOffers.remove(pkg) ?: return
+        val appKey = appSlotKey(pkg)
+        val pending = pendingOffers.remove(appKey) ?: return
         val ageMs = System.currentTimeMillis() - pending.timestampMs
         if (ageMs > 45_000L) return
 
-        clearOverlayTracking(pkg)
-        dismissedOfferSignatures.remove(pkg)
-        dismissedOfferTimestamps.remove(pkg)
-        clearOfferState(pkg)
-        overlayManager.dismissPopup(pkg)
+        clearOverlayTracking(appKey)
+        dismissedOfferSignatures.remove(appKey)
+        dismissedOfferTimestamps.remove(appKey)
+        clearOfferState(appKey)
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissPopup(appKey)
+        }
         lastScanStatus = statusLabel
 
         val decidedCard = pending.savedCard.copy(decision = decision)
@@ -1022,9 +1081,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun handleViewClicked(pkg: String, event: AccessibilityEvent) {
-        val pending = pendingOffers[pkg] ?: return
+        val appKey = appSlotKey(pkg)
+        val pending = pendingOffers[appKey] ?: return
         if ((System.currentTimeMillis() - pending.timestampMs) > 45_000L) {
-            pendingOffers.remove(pkg)
+            pendingOffers.remove(appKey)
             return
         }
 
@@ -1054,67 +1114,134 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         if (isAcceptClick) {
-            markPendingOfferDecision(pkg, "ACCEPTED", "Corrida ACEITA salva no histórico e Mapa de Calor")
+            markPendingOfferDecision(appKey, "ACCEPTED", "Corrida ACEITA salva no histórico e Mapa de Calor")
         } else if (isRejectClick) {
-            markPendingOfferDecision(pkg, "REJECTED", "Corrida recusada")
+            markPendingOfferDecision(appKey, "REJECTED", "Corrida recusada")
         }
     }
 
-    private fun checkInTripTransition(pkg: String, root: AccessibilityNodeInfo) {
-        val pending = pendingOffers[pkg] ?: return
+    private fun checkInTripTransition(appKey: String, root: AccessibilityNodeInfo) {
+        val pending = pendingOffers[appKey] ?: return
         val ageMs = System.currentTimeMillis() - pending.timestampMs
         if (ageMs < 900L) return
         if (ageMs > 40_000L) {
-            pendingOffers.remove(pkg)
+            pendingOffers.remove(appKey)
             return
         }
         val nowMono = SystemClock.elapsedRealtime()
-        val lastCheck = lastInTripCheckMs[pkg] ?: 0L
+        val lastCheck = lastInTripCheckMs[appKey] ?: 0L
         if ((nowMono - lastCheck) < 500L) return
-        lastInTripCheckMs[pkg] = nowMono
+        lastInTripCheckMs[appKey] = nowMono
 
         val lines = ArrayList<String>(48)
-        RideParser.collectNodes(root, lines)
+        RideParser.collectNodes(root, lines, maxNodes = 80)
         if (lines.isEmpty()) return
         val joined = lines.joinToString(" ").lowercase()
         if (inTripConfirmKeywords.any { joined.contains(it) }) {
-            markPendingOfferDecision(pkg, "ACCEPTED", "Corrida aceita detectada (em rota)")
+            markPendingOfferDecision(appKey, "ACCEPTED", "Corrida aceita detectada (em rota)")
         }
     }
 
-    private fun scanAllMonitoredWindows(force: Boolean) {
+    private fun scheduleBackgroundScan(priorityPkg: String? = null, force: Boolean = false) {
+        if (!isServiceRunning) return
+        if (priorityPkg != null) {
+            pendingScanPriorityPkg = priorityPkg
+        }
+        if (force) {
+            pendingScanForce = true
+        }
+        if (!scanInProgress.compareAndSet(false, true)) {
+            rescanRequested.set(true)
+            return
+        }
+        try {
+            scanExecutor.execute {
+                try {
+                    do {
+                        rescanRequested.set(false)
+                        val pPkg = pendingScanPriorityPkg
+                        pendingScanPriorityPkg = null
+                        val pForce = pendingScanForce
+                        pendingScanForce = false
+                        executeWindowScan(priorityPkg = pPkg, force = pForce)
+                    } while (isServiceRunning && rescanRequested.get())
+                } finally {
+                    scanInProgress.set(false)
+                    if (isServiceRunning && rescanRequested.compareAndSet(true, false)) {
+                        scheduleBackgroundScan(priorityPkg = pendingScanPriorityPkg, force = pendingScanForce)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            scanInProgress.set(false)
+        }
+    }
+
+    private fun executeWindowScan(priorityPkg: String?, force: Boolean) {
         val nowMono = SystemClock.elapsedRealtime()
-        if (!force && (nowMono - lastFullWindowScanMs) < 120L) return
         lastFullWindowScanMs = nowMono
 
         val settings = getSettingsFast(forceRefresh = force)
         val scannedNodeHashes = mutableSetOf<Int>()
         val foundOfferPackages = mutableSetOf<String>()
         val visiblePackages = mutableSetOf<String>()
+        var anyMonitoredVisible = false
 
-        // 1) Varre janelas visíveis do topo para baixo (overlays / bottom-sheets / Radar ficam por último na lista)
+        // Varre TODAS as janelas da tela dividida do tablet de forma independente (99, Uber, InDrive),
+        // dando prioridade à janela que disparou o evento para o pop-up subir no primeiro segundo.
         val windowList = try { windows } catch (_: Exception) { emptyList() }
-        for (window in windowList.asReversed()) {
+        val orderedWindows = if (priorityPkg != null && windowList.size > 1) {
+            windowList.asReversed().sortedBy { w ->
+                val p = try { w.root?.packageName?.toString() } catch (_: Exception) { null }
+                if (isSameMonitoredApp(p, priorityPkg)) 0 else 1
+            }
+        } else {
+            windowList.asReversed()
+        }
+
+        for (window in orderedWindows) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
             val pkg = try { root.packageName?.toString() } catch (_: Exception) { null } ?: continue
-            visiblePackages.add(pkg)
-            if (!isPackageEnabledForReading(pkg, settings) || pkg in foundOfferPackages) continue
+            if (isMonitoredPackage(pkg)) {
+                anyMonitoredVisible = true
+            }
+            val appKey = appSlotKey(pkg)
+            visiblePackages.add(appKey)
+            if (!isPackageEnabledForReading(pkg, settings) || appKey in foundOfferPackages) continue
 
             val bounds = Rect()
-            window.getBoundsInScreen(bounds)
+            try {
+                window.getBoundsInScreen(bounds)
+            } catch (_: Exception) {
+            }
             processRootNode(pkg, root, bounds, settings, scannedNodeHashes, foundOfferPackages)
         }
 
-        // 2) Garante leitura também via rootInActiveWindow caso alguma janela não esteja em windows
+        // Garante leitura também via rootInActiveWindow caso alguma janela não esteja em windows
         val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = try { activeRoot?.packageName?.toString() } catch (_: Exception) { null }
         if (activePkg != null) {
-            visiblePackages.add(activePkg)
+            if (isMonitoredPackage(activePkg)) {
+                anyMonitoredVisible = true
+            }
+            val activeKey = appSlotKey(activePkg)
+            visiblePackages.add(activeKey)
+            if (activeRoot != null &&
+                activeKey !in foundOfferPackages &&
+                isPackageEnabledForReading(activePkg, settings)
+            ) {
+                val bounds = Rect()
+                try {
+                    activeRoot.getBoundsInScreen(bounds)
+                } catch (_: Exception) {
+                }
+                processRootNode(activePkg, activeRoot, bounds, settings, scannedNodeHashes, foundOfferPackages)
+            }
         }
-        if (activeRoot != null && activePkg != null && activePkg !in foundOfferPackages && isPackageEnabledForReading(activePkg, settings)) {
-            val bounds = Rect()
-            activeRoot.getBoundsInScreen(bounds)
-            processRootNode(activePkg, activeRoot, bounds, settings, scannedNodeHashes, foundOfferPackages)
+
+        hasVisibleMonitoredInLastScan = anyMonitoredVisible
+        if (anyMonitoredVisible || (::overlayManager.isInitialized && overlayManager.hasActiveOverlays())) {
+            ensureForegroundWatchdog()
         }
 
         reconcileActiveOverlays(
@@ -1128,8 +1255,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private fun scheduleBurstFollowUp() {
         handler.removeCallbacks(burstScanFast)
         handler.removeCallbacks(burstScanFollow)
-        handler.postDelayed(burstScanFast, 90L)
-        handler.postDelayed(burstScanFollow, 260L)
+        handler.postDelayed(burstScanFast, 180L)
+        handler.postDelayed(burstScanFollow, 480L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -1137,13 +1264,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (event == null) return
 
         val eventType = event.eventType
-        // TYPE_WINDOWS_CHANGED geralmente chega com packageName == null;
-        // scanAllMonitoredWindows lê EXCLUSIVAMENTE janelas de Uber, 99 e InDrive.
+        // Tudo abaixo roda em < 0.1ms na thread principal; leitura pesada vai para scanExecutor!
         if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            if (hasAnyVisibleMonitoredWindow()) {
-                ensureForegroundWatchdog()
-            }
-            scanAllMonitoredWindows(force = true)
+            ensureForegroundWatchdog()
+            scheduleBackgroundScan(priorityPkg = null, force = true)
             scheduleBurstFollowUp()
             return
         }
@@ -1161,83 +1285,27 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        val nowMono = SystemClock.elapsedRealtime()
         val settings = getSettingsFast(forceRefresh = isWindowChange)
-        val isEventEnabledForRead = isPackageEnabledForReading(eventPkg, settings)
-        if (!isEventEnabledForRead) {
+        val appKey = appSlotKey(eventPkg)
+        if (!isPackageEnabledForReading(eventPkg, settings)) {
             lastSeenAppPackage = eventPkg
             val appName = DriverSettings.appNameFromPackage(eventPkg)
-            lastScanStatus = "$appName detectado, mas leitura está DESMARCADA na aba Ganhos"
+            perAppDiagStatus[appName] = "$appName: DESMARCADO na aba Ganhos"
+            updateCombinedDiagStatus()
             if (!isWindowChange) return
         }
 
-        // Throttle ultracurto (35ms) apenas em rajadas contínuas (nunca atrasa o 1º evento nem troca de janela)
+        val nowMono = SystemClock.elapsedRealtime()
+        val isOverlayOpenForEvent = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
+        val minIntervalMs = if (isOverlayOpenForEvent) 320L else 100L
         if (!isWindowChange) {
-            val lastPkgScan = lastScanByPackageMs[eventPkg] ?: 0L
-            if ((nowMono - lastPkgScan) < 35L) return
-            lastScanByPackageMs[eventPkg] = nowMono
-        } else {
-            lastScanByPackageMs[eventPkg] = nowMono
+            val lastPkgScan = lastScanByPackageMs[appKey] ?: 0L
+            if ((nowMono - lastPkgScan) < minIntervalMs) return
         }
+        lastScanByPackageMs[appKey] = nowMono
 
-        val scannedNodeHashes = mutableSetOf<Int>()
-        val foundOfferPackages = mutableSetOf<String>()
-        val visiblePackages = mutableSetOf<String>()
-
-        // 1) Prioriza as janelas do próprio app que disparou o evento (pop-up instantâneo na Uber/99!) e em seguida lê as demais janelas da tela dividida
-        val windowList = try { windows } catch (_: Exception) { emptyList() }
-        val orderedWindows = windowList.asReversed().sortedBy { w ->
-            val p = try { w.root?.packageName?.toString() } catch (_: Exception) { null }
-            if (isSameMonitoredApp(p, eventPkg)) 0 else 1
-        }
-        for (window in orderedWindows) {
-            val root = try { window.root } catch (_: Exception) { null } ?: continue
-            val pkg = try { root.packageName?.toString() } catch (_: Exception) { null } ?: continue
-            visiblePackages.add(pkg)
-            if (!isPackageEnabledForReading(pkg, settings) || pkg in foundOfferPackages) continue
-
-            val bounds = Rect()
-            window.getBoundsInScreen(bounds)
-            processRootNode(pkg, root, bounds, settings, scannedNodeHashes, foundOfferPackages)
-        }
-
-        // 2) Escaneia também a janela ativa completa (caso o sistema não a inclua em windows)
-        val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
-        val activePkg = try { activeRoot?.packageName?.toString() } catch (_: Exception) { null }
-        if (activePkg != null) {
-            visiblePackages.add(activePkg)
-        }
-        if (activeRoot != null && activePkg != null && activePkg !in foundOfferPackages && isPackageEnabledForReading(activePkg, settings)) {
-            val bounds = Rect()
-            activeRoot.getBoundsInScreen(bounds)
-            processRootNode(activePkg, activeRoot, bounds, settings, scannedNodeHashes, foundOfferPackages)
-        }
-
-        // 3) Fallback final: sobe até a raiz real do nó do evento
-        if (isEventEnabledForRead && eventPkg !in foundOfferPackages) {
-            val src = try { event.source } catch (_: Exception) { null }
-            if (src != null) {
-                var rootNode: AccessibilityNodeInfo = src
-                var steps = 0
-                while (steps < 120) {
-                    val parent = try { rootNode.parent } catch (_: Exception) { null } ?: break
-                    rootNode = parent
-                    steps++
-                }
-                val bounds = Rect()
-                rootNode.getBoundsInScreen(bounds)
-                processRootNode(eventPkg, rootNode, bounds, settings, scannedNodeHashes, foundOfferPackages)
-            }
-        }
-
-        reconcileActiveOverlays(
-            visiblePackages = visiblePackages,
-            foundOfferPackages = foundOfferPackages,
-            nowMono = nowMono,
-            hasWindowSnapshot = windowList.isNotEmpty() || activeRoot != null
-        )
-
-        if (isWindowChange && isEventEnabledForRead) {
+        scheduleBackgroundScan(priorityPkg = eventPkg, force = isWindowChange)
+        if (isWindowChange) {
             scheduleBurstFollowUp()
         }
     }
@@ -1282,8 +1350,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         isServiceRunning = false
         foregroundWatchActive = false
+        rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)
-        dismissRunnables.clear()
+        synchronized(dismissLock) {
+            dismissRunnables.clear()
+        }
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
@@ -1298,8 +1369,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         isServiceRunning = false
         foregroundWatchActive = false
+        rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)
-        dismissRunnables.clear()
+        synchronized(dismissLock) {
+            dismissRunnables.clear()
+        }
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
@@ -1315,15 +1389,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         isServiceRunning = false
         foregroundWatchActive = false
+        rescanRequested.set(false)
         currentService = null
         floatingClicker?.hide()
         floatingClicker = null
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
-        dismissRunnables.clear()
+        synchronized(dismissLock) {
+            dismissRunnables.clear()
+        }
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
+        scanExecutor.shutdownNow()
         ioExecutor.shutdownNow()
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()

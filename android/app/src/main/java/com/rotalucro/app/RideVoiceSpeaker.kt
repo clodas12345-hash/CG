@@ -2,6 +2,8 @@ package com.rotalucro.app
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -9,9 +11,13 @@ import kotlin.math.roundToInt
 class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = TextToSpeech(appContext, this)
+    @Volatile
     private var isReady = false
+    @Volatile
     private var initFailed = false
+    @Volatile
     private var pendingText: String? = null
 
     override fun onInit(status: Int) {
@@ -40,7 +46,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    @Volatile
     private var lastSpokenMessage: String? = null
+    @Volatile
     private var lastSpokenTimeMs: Long = 0L
 
     fun speakRideVerdict(fareBRL: Double, verdict: RideVerdict, appName: String = "") {
@@ -66,6 +74,10 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun speakRaw(message: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { speakRaw(message, queueMode) }
+            return
+        }
         if (!isReady || tts == null) {
             pendingText = message
             if (initFailed || tts == null) {
@@ -102,13 +114,20 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun shutdown() {
-        pendingText = null
-        isReady = false
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (_: Exception) {
+        val task = Runnable {
+            pendingText = null
+            isReady = false
+            try {
+                tts?.stop()
+                tts?.shutdown()
+            } catch (_: Exception) {
+            }
+            tts = null
         }
-        tts = null
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            mainHandler.post(task)
+        }
     }
 }
