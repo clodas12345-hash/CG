@@ -263,7 +263,15 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         lastSettingsLoadMs = SystemClock.elapsedRealtime()
         serviceInfo = serviceInfo.apply {
             notificationTimeout = 0
-            packageNames = null
+            packageNames = arrayOf(
+                DriverSettings.PACKAGE_UBER,
+                DriverSettings.PACKAGE_99,
+                DriverSettings.PACKAGE_99_LEGACY,
+                DriverSettings.PACKAGE_99_DIDI,
+                "com.taxis99",
+                "com.didi.global.driver",
+                DriverSettings.PACKAGE_INDRIVE
+            )
             flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
                 AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
