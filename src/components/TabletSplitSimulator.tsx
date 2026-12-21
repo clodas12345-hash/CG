@@ -11,9 +11,9 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import type {
   AutomationConfig,
-  RideApp,
   RideCalculation,
   RideOffer,
+  SplitApp,
   SplitZoneId,
 } from '../types/ride';
 import { formatBRL } from '../utils/rideCalculator';
@@ -24,7 +24,7 @@ interface TabletSplitSimulatorProps {
   splitOffers: Record<SplitZoneId, RideOffer | null>;
   splitCalcs: Record<SplitZoneId, RideCalculation | null>;
   automation: AutomationConfig;
-  onChangeZoneApp: (zoneId: SplitZoneId, app: Exclude<RideApp, 'Outro'>) => void;
+  onChangeZoneApp: (zoneId: SplitZoneId, app: SplitApp) => void;
   onSelectClickerZone: (zoneId: SplitZoneId) => void;
   onUpdateTapPoint: (xPercent: number, yPercent: number) => void;
   onToggleAutomation: () => void;
@@ -45,7 +45,7 @@ const ZONE_LABELS: Record<SplitZoneId, string> = {
 };
 
 const APP_STYLES: Record<
-  Exclude<RideApp, 'Outro'>,
+  SplitApp,
   { topBar: string; cta: string; title: string }
 > = {
   Uber: {
@@ -62,6 +62,16 @@ const APP_STYLES: Record<
     topBar: 'bg-lime-400 text-neutral-950',
     cta: 'bg-lime-400 hover:bg-lime-300 text-neutral-950',
     title: 'InDrive',
+  },
+  Waze: {
+    topBar: 'bg-cyan-600 text-white',
+    cta: 'bg-cyan-600 hover:bg-cyan-500 text-white',
+    title: 'Waze Navegação',
+  },
+  Outro: {
+    topBar: 'bg-slate-800 text-white',
+    cta: 'bg-slate-700 hover:bg-slate-600 text-white',
+    title: 'Outro App',
   },
 };
 
@@ -235,14 +245,15 @@ export function TabletSplitSimulator({
                       onChange={(e) =>
                         onChangeZoneApp(
                           zoneId,
-                          e.target.value as Exclude<RideApp, 'Outro'>
+                          e.target.value as SplitApp
                         )
                       }
                       aria-label={`Aplicativo da ${ZONE_LABELS[zoneId]}`}
                       className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-white"
                     >
-                      <option value="Uber">Uber</option>
                       <option value="99">99</option>
+                      <option value="Waze">Waze</option>
+                      <option value="Uber">Uber</option>
                       <option value="InDrive">InDrive</option>
                     </select>
                   </div>

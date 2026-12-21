@@ -127,7 +127,10 @@ object RideParser {
         "voce esta conectado",
         "procurando viagens",
         "radar de viagens",
-        "meu painel"
+        "meu painel",
+        "99 abastece",
+        "99abastece",
+        "desconto em combust"
     )
 
     private val NOISE_CONTAINS = listOf(
@@ -468,7 +471,8 @@ object RideParser {
     }
 
     private fun is99OfferText(joinedLower: String): Boolean {
-        if (joinedLower.contains("solicitações") ||
+        if (joinedLower.contains("negocia") ||
+            joinedLower.contains("solicitações") ||
             joinedLower.contains("solicitacoes") ||
             joinedLower.contains("escolha uma") ||
             joinedLower.contains("isso é tudo por enquanto") ||
@@ -1010,6 +1014,7 @@ object RideParser {
         val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
         if (is99) {
             return when {
+                joined.contains("negocia") || joined.contains("99negocia") -> "Negocia"
                 joined.contains("electric-pro") ||
                     joined.contains("electric pro") ||
                     joined.contains("eletric pro") ||

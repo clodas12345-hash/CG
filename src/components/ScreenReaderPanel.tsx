@@ -195,7 +195,7 @@ export function ScreenReaderPanel({
               zoneId: zId,
               offer,
               calc,
-              hasRideOffer: Boolean(found.hasRideOffer && offer.fareBRL > 0),
+              hasRideOffer: Boolean(found.hasRideOffer && found.app !== 'Waze' && offer.fareBRL > 0),
               note: found.confidenceNote,
             };
           });
@@ -220,12 +220,12 @@ export function ScreenReaderPanel({
           setSingleResult({
             offer,
             calc,
-            hasRideOffer: Boolean(parsed.hasRideOffer && offer.fareBRL > 0),
+            hasRideOffer: Boolean(parsed.hasRideOffer && parsed.app !== 'Waze' && offer.fareBRL > 0),
             note: parsed.confidenceNote,
           });
           setTabletResults(null);
 
-          if (parsed.hasRideOffer && offer.fareBRL > 0) {
+          if (parsed.hasRideOffer && parsed.app !== 'Waze' && offer.fareBRL > 0) {
             onRideDetected(offer, calc);
             if (source === 'ai_live_capture') {
               setCapturePausedSec(pauseOnRideSec);

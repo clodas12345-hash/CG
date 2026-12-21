@@ -1298,7 +1298,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Duração do clique (s)"
+                                    android:text="Duração do clique (segundos)"
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
 
@@ -1311,9 +1311,17 @@
                                     android:fontFamily="monospace"
                                     android:inputType="number"
                                     android:paddingHorizontal="10dp"
-                                    android:text="60"
+                                    android:text="1"
                                     android:textColor="#FFFFFF"
                                     android:textSize="13sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="Tempo segurando a tela"
+                                    android:textColor="#64748B"
+                                    android:textSize="10sp" />
                             </LinearLayout>
 
                             <LinearLayout
@@ -1326,7 +1334,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Duração do arraste (s)"
+                                    android:text="Duração do arraste (segundos)"
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
 
@@ -1339,9 +1347,17 @@
                                     android:fontFamily="monospace"
                                     android:inputType="number"
                                     android:paddingHorizontal="10dp"
-                                    android:text="450"
+                                    android:text="1"
                                     android:textColor="#FFFFFF"
                                     android:textSize="13sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="Velocidade ao deslizar"
+                                    android:textColor="#64748B"
+                                    android:textSize="10sp" />
                             </LinearLayout>
                         </LinearLayout>
 
@@ -1361,7 +1377,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Atraso antes do passo (s)"
+                                    android:text="Atraso antes do passo (segundos)"
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
 
@@ -1374,9 +1390,17 @@
                                     android:fontFamily="monospace"
                                     android:inputType="number"
                                     android:paddingHorizontal="10dp"
-                                    android:text="300"
+                                    android:text="1"
                                     android:textColor="#FFFFFF"
                                     android:textSize="13sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="Espera antes do próximo alvo"
+                                    android:textColor="#64748B"
+                                    android:textSize="10sp" />
                             </LinearLayout>
 
                             <LinearLayout
@@ -1389,7 +1413,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Espera entre ciclos (s)"
+                                    android:text="Espera entre ciclos (segundos)"
                                     android:textColor="#94A3B8"
                                     android:textSize="11sp" />
 
@@ -1402,9 +1426,17 @@
                                     android:fontFamily="monospace"
                                     android:inputType="number"
                                     android:paddingHorizontal="10dp"
-                                    android:text="2000"
+                                    android:text="2"
                                     android:textColor="#FFFFFF"
                                     android:textSize="13sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="Descanso para recomeçar"
+                                    android:textColor="#64748B"
+                                    android:textSize="10sp" />
                             </LinearLayout>
                         </LinearLayout>
 
@@ -1492,7 +1524,7 @@
                         android:background="@drawable/bg_dark_card_inner"
                         android:lineSpacingExtra="4dp"
                         android:padding="12dp"
-                        android:text="▶  Play / Pausar — inicia ou pausa a sequência automática.\n◎  Gravar — toca ou arrasta na tela para criar um alvo na posição exata.\n+  Adicionar Clique — cria um círculo verde numerado (1, 2, 3...) arrastável.\n⤢  Adicionar Arraste — cria a faixa verde (1 → 1) para deslizar a tela.\n−  Remover — apaga o último alvo adicionado.\n💾  Salvar — grava todas as posições e tempos no aparelho.\n⚙  Configurações — abre esta tela de parâmetros (ms e ciclos).\n👁  Olho — esconde ou mostra os alvos verdes sem parar o auto clique.\n✕  Fechar — para a execução e fecha a barra flutuante.\n⌃  Recolher — minimiza a barra para sobrar mais espaço na tela."
+                        android:text="▶  Play / Pausar — inicia ou pausa a sequência automática.\n◎  Gravar — toca ou arrasta na tela para criar um alvo na posição exata.\n+  Adicionar Clique — cria um círculo verde numerado (1, 2, 3...) arrastável.\n⤢  Adicionar Arraste — cria a faixa verde (1 → 1) para deslizar a tela.\n−  Remover — apaga o último alvo adicionado.\n💾  Salvar — grava todas as posições e tempos no aparelho.\n⚙  Configurações — abre esta tela de parâmetros (segundos e ciclos).\n👁  Olho — esconde ou mostra os alvos verdes sem parar o auto clique.\n✕  Fechar — para a execução e fecha a barra flutuante.\n⌃  Recolher — minimiza a barra para sobrar mais espaço na tela."
                         android:textColor="#CBD5E1"
                         android:textSize="11.5sp" />
                 </LinearLayout>

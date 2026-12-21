@@ -43,23 +43,29 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     private var lastSpokenMessage: String? = null
     private var lastSpokenTimeMs: Long = 0L
 
-    fun speakRideVerdict(fareBRL: Double, verdict: RideVerdict) {
+    fun speakRideVerdict(fareBRL: Double, verdict: RideVerdict, appName: String = "") {
         val valueSpeech = formatFareForSpeech(fareBRL)
+        val prefix = if (appName.isNotBlank()) "$appName: " else ""
         val message = when (verdict) {
-            RideVerdict.GREEN -> "Aceitar corrida no valor de $valueSpeech"
-            RideVerdict.YELLOW -> "Analisar corrida no valor de $valueSpeech"
-            RideVerdict.RED -> "Recusar corrida no valor de $valueSpeech"
+            RideVerdict.GREEN -> "${prefix}Aceitar corrida no valor de $valueSpeech"
+            RideVerdict.YELLOW -> "${prefix}Analisar corrida no valor de $valueSpeech"
+            RideVerdict.RED -> "${prefix}Recusar corrida no valor de $valueSpeech"
         }
         val now = System.currentTimeMillis()
         if (message == lastSpokenMessage && (now - lastSpokenTimeMs) < 12_000L) {
             return
         }
+        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 4_500L) {
+            TextToSpeech.QUEUE_ADD
+        } else {
+            TextToSpeech.QUEUE_FLUSH
+        }
         lastSpokenMessage = message
         lastSpokenTimeMs = now
-        speakRaw(message)
+        speakRaw(message, queueMode)
     }
 
-    private fun speakRaw(message: String) {
+    private fun speakRaw(message: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
         if (!isReady || tts == null) {
             pendingText = message
             if (initFailed || tts == null) {
@@ -77,7 +83,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             return
         }
         try {
-            tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "ride_${System.currentTimeMillis()}")
+            tts?.speak(message, queueMode, null, "ride_${System.currentTimeMillis()}")
         } catch (_: Exception) {
         }
     }

@@ -397,14 +397,14 @@ export function AutomationSettingsPanel({
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Duração do clique (s)
+              <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Duração do clique (segundos)
               </label>
               <input
                 type="number"
                 min={1}
                 max={5}
-                value={Math.round((automation.tapDurationMs ?? 60) / 1000) || 1}
+                value={Math.max(1, Math.round((automation.tapDurationMs ?? 1000) / 1000))}
                 onChange={(e) =>
                   onChangeAutomation({
                     ...automation,
@@ -413,17 +413,20 @@ export function AutomationSettingsPanel({
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
               />
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-tight">
+                Tempo que o dedo virtual pressiona a tela antes de soltar (toque normal = 1s).
+              </p>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Duração do arraste (s)
+              <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Duração do arraste (segundos)
               </label>
               <input
                 type="number"
                 min={1}
                 max={10}
-                value={Math.round((automation.swipeDurationMs ?? 450) / 1000) || 1}
+                value={Math.max(1, Math.round((automation.swipeDurationMs ?? 1000) / 1000))}
                 onChange={(e) =>
                   onChangeAutomation({
                     ...automation,
@@ -432,17 +435,20 @@ export function AutomationSettingsPanel({
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
               />
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-tight">
+                Tempo de deslizar a tela da origem ao destino (1s = suave; maior = mais lento).
+              </p>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Atraso antes do passo (s)
+              <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Atraso antes do passo (segundos)
               </label>
               <input
                 type="number"
                 min={1}
                 max={30}
-                value={Math.round((automation.stepDelayMs ?? 300) / 1000) || 1}
+                value={Math.max(1, Math.round((automation.stepDelayMs ?? 1000) / 1000))}
                 onChange={(e) =>
                   onChangeAutomation({
                     ...automation,
@@ -451,17 +457,20 @@ export function AutomationSettingsPanel({
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
               />
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-tight">
+                Tempo de espera antes de ir para o próximo alvo da lista (dá tempo do app abrir/carregar).
+              </p>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Espera entre ciclos (s)
+              <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Espera entre ciclos (segundos)
               </label>
               <input
                 type="number"
                 min={1}
                 max={60}
-                value={Math.round((automation.loopDelayMs ?? 2000) / 1000) || 2}
+                value={Math.max(1, Math.round((automation.loopDelayMs ?? 2000) / 1000))}
                 onChange={(e) =>
                   onChangeAutomation({
                     ...automation,
@@ -470,6 +479,9 @@ export function AutomationSettingsPanel({
                 }
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
               />
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-tight">
+                Descanso ao terminar todos os passos antes de reiniciar o primeiro alvo.
+              </p>
             </div>
           </div>
 

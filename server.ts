@@ -22,13 +22,13 @@ const SINGLE_RIDE_PROPERTIES = {
   },
   app: {
     type: "string",
-    enum: ["Uber", "99", "InDrive", "Outro"],
-    description: "Identified ride-hailing app.",
+    enum: ["Uber", "99", "InDrive", "Waze", "Outro"],
+    description: "Identified ride-hailing or navigation app.",
   },
   category: {
     type: "string",
     description:
-      "Ride category normalized strictly to one of: 'Pop', 'Pop Express', 'Plus', '99 Eletric Pro' (for 99); 'Uber X', 'Priority', 'Comfort', 'Black', 'Green', 'Exclusivo' (for Uber); or visible InDrive category.",
+      "Ride category normalized strictly to one of: 'Pop', 'Pop Express', 'Plus', 'Negocia', '99 Eletric Pro' (for 99); 'Uber X', 'Priority', 'Comfort', 'Black', 'Green', 'Exclusivo' (for Uber); 'Navegação' (for Waze); or visible InDrive category.",
   },
   fareBRL: {
     type: "number",
@@ -140,6 +140,11 @@ const TABLET_SPLIT_SCHEMA = {
 
 const REAL_APP_TRAINING_RULES =
   "REGRAS DE LEITURA TREINADAS EM TELAS REAIS DO BRASIL:\n" +
+  "0) TELA DIVIDIDA EM 3 PARTES NO TABLET (Esquerda='left': 99 Motorista | Centro='center': Waze Navegação | Direita='right': Uber Driver):\n" +
+  "   - RECONHECIMENTO SIMULTÂNEO: avalie TODAS as 3 janelas ao mesmo tempo. Se houver oferta na 99 E na Uber simultaneamente, marque hasRideOffer=true em AMBAS com seus respectivos dados independentes.\n" +
+  "   - WAZE NO CENTRO: janela de navegação GPS (app='Waze', category='Navegação') -> SEMPRE hasRideOffer=false, fareBRL=0.\n" +
+  "   - GANHOS DO DIA E MAPA OCIOSO (DESCONSIDERAR SEMPRE — NÃO É CORRIDA!): pílulas de saldo/ganhos acumulados no topo (ex: 'R$167,46 ▾' na 99, 'R$ 349,29 ▾ Hoje' na Uber), bolhas de preço dinâmico no mapa (ex: '+R$ 11,25', '+R$ 7,50', 'R$ 12,50'), e banners/anúncios (ex: '99 Abastece') NUNCA são ofertas de corrida (hasRideOffer=false, fareBRL=0).\n" +
+  "   - 99 NEGOCIA (cartão escuro 'Negocia · Pgto. no app', botão 'Aceitar por R$21,01' ou contra-proposta): reconhecer como app='99', category='Negocia', fareBRL=valor principal da corrida, dynamicBoost=ex:'⚡1,3x', appDisplayedPerKm=ex:'R$1,80/km'.\n" +
   "1) UBER DRIVER (cartão claro com selos/badges no topo ex: 'UberX', 'UberX' + 'Exclusivo', 'Priority' + 'Exclusivo', 'Comfort', 'Black', botão azul 'Aceitar' ou botão escuro 'Tenho interesse' / 'Confirmar'):\n" +
   "   - Valor da corrida (fareBRL): número GRANDE em destaque no topo (ex: 'R$ 7,07' -> 7.07; 'R$ 18,08' -> 18.08; 'R$ 20,07' -> 20.07; 'R$ 67,08' -> 67.08; 'R$ 120,36' -> 120.36; 'R$ 137,07' -> 137.07).\n" +
   "   - PEGADINHAS UBER (NUNCA usar como fareBRL): 'Est. de R$1,79/km', 'Est. de R$1,68/km', 'Est. de R$3,54/km', 'Est. de R$1,63/km', 'Est. de R$4,05/km' vão em appDisplayedPerKm; '+R$ 1,45 incluída para retirada', '+R$ 2,75 incluído', '+R$ 30,00 incluído' ou '+R$ 12,00 incluído' vão em dynamicBoost (já estão INCLUÍDOS no fareBRL, não somar novamente!).\n" +
@@ -165,7 +170,7 @@ const REAL_APP_TRAINING_RULES =
   "   - Passageiro: '4,83 • 27 corridas • Cartão verif.' -> passengerRating='4.83', passengerTrips='27 corridas', paymentBadge='Cartão verif.'; '4,58 · +999 corridas · Perfil Premium' -> passengerRating='4.58', passengerTrips='+999 corridas', paymentBadge='Perfil Premium'.\n" +
   "   - Paradas intermediárias: '1 parada(s)' -> stopsCount=1.\n" +
   "   - Embarque/Destino: formato '(5 min 835 m) Sushi Amador Bueno, Avenida Amador Bueno da Veiga, 2652 - Penha de França' -> pickupTimeMin=5, pickupDistanceKm=0.835; '(6 min 1,9 km) Rua Cel. João Rodrigues Bio, 144, Vila Costa Melo' -> tripTimeMin=6, tripDistanceKm=1.9; '(8 min 1,9 km) Rua...' e '(13 min 2,7 km) Alameda...'. Ignore rodapé 'Isso é tudo por enquanto', filtro 'Valor ▾' / 'Km até o embarque' e o ícone de mapa.\n" +
-  "   - Categorias 99 (normalize EXATAMENTE para): 'Pop', 'Pop Express', 'Plus', '99 Eletric Pro' (ex: 'electric-Pro' / 'Eletric Pro' -> '99 Eletric Pro'; '99Pop' -> 'Pop'; 'Plus' + 'Prioritário' -> 'Plus').\n" +
+  "   - Categorias 99 (normalize EXATAMENTE para): 'Pop', 'Pop Express', 'Plus', 'Negocia', '99 Eletric Pro' (ex: 'electric-Pro' / 'Eletric Pro' -> '99 Eletric Pro'; '99Pop' -> 'Pop'; 'Plus' + 'Prioritário' -> 'Plus'; 'Negocia' / '99Negocia' -> 'Negocia').\n" +
   "   - Categorias Uber (normalize EXATAMENTE para): 'Uber X', 'Priority', 'Comfort', 'Black', 'Green' (ex: 'UberX' -> 'Uber X'; 'Priority' + 'Exclusivo' -> 'Priority').\n" +
   "4) BOLHAS, PÍLULAS E SOBREPOSIÇÕES FLUTUANTES (IGNORAR SEMPRE):\n" +
   "   - Pílula vertical escura do Click Certo no canto direito (com ícone amarelo de pausa '⏸' e setinha '⌄'), bolha preta flutuante 'Uber →', pílula cinza '»', mira azul com número '1', ícones da barra de status (ex: '210 m', '10 m', '99', bateria, relógio) são sobreposições de outros apps/sistema. NUNCA classifique uma tela da 99 como 'Uber' por causa de bolha flutuante!\n" +
@@ -205,23 +210,23 @@ async function startServer() {
       const isTabletSplit = splitMode === "tablet_3";
 
       const systemInstruction = isTabletSplit
-        ? "Você é um leitor OCR especializado em tablets Android com TELA DIVIDIDA EM 3 PARTES (Esquerda = 'left', Centro = 'center', Direita = 'right') executando aplicativos de transporte no Brasil (Uber Driver, 99 Motorista e InDrive). " +
-          "Analise cada uma das 3 divisões da tela de forma totalmente independente. Para cada região ('left', 'center', 'right'), identifique qual app está aberto, se há uma oferta/cartão de corrida ativa (hasRideOffer=true) e extraia todos os dados estruturados. " +
-          "Se uma das 3 janelas estiver ociosa sem chamada de corrida, marque hasRideOffer=false apenas nessa janela.\n\n" +
+        ? "Você é um leitor OCR especializado em tablets Android com TELA DIVIDIDA EM 3 PARTES (Esquerda = 'left' geralmente 99 Motorista, Centro = 'center' geralmente Waze, Direita = 'right' geralmente Uber Driver). " +
+          "Analise SIMULTANEAMENTE cada uma das 3 divisões da tela de forma totalmente independente. Se houver oferta na 99 e na Uber ao mesmo tempo, retorne hasRideOffer=true em ambas. " +
+          "A janela do Waze ou mapas sem chamada de corrida (mesmo exibindo ganhos do dia no topo ou bolhas de dinâmica) deve SEMPRE retornar hasRideOffer=false e fareBRL=0.\n\n" +
           REAL_APP_TRAINING_RULES
         : "Você é um leitor OCR especializado em telas de aplicativos de transporte no Brasil (Uber Driver, 99 Motorista e InDrive). " +
           "Analise a captura de tela com precisão máxima. Se houver um cartão de oferta/chamada de corrida (ou lista '< Solicitações' da 99 — neste caso, leia SEMPRE o 1º cartão do topo da tela), defina hasRideOffer=true e extraia todos os valores em Reais (R$), quilômetros (km) e minutos (min). " +
-          "Se a tela estiver apenas buscando corridas / mapa ocioso sem oferta, defina hasRideOffer=false.\n\n" +
+          "Se a tela estiver apenas buscando corridas / mapa ocioso / ganhos do dia / Waze sem oferta, defina hasRideOffer=false.\n\n" +
           REAL_APP_TRAINING_RULES;
 
       const zoneHint =
         isTabletSplit && zoneApps
-          ? ` Dica de configuração do tablet: Esquerda=${zoneApps.left ?? "Uber"}, Centro=${zoneApps.center ?? "99"}, Direita=${zoneApps.right ?? "InDrive"}.`
+          ? ` Dica de configuração do tablet: Esquerda=${zoneApps.left ?? "99"}, Centro=${zoneApps.center ?? "Waze"}, Direita=${zoneApps.right ?? "Uber"}.`
           : "";
 
       const promptText = isTabletSplit
-        ? `Analise as 3 partes da tela dividida do tablet (left, center, right) seguindo as regras reais da Uber, 99 e InDrive (na lista Solicitações da 99, leia sempre a 1ª corrida do topo) e retorne os dados independentes de cada janela para cálculo de R$/km e R$/hora.${zoneHint}`
-        : "Extraia com precisão os dados da chamada de corrida (Uber, 99 ou InDrive) visível nesta foto/print para cálculo de R$/km, R$/hora e lucro líquido. Na tela '< Solicitações' / 'Escolha uma' da 99, reconheça sempre como app='99' e leia SEMPRE o 1º cartão do topo da tela. Atenção a metros (ex: '843 m' = 0.843 km, '835 m' = 0.835 km), durações com horas ('1 h e 3 min' = 63 min), bônus 'incluído', 'Tarifa base dinâmica incl.', 'R$/km' e bolhas flutuantes. Retorne apenas o JSON estruturado.";
+        ? `Analise simultaneamente as 3 partes da tela dividida do tablet (left, center, right) seguindo as regras reais da 99 (incluindo Negocia e Solicitações), Waze e Uber (ignorando ganhos do dia no topo, bolhas de dinâmica no mapa e anúncios como 99 Abastece). Retorne os dados independentes de cada janela para cálculo de R$/km e R$/hora.${zoneHint}`
+        : "Extraia com precisão os dados da chamada de corrida (Uber, 99 ou InDrive) visível nesta foto/print para cálculo de R$/km, R$/hora e lucro líquido. Na tela '< Solicitações' / 'Escolha uma' da 99, reconheça sempre como app='99' e leia SEMPRE o 1º cartão do topo da tela. Ignore ganhos do dia, bolhas de dinâmica do mapa e anúncios. Atenção a metros (ex: '843 m' = 0.843 km, '835 m' = 0.835 km), durações com horas ('1 h e 3 min' = 63 min), bônus 'incluído', 'Tarifa base dinâmica incl.', 'R$/km' e bolhas flutuantes. Retorne apenas o JSON estruturado.";
 
       const interaction = await ai.interactions.create({
         model: "gemini-4-hydrogen",

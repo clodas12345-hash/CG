@@ -99,6 +99,16 @@ export function DriverPhoneSimulator({
       cta: 'bg-lime-400 hover:bg-lime-300 text-neutral-950',
       label: 'InDrive',
     },
+    Waze: {
+      topBar: 'bg-cyan-600 text-white',
+      cta: 'bg-cyan-600 hover:bg-cyan-500 text-white',
+      label: 'Waze Navegação',
+    },
+    Outro: {
+      topBar: 'bg-slate-800 text-white',
+      cta: 'bg-slate-700 hover:bg-slate-600 text-white',
+      label: 'Outro App',
+    },
   }[activeOffer && activeOffer.app !== 'Outro' ? activeOffer.app : selectedApp];
 
   return (

@@ -80,9 +80,9 @@ data class DriverSettings(
     val readInDriveEnabled: Boolean = true,
     val evaluateOn: String = "gross", // "gross" | "net"
     val clickerSteps: List<ClickerStep> = defaultClickerSteps(),
-    val clickerTapDurationMs: Long = 60L,
-    val clickerSwipeDurationMs: Long = 450L,
-    val clickerStepDelayMs: Long = 300L,
+    val clickerTapDurationMs: Long = 1000L,
+    val clickerSwipeDurationMs: Long = 1000L,
+    val clickerStepDelayMs: Long = 1000L,
     val clickerLoopDelayMs: Long = 2000L,
     val clickerStopMode: String = "infinite", // "infinite" | "cycles"
     val clickerMaxCycles: Int = 50,
@@ -363,10 +363,10 @@ object RideStorage {
                     if (it == "net") "net" else "gross"
                 },
                 clickerSteps = parseClickerSteps(json.optJSONArray("clickerSteps")),
-                clickerTapDurationMs = json.optLong("clickerTapDurationMs", 60L).coerceIn(20L, 1000L),
-                clickerSwipeDurationMs = json.optLong("clickerSwipeDurationMs", 450L).coerceIn(100L, 3000L),
-                clickerStepDelayMs = json.optLong("clickerStepDelayMs", 300L).coerceIn(50L, 10_000L),
-                clickerLoopDelayMs = json.optLong("clickerLoopDelayMs", 2000L).coerceIn(200L, 30_000L),
+                clickerTapDurationMs = json.optLong("clickerTapDurationMs", 1000L).let { if (it < 1000L) 1000L else it }.coerceIn(1000L, 10_000L),
+                clickerSwipeDurationMs = json.optLong("clickerSwipeDurationMs", 1000L).let { if (it < 1000L) 1000L else it }.coerceIn(1000L, 10_000L),
+                clickerStepDelayMs = json.optLong("clickerStepDelayMs", 1000L).let { if (it < 1000L) 1000L else it }.coerceIn(1000L, 30_000L),
+                clickerLoopDelayMs = json.optLong("clickerLoopDelayMs", 2000L).let { if (it < 1000L) 2000L else it }.coerceIn(1000L, 60_000L),
                 clickerStopMode = if (json.optString("clickerStopMode", "infinite") == "cycles") "cycles" else "infinite",
                 clickerMaxCycles = json.optInt("clickerMaxCycles", 50).coerceIn(1, 9999),
                 autoAcceptEnabled = json.optBoolean("autoAcceptEnabled", false),
@@ -456,10 +456,10 @@ object RideStorage {
             put("read99Enabled", settings.read99Enabled)
             put("readInDriveEnabled", settings.readInDriveEnabled)
             put("evaluateOn", if (settings.evaluateOn == "net") "net" else "gross")
-            put("clickerTapDurationMs", settings.clickerTapDurationMs.coerceIn(20L, 1000L))
-            put("clickerSwipeDurationMs", settings.clickerSwipeDurationMs.coerceIn(100L, 3000L))
-            put("clickerStepDelayMs", settings.clickerStepDelayMs.coerceIn(50L, 10_000L))
-            put("clickerLoopDelayMs", settings.clickerLoopDelayMs.coerceIn(200L, 30_000L))
+            put("clickerTapDurationMs", settings.clickerTapDurationMs.coerceIn(1000L, 10_000L))
+            put("clickerSwipeDurationMs", settings.clickerSwipeDurationMs.coerceIn(1000L, 10_000L))
+            put("clickerStepDelayMs", settings.clickerStepDelayMs.coerceIn(1000L, 30_000L))
+            put("clickerLoopDelayMs", settings.clickerLoopDelayMs.coerceIn(1000L, 60_000L))
             put("clickerStopMode", if (settings.clickerStopMode == "cycles") "cycles" else "infinite")
             put("clickerMaxCycles", settings.clickerMaxCycles.coerceIn(1, 9999))
             put("autoAcceptEnabled", settings.autoAcceptEnabled)
@@ -633,6 +633,27 @@ object RideStorage {
             .edit()
             .putString(KEY_CARDS, "[]")
             .apply()
+    }
+
+    fun clearFilteredCards(context: Context, appFilter: String, decisionFilter: String): Int {
+        // Garante preservação do mapa de calor antes de limpar itens filtrados
+        loadHeatmapCards(context)
+        val existing = loadCards(context)
+        if (existing.isEmpty()) return 0
+        if (appFilter == "ALL" && decisionFilter == "ALL") {
+            clearAllCards(context)
+            return existing.size
+        }
+        val kept = existing.filterNot { card ->
+            val appMatch = appFilter == "ALL" || card.offer.appName.equals(appFilter, ignoreCase = true)
+            val decMatch = decisionFilter == "ALL" || card.decision == decisionFilter
+            appMatch && decMatch
+        }
+        val removed = existing.size - kept.size
+        if (removed > 0) {
+            persistCards(context, kept)
+        }
+        return removed
     }
 
     fun loadCards(context: Context): List<SavedRideCard> {

@@ -1,4 +1,6 @@
-export type RideApp = 'Uber' | '99' | 'InDrive' | 'Outro';
+export type RideApp = 'Uber' | '99' | 'InDrive' | 'Waze' | 'Outro';
+
+export type SplitApp = 'Uber' | '99' | 'InDrive' | 'Waze' | 'Outro';
 
 export type VerdictLevel = 'green' | 'yellow' | 'red';
 
@@ -9,9 +11,9 @@ export type DeviceLayoutMode = 'phone' | 'tablet_3';
 export type SplitZoneId = 'left' | 'center' | 'right';
 
 export interface SplitZoneAssignment {
-  left: Exclude<RideApp, 'Outro'>;
-  center: Exclude<RideApp, 'Outro'>;
-  right: Exclude<RideApp, 'Outro'>;
+  left: SplitApp;
+  center: SplitApp;
+  right: SplitApp;
 }
 
 export interface DriverSettings {

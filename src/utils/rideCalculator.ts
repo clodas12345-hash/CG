@@ -179,14 +179,16 @@ const SAMPLE_ROUTES: Array<{
 
 export const APP_CATEGORIES: Record<Exclude<RideApp, 'Outro'>, string[]> = {
   Uber: ['Uber X', 'Priority', 'Comfort', 'Black', 'Green'],
-  '99': ['Pop', 'Pop Express', 'Plus', '99 Eletric Pro'],
+  '99': ['Pop', 'Pop Express', 'Plus', 'Negocia', '99 Eletric Pro'],
   InDrive: ['InDrive Carro', 'Oferta Passageiro', 'InDrive Conforto'],
+  Waze: ['Navegação'],
 };
 
 export const ALL_MAIN_CATEGORIES: string[] = [
   'Pop',
   'Pop Express',
   'Plus',
+  'Negocia',
   '99 Eletric Pro',
   'Uber X',
   'Priority',
@@ -209,9 +211,11 @@ export function extractRegion(address: string): string {
   return address.split(',')[0].trim().slice(0, 24) || 'Centro';
 }
 
-export function createSimulatedRide(preferredApp?: Exclude<RideApp, 'Outro'>): RideOffer {
-  const apps: Array<Exclude<RideApp, 'Outro'>> = ['Uber', '99', 'InDrive'];
-  const app = preferredApp ?? apps[Math.floor(Math.random() * apps.length)];
+export function createSimulatedRide(preferredApp?: RideApp): RideOffer {
+  const apps: Array<Exclude<RideApp, 'Outro' | 'Waze'>> = ['99', 'Uber', 'InDrive'];
+  const app = (preferredApp && preferredApp !== 'Outro' && preferredApp !== 'Waze')
+    ? preferredApp
+    : apps[Math.floor(Math.random() * apps.length)];
   const route = SAMPLE_ROUTES[Math.floor(Math.random() * SAMPLE_ROUTES.length)];
   const categories = APP_CATEGORIES[app];
   const category = categories[Math.floor(Math.random() * categories.length)];

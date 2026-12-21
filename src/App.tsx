@@ -57,12 +57,12 @@ const DEFAULT_AUTOMATION: AutomationConfig = {
   tapXPercent: 50,
   tapYPercent: 58,
   autoSimulateRides: true,
-  activeClickerZone: 'right',
+  activeClickerZone: 'left',
   pauseTriggerScope: 'any_zone',
   splitZones: {
-    left: 'Uber',
-    center: '99',
-    right: 'InDrive',
+    left: '99',
+    center: 'Waze',
+    right: 'Uber',
   },
 };
 

@@ -195,10 +195,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun isPackageEnabledForReading(pkg: String, settings: DriverSettings): Boolean {
+        val lower = pkg.lowercase(Locale.ROOT)
         return when {
-            pkg == DriverSettings.PACKAGE_UBER -> settings.readUberEnabled
+            pkg == DriverSettings.PACKAGE_UBER || lower.contains("ubercab") -> settings.readUberEnabled
             DriverSettings.is99Package(pkg) -> settings.read99Enabled
-            pkg == DriverSettings.PACKAGE_INDRIVE -> settings.readInDriveEnabled
+            pkg == DriverSettings.PACKAGE_INDRIVE || lower.contains("indriver") || lower.contains("indrive") -> settings.readInDriveEnabled
             else -> false
         }
     }
@@ -269,6 +270,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 DriverSettings.PACKAGE_99_LEGACY,
                 DriverSettings.PACKAGE_99_DIDI,
                 "com.taxis99",
+                "com.app99.driver",
                 "com.didi.global.driver",
                 DriverSettings.PACKAGE_INDRIVE
             )
@@ -398,7 +400,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         // 2) Leitura em voz alta sem atrasar o pop-up
         if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized) {
-            voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict)
+            voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName)
         }
 
         // 3) Histórico (salva como DETECTED até o motorista aceitar!) — sem notificação na barra superior
@@ -416,11 +418,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private fun isAppAllowedForAutoAccept(pkg: String, settings: DriverSettings): Boolean = when {
-        pkg == DriverSettings.PACKAGE_UBER -> settings.autoAcceptUber
-        DriverSettings.is99Package(pkg) -> settings.autoAccept99
-        pkg == DriverSettings.PACKAGE_INDRIVE -> settings.autoAcceptInDrive
-        else -> false
+    private fun isAppAllowedForAutoAccept(pkg: String, settings: DriverSettings): Boolean {
+        val lower = pkg.lowercase(Locale.ROOT)
+        return when {
+            pkg == DriverSettings.PACKAGE_UBER || lower.contains("ubercab") -> settings.autoAcceptUber
+            DriverSettings.is99Package(pkg) -> settings.autoAccept99
+            pkg == DriverSettings.PACKAGE_INDRIVE || lower.contains("indriver") || lower.contains("indrive") -> settings.autoAcceptInDrive
+            else -> false
+        }
     }
 
     private fun resolveAddressLatLng(rawAddress: String): Pair<Double, Double>? {
@@ -737,7 +742,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 "ACEITA AUTOMATICAMENTE (${RideCalculator.formatBRL(fareBRL)}) · $reasonLabel"
             )
             if (speak && ::voiceSpeaker.isInitialized) {
-                voiceSpeaker.speakRideVerdict(fareBRL, RideVerdict.GREEN)
+                voiceSpeaker.speakRideVerdict(fareBRL, RideVerdict.GREEN, DriverSettings.appNameFromPackage(pkg))
             }
         }
     }
@@ -862,12 +867,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             markPendingOfferDecision(pkg, "ACCEPTED", "Corrida ACEITA salva no histórico e Mapa de Calor")
         } else if (isRejectClick) {
             markPendingOfferDecision(pkg, "REJECTED", "Corrida recusada")
-        } else if ((System.currentTimeMillis() - pending.timestampMs) >= 350L) {
-            // Qualquer clique em outro ponto da tela também oculta o pop-up imediatamente
-            markOfferDismissedByUser(pkg)
-            if (::overlayManager.isInitialized) {
-                overlayManager.dismissPopup(pkg)
-            }
         }
     }
 
@@ -986,9 +985,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
             val bounds = Rect()
             window.getBoundsInScreen(bounds)
-            if (processRootNode(pkg, root, bounds, settings, scannedNodeHashes, foundOfferPackages)) {
-                if (pkg == eventPkg) return
-            }
+            processRootNode(pkg, root, bounds, settings, scannedNodeHashes, foundOfferPackages)
         }
 
         // 2) Escaneia também a janela ativa completa (caso o sistema não a inclua em windows)
@@ -997,9 +994,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (activeRoot != null && activePkg != null && activePkg !in foundOfferPackages && isPackageEnabledForReading(activePkg, settings)) {
             val bounds = Rect()
             activeRoot.getBoundsInScreen(bounds)
-            if (processRootNode(activePkg, activeRoot, bounds, settings, scannedNodeHashes, foundOfferPackages)) {
-                if (activePkg == eventPkg) return
-            }
+            processRootNode(activePkg, activeRoot, bounds, settings, scannedNodeHashes, foundOfferPackages)
         }
 
         // 3) Fallback final: sobe até a raiz real do nó do evento

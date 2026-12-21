@@ -119,7 +119,11 @@ class FloatingClickerController(
                     lineTo(ex, ey)
                 }
             }
-            val durationMs = if (step.type == ClickerStepType.SWIPE) 350L else 60L
+            val durationMs = if (step.type == ClickerStepType.SWIPE) {
+                settings.clickerSwipeDurationMs.coerceIn(1000L, 10_000L)
+            } else {
+                settings.clickerTapDurationMs.coerceIn(1000L, 10_000L)
+            }
             onDispatchGesture(path, durationMs)
 
             currentStepIndex++
@@ -128,10 +132,13 @@ class FloatingClickerController(
                 currentStepIndex = 0
                 completedCycles++
             }
-            // Converte segundos configurados em milissegundos para o handler
-            val stepDelaySec = settings.intervalSec.coerceAtLeast(1)
-            val nextDelayMs = stepDelaySec * 1000L
-            handler.postDelayed(this, nextDelayMs)
+            // Usa exatamente os segundos configurados (salvos internamente em ms)
+            val nextDelayMs = if (wrapped) {
+                settings.clickerLoopDelayMs.coerceIn(1000L, 60_000L)
+            } else {
+                settings.clickerStepDelayMs.coerceIn(1000L, 30_000L)
+            }
+            handler.postDelayed(this, nextDelayMs + durationMs)
         }
     }
 
@@ -370,16 +377,8 @@ class FloatingClickerController(
         updateBarVisualState()
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun createBandLayer() {
-        val layer = SwipeBandCanvasView(context).apply {
-            setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    lastManualTouchMs = System.currentTimeMillis()
-                }
-                false
-            }
-        }
+        val layer = SwipeBandCanvasView(context)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,

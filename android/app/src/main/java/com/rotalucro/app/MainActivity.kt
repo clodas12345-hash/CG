@@ -162,14 +162,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnClearHistory.setOnClickListener {
-            if (cachedCards.isEmpty()) return@setOnClickListener
+            val matchingCount = cachedCards.count { c ->
+                val appMatch = historyAppFilter == "ALL" || c.offer.appName.equals(historyAppFilter, ignoreCase = true)
+                val decMatch = historyDecisionFilter == "ALL" || c.decision == historyDecisionFilter
+                appMatch && decMatch
+            }
+            if (matchingCount == 0) {
+                Toast.makeText(this, "Nenhuma corrida neste filtro para limpar", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val appDesc = if (historyAppFilter == "ALL") "todos os apps" else historyAppFilter
+            val decDesc = when (historyDecisionFilter) {
+                "ACCEPTED" -> "somente corridas aceitas"
+                "REJECTED" -> "somente corridas recusadas"
+                else -> "todas as corridas (aceitas e recusadas)"
+            }
+            val msg = "Deseja limpar $decDesc de $appDesc ($matchingCount registro${if (matchingCount == 1) "" else "s"})? As demais e o mapa de calor continuarão salvos."
             AlertDialog.Builder(this)
                 .setTitle("Limpar histórico")
-                .setMessage("Deseja excluir todas as corridas da lista? O mapa de calor continuará salvo.")
+                .setMessage(msg)
                 .setPositiveButton("Limpar") { _, _ ->
-                    RideStorage.clearAllCards(this)
+                    val removed = RideStorage.clearFilteredCards(this, historyAppFilter, historyDecisionFilter)
                     refreshHistoryAndHeatmap()
-                    Toast.makeText(this, "Histórico limpo", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "$removed registro${if (removed == 1) "" else "s"} removido${if (removed == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancelar", null)
                 .show()
@@ -1636,10 +1651,10 @@ class MainActivity : AppCompatActivity() {
         updateHistoryFilterButtons()
 
         selectedStopMode = if (s.clickerStopMode == "cycles") "cycles" else "infinite"
-        binding.etTapDurationMs.setText(s.clickerTapDurationMs.toString())
-        binding.etSwipeDurationMs.setText(s.clickerSwipeDurationMs.toString())
-        binding.etStepDelayMs.setText(s.clickerStepDelayMs.toString())
-        binding.etLoopDelayMs.setText(s.clickerLoopDelayMs.toString())
+        binding.etTapDurationMs.setText(((s.clickerTapDurationMs / 1000L).coerceIn(1L, 10L)).toString())
+        binding.etSwipeDurationMs.setText(((s.clickerSwipeDurationMs / 1000L).coerceIn(1L, 10L)).toString())
+        binding.etStepDelayMs.setText(((s.clickerStepDelayMs / 1000L).coerceIn(1L, 30L)).toString())
+        binding.etLoopDelayMs.setText(((s.clickerLoopDelayMs / 1000L).coerceIn(1L, 60L)).toString())
         binding.etMaxCycles.setText(s.clickerMaxCycles.toString())
         updateStopModeButtons()
         updateClickerStepsSummary(s.clickerSteps)
@@ -1726,10 +1741,10 @@ class MainActivity : AppCompatActivity() {
             read99Enabled = binding.cbRead99.isChecked,
             readInDriveEnabled = binding.cbReadInDrive.isChecked,
             evaluateOn = if (selectedEvaluateOn == "net") "net" else "gross",
-            clickerTapDurationMs = binding.etTapDurationMs.text.toString().toLongOrNull()?.coerceIn(20L, 1000L) ?: 60L,
-            clickerSwipeDurationMs = binding.etSwipeDurationMs.text.toString().toLongOrNull()?.coerceIn(100L, 3000L) ?: 450L,
-            clickerStepDelayMs = binding.etStepDelayMs.text.toString().toLongOrNull()?.coerceIn(50L, 10_000L) ?: 300L,
-            clickerLoopDelayMs = binding.etLoopDelayMs.text.toString().toLongOrNull()?.coerceIn(200L, 30_000L) ?: 2000L,
+            clickerTapDurationMs = (binding.etTapDurationMs.text.toString().toLongOrNull()?.coerceIn(1L, 10L) ?: 1L) * 1000L,
+            clickerSwipeDurationMs = (binding.etSwipeDurationMs.text.toString().toLongOrNull()?.coerceIn(1L, 10L) ?: 1L) * 1000L,
+            clickerStepDelayMs = (binding.etStepDelayMs.text.toString().toLongOrNull()?.coerceIn(1L, 30L) ?: 1L) * 1000L,
+            clickerLoopDelayMs = (binding.etLoopDelayMs.text.toString().toLongOrNull()?.coerceIn(1L, 60L) ?: 2L) * 1000L,
             clickerStopMode = if (selectedStopMode == "cycles") "cycles" else "infinite",
             clickerMaxCycles = binding.etMaxCycles.text.toString().toIntOrNull()?.coerceIn(1, 9999) ?: 50,
             autoAcceptEnabled = binding.switchAutoAcceptEnabled.isChecked,
