@@ -116,6 +116,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val recentOfferShownMs = mutableMapOf<String, Long>()
     private val dismissedOfferSignatures = mutableMapOf<String, String>()
     private val dismissedOfferTimestamps = mutableMapOf<String, Long>()
+    private val lastSpokenSignatureByPkg = mutableMapOf<String, String>()
+    private val lastSpokenSignatureAtMs = mutableMapOf<String, Long>()
     private val pendingOffers = mutableMapOf<String, PendingOffer>()
     private val lastInTripCheckMs = mutableMapOf<String, Long>()
     private val lastScanByPackageMs = mutableMapOf<String, Long>()
@@ -123,6 +125,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val activeOfferShownMs = mutableMapOf<String, Long>()
     private val activeOfferLastSeenMs = mutableMapOf<String, Long>()
     private val missedOfferScanCount = mutableMapOf<String, Int>()
+    private var lastOfferErrorToastMs: Long = 0L
     private var alternateSwipe = false
     private var lastFullWindowScanMs: Long = 0L
     private var lastAutoAcceptMs: Long = 0L
@@ -357,13 +360,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         var cardLines: List<String>
         var offer: RideOffer?
         try {
-            cardLines = RideParser.extractOfferCardLines(root, pkg)
+            cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
             offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
             if (offer == null) {
                 // Faz refresh via IPC apenas quando a leitura inicial vier vazia ou incompleta (sem atrasar ofertas válidas da Uber)
                 val refreshed = try { root.refresh() } catch (_: Exception) { false }
                 if (refreshed) {
-                    cardLines = RideParser.extractOfferCardLines(root, pkg)
+                    cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
                     offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
                 }
             }
@@ -377,6 +380,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val appName = DriverSettings.appNameFromPackage(pkg)
             if (!lastScanStatus.startsWith("Sem permissão") &&
                 !lastScanStatus.startsWith("Falha ao abrir") &&
+                !lastScanStatus.startsWith("Falha pop-up:") &&
                 !lastScanStatus.startsWith("Oferta lida:") &&
                 !lastScanStatus.startsWith("Erro ")
             ) {
@@ -384,7 +388,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 if ((nowMono - last99DiagMs) >= 2000L) {
                     last99DiagMs = nowMono
                     val sample = ArrayList<String>(48)
-                    try { RideParser.collectNodes(root, sample) } catch (_: Throwable) {}
+                    try { RideParser.collectNodes(root, sample, windowBounds = bounds) } catch (_: Throwable) {}
                     lastScanStatus = "Monitorando $appName (${sample.size} textos) (aguardando corrida)"
                 }
             }
@@ -424,10 +428,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val lastSig = lastOfferSignatures[pkg]
         val lastFare = lastSig?.substringBefore("_")
         val isOverlayCurrentlyOpen = ::overlayManager.isInitialized && pkg in overlayManager.getActivePackages()
+        val isSameOfferStillVisible = signature == lastSig && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 35_000L
         val isSameFareRecent = isOverlayCurrentlyOpen && lastFare == fareFormatted && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 4_000L
         val isBounceRecent = (now - lastShownSame) < (if (isOverlayCurrentlyOpen) sameOfferCooldownMs else 1_200L)
         val nowMono = SystemClock.elapsedRealtime()
-        if (isSameFareRecent || isBounceRecent || recentlyDismissedSame) {
+        if (isSameOfferStillVisible || isSameFareRecent || isBounceRecent || recentlyDismissedSame) {
             activeOfferLastSeenMs[pkg] = nowMono
             missedOfferScanCount[pkg] = 0
             foundOfferPackages.add(pkg)
@@ -466,11 +471,23 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 },
                 onError = { err ->
                     lastScanStatus = err
-                    // Permite tentar exibir novamente no próximo evento se falhou
                     clearOverlayTracking(pkg)
-                    lastOfferSignatures.remove(pkg)
-                    lastOfferTimestamps.remove(pkg)
-                    recentOfferShownMs.remove(offerKey)
+                    // Mantém a assinatura para não repetir a voz a cada 12s na mesma corrida;
+                    // o Toast avisa o motivo exato imediatamente na tela.
+                    val errNow = SystemClock.elapsedRealtime()
+                    if ((errNow - lastOfferErrorToastMs) >= 6_000L) {
+                        lastOfferErrorToastMs = errNow
+                        handler.post {
+                            try {
+                                android.widget.Toast.makeText(
+                                    applicationContext,
+                                    err,
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
                 }
             )
         }
@@ -485,8 +502,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
         pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
 
-        // 2) Leitura em voz alta sem atrasar o pop-up
-        if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized) {
+        // 2) Leitura em voz alta (apenas 1 vez por corrida enquanto o mesmo cartão estiver na tela)
+        val alreadySpokenSame = lastSpokenSignatureByPkg[pkg] == signature &&
+            (now - (lastSpokenSignatureAtMs[pkg] ?: 0L)) < 45_000L
+        if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized && !alreadySpokenSame) {
+            lastSpokenSignatureByPkg[pkg] = signature
+            lastSpokenSignatureAtMs[pkg] = now
             voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName)
         }
 
@@ -895,22 +916,30 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun clearOfferState(pkg: String) {
+        lastOfferSignatures.remove(pkg)
+        lastOfferTimestamps.remove(pkg)
+        lastSpokenSignatureByPkg.remove(pkg)
+        lastSpokenSignatureAtMs.remove(pkg)
+    }
+
     private fun reconcileActiveOverlays(
         visiblePackages: Set<String>,
         foundOfferPackages: Set<String>,
         nowMono: Long,
         hasWindowSnapshot: Boolean
     ) {
-        if (!::overlayManager.isInitialized || !overlayManager.hasActiveOverlays()) return
-        val activePkgs = overlayManager.getActivePackages()
+        val activePkgs = if (::overlayManager.isInitialized) overlayManager.getActivePackages() else emptySet()
+        val trackedPkgs = activePkgs + lastOfferSignatures.keys.toSet()
 
-        for (pkg in activePkgs) {
+        for (pkg in trackedPkgs) {
             if (pkg in foundOfferPackages) {
                 activeOfferLastSeenMs[pkg] = nowMono
                 missedOfferScanCount[pkg] = 0
                 continue
             }
 
+            val isOverlayOpen = pkg in activePkgs
             val shownAt = activeOfferShownMs[pkg] ?: nowMono
             val lastSeenAt = activeOfferLastSeenMs[pkg] ?: shownAt
             val sinceShown = nowMono - shownAt
@@ -918,10 +947,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
             if (hasWindowSnapshot && pkg !in visiblePackages) {
                 // O aplicativo de corrida saiu da tela (fechou, minimizou ou trocou de app)
-                if (sinceShown >= 400L && sinceLastSeen >= 350L) {
-                    dismissOverlayTracking(pkg)
-                    lastOfferSignatures.remove(pkg)
-                    lastOfferTimestamps.remove(pkg)
+                if (isOverlayOpen) {
+                    if (sinceShown >= 400L && sinceLastSeen >= 350L) {
+                        dismissOverlayTracking(pkg)
+                        clearOfferState(pkg)
+                    }
+                } else if (sinceLastSeen >= 900L) {
+                    clearOverlayTracking(pkg)
+                    clearOfferState(pkg)
                 }
                 continue
             }
@@ -929,10 +962,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val missed = (missedOfferScanCount[pkg] ?: 0) + 1
             missedOfferScanCount[pkg] = missed
             // A corrida sumiu da tela (expirou, foi pega por outro ou voltou ao mapa)
-            if (sinceShown >= 700L && sinceLastSeen >= 450L && missed >= 2) {
-                dismissOverlayTracking(pkg)
-                lastOfferSignatures.remove(pkg)
-                lastOfferTimestamps.remove(pkg)
+            if (isOverlayOpen) {
+                if (sinceShown >= 700L && sinceLastSeen >= 450L && missed >= 2) {
+                    dismissOverlayTracking(pkg)
+                    clearOfferState(pkg)
+                }
+            } else if (sinceLastSeen >= 900L && missed >= 2) {
+                clearOfferState(pkg)
+                activeOfferShownMs.remove(pkg)
+                activeOfferLastSeenMs.remove(pkg)
+                missedOfferScanCount.remove(pkg)
             }
         }
     }
@@ -954,8 +993,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         clearOverlayTracking(pkg)
         dismissedOfferSignatures.remove(pkg)
         dismissedOfferTimestamps.remove(pkg)
-        lastOfferSignatures.remove(pkg)
-        lastOfferTimestamps.remove(pkg)
+        clearOfferState(pkg)
         overlayManager.dismissPopup(pkg)
         lastScanStatus = statusLabel
 
