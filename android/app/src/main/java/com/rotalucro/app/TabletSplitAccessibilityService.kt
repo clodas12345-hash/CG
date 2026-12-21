@@ -301,11 +301,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         lastSeenAppPackage = pkg
 
         var cardLines = RideParser.extractOfferCardLines(root, pkg)
-        if (cardLines.isEmpty()) {
-            // Só faz refresh via IPC se a leitura inicial vier vazia (elimina atraso na exibição do pop-up da Uber)
+        var offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
+        if (offer == null) {
+            // Faz refresh via IPC apenas quando a leitura inicial vier vazia ou incompleta (sem atrasar ofertas válidas da Uber)
             val refreshed = try { root.refresh() } catch (_: Exception) { false }
             if (refreshed) {
                 cardLines = RideParser.extractOfferCardLines(root, pkg)
+                offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
             }
         }
         if (cardLines.isEmpty()) {
@@ -328,7 +330,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             return false
         }
 
-        val offer = RideParser.parseRideOffer(pkg, cardLines)
         if (offer == null) {
             val appName = DriverSettings.appNameFromPackage(pkg)
             val hasFare = cardLines.any { it.contains("R$", ignoreCase = true) }
@@ -360,7 +361,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val recentlyDismissedSame = dismissedSig == signature && (now - dismissedAt) < sameOfferCooldownMs
         val lastSig = lastOfferSignatures[pkg]
         val lastFare = lastSig?.substringBefore("_")
-        val isSameFareRecent = lastFare == fareFormatted && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 8_000L
+        val isOverlayCurrentlyOpen = ::overlayManager.isInitialized && pkg in overlayManager.getActivePackages()
+        val isSameFareRecent = isOverlayCurrentlyOpen && lastFare == fareFormatted && (now - (lastOfferTimestamps[pkg] ?: 0L)) < 4_000L
         val nowMono = SystemClock.elapsedRealtime()
         if (isSameFareRecent || (now - lastShownSame) < sameOfferCooldownMs || recentlyDismissedSame) {
             activeOfferLastSeenMs[pkg] = nowMono
@@ -888,6 +890,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         clearOverlayTracking(pkg)
         dismissedOfferSignatures.remove(pkg)
         dismissedOfferTimestamps.remove(pkg)
+        lastOfferSignatures.remove(pkg)
+        lastOfferTimestamps.remove(pkg)
         overlayManager.dismissPopup(pkg)
         lastScanStatus = statusLabel
 
