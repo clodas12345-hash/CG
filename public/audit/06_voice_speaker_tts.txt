@@ -36,7 +36,10 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             val ptBr = Locale("pt", "BR")
             val result = tts?.setLanguage(ptBr)
             if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts?.setLanguage(Locale.getDefault())
+                val fallbackRes = tts?.setLanguage(Locale.getDefault())
+                ClickCertoDiagLog.log("VOZ", "TTS pt-BR indisponível (code=$result), fallback=$fallbackRes")
+            } else {
+                ClickCertoDiagLog.log("VOZ", "TTS inicializado com sucesso (pt-BR, code=$result)")
             }
             applySofterVoiceProfile(tts)
             isReady = true
@@ -52,6 +55,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         } else {
             isReady = false
             initFailed = true
+            ClickCertoDiagLog.log("VOZ", "ERRO ao inicializar TTS (status=$status)")
         }
     }
 
@@ -202,9 +206,11 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             }
             val lastForRide = recentSpokenByKey[effectiveKey] ?: 0L
             if (lastForRide > 0L && (now - lastForRide) < SAME_RIDE_SPEECH_COOLDOWN_MS) {
+                ClickCertoDiagLog.log("VOZ", "Cooldown ativo ($effectiveKey), fala ignorada")
                 return
             }
             if (message == lastSpokenMessage && (now - lastSpokenTimeMs) < SAME_RIDE_SPEECH_COOLDOWN_MS) {
+                ClickCertoDiagLog.log("VOZ", "Mensagem repetida nos últimos 30s, fala ignorada")
                 return
             }
             recentSpokenByKey[effectiveKey] = now
@@ -226,6 +232,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             return
         }
         if (!isReady || tts == null) {
+            ClickCertoDiagLog.log("VOZ", "TTS não pronto (isReady=$isReady, tts=${tts != null}, initFailed=$initFailed) -> enfileirado: \"$message\"")
             synchronized(pendingQueue) {
                 if (pendingQueue.size >= 3) pendingQueue.removeFirst()
                 pendingQueue.addLast(message)
@@ -238,7 +245,8 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
                 }
                 tts = try {
                     TextToSpeech(appContext, this)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    ClickCertoDiagLog.log("VOZ", "ERRO ao recriar TextToSpeech: ${e.javaClass.simpleName}")
                     null
                 }
             }
@@ -252,8 +260,10 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
                 // KEY_PARAM_VOLUME: 1.0f is standard, 1.5f is +50% louder as requested
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, boost)
             }
-            tts?.speak(message, queueMode, params, "ride_${System.currentTimeMillis()}")
-        } catch (_: Exception) {
+            val speakRes = tts?.speak(message, queueMode, params, "ride_${System.currentTimeMillis()}")
+            ClickCertoDiagLog.log("VOZ", "tts.speak retorno=$speakRes (msg=\"$message\")")
+        } catch (e: Exception) {
+            ClickCertoDiagLog.log("VOZ", "ERRO em tts.speak: ${e.javaClass.simpleName}: ${e.message?.take(60).orEmpty()}")
         }
     }
 

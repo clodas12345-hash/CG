@@ -172,30 +172,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnResetDefaults.setOnClickListener {
-            val defaults = DriverSettings()
-            selectedEvaluateOn = defaults.evaluateOn
-            selectedVehicleType = defaults.vehicleType
-            cachedFuelPricePerLiter = defaults.fuelPricePerLiter
-            cachedCombustionKmPerL = defaults.consumptionKmPerLiter
-            cachedCombustionMaint = defaults.maintenancePerKm
-            cachedHybridKmPerL = defaults.hybridConsumptionKmPerLiter
-            cachedHybridMaint = defaults.hybridMaintenancePerKm
-            cachedHybridElecSharePct = defaults.hybridElectricSharePct
-            cachedElectricityPriceKwh = defaults.electricityPricePerKwh
-            cachedElectricKmPerKwh = defaults.electricEfficiencyKmPerKwh
-            cachedElectricMaint = defaults.electricMaintenancePerKm
-            binding.etMinPerKm.setText(formatCompactDecimal(defaults.minPerKmGreen))
-            binding.etMinPerKmYellow.setText(formatCompactDecimal(defaults.minPerKmYellow))
-            binding.etMinPerHour.setText(formatCompactDecimal(defaults.minPerHourGreen))
-            binding.etMinPerHourYellow.setText(formatCompactDecimal(defaults.minPerHourYellow))
-            applyVehicleInputsForType(selectedVehicleType)
-            updateEvalModeButtons()
-            updateVehicleTypeButtons()
-            updateComputedCostPerKmLabel()
-            val updated = collectSettingsFromUi()
-            RideStorage.saveSettings(this, updated)
-            refreshHistoryAndHeatmap()
-            Toast.makeText(this, "Metas restauradas para o padrão", Toast.LENGTH_SHORT).show()
+            AlertDialog.Builder(this)
+                .setTitle("Restaurar padrão")
+                .setMessage("Deseja restaurar as metas do semáforo e os custos do veículo para os valores padrão?")
+                .setPositiveButton("Restaurar") { _, _ ->
+                    val defaults = DriverSettings()
+                    selectedEvaluateOn = defaults.evaluateOn
+                    selectedVehicleType = defaults.vehicleType
+                    cachedFuelPricePerLiter = defaults.fuelPricePerLiter
+                    cachedCombustionKmPerL = defaults.consumptionKmPerLiter
+                    cachedCombustionMaint = defaults.maintenancePerKm
+                    cachedHybridKmPerL = defaults.hybridConsumptionKmPerLiter
+                    cachedHybridMaint = defaults.hybridMaintenancePerKm
+                    cachedHybridElecSharePct = defaults.hybridElectricSharePct
+                    cachedElectricityPriceKwh = defaults.electricityPricePerKwh
+                    cachedElectricKmPerKwh = defaults.electricEfficiencyKmPerKwh
+                    cachedElectricMaint = defaults.electricMaintenancePerKm
+                    binding.etMinPerKm.setText(formatCompactDecimal(defaults.minPerKmGreen))
+                    binding.etMinPerKmYellow.setText(formatCompactDecimal(defaults.minPerKmYellow))
+                    binding.etMinPerHour.setText(formatCompactDecimal(defaults.minPerHourGreen))
+                    binding.etMinPerHourYellow.setText(formatCompactDecimal(defaults.minPerHourYellow))
+                    applyVehicleInputsForType(selectedVehicleType)
+                    updateEvalModeButtons()
+                    updateVehicleTypeButtons()
+                    updateComputedCostPerKmLabel()
+                    val updated = collectSettingsFromUi()
+                    RideStorage.saveSettings(this, updated)
+                    refreshHistoryAndHeatmap()
+                    Toast.makeText(this, "Metas restauradas para o padrão", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
         }
 
         binding.btnClearHistory.setOnClickListener {
@@ -1009,8 +1016,15 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Logs copiados", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Limpar") { _, _ ->
-                ClickCertoDiagLog.clear()
-                Toast.makeText(this, "Logs limpos", Toast.LENGTH_SHORT).show()
+                AlertDialog.Builder(this)
+                    .setTitle("Limpar logs")
+                    .setMessage("Deseja limpar todos os logs de diagnóstico desta sessão?")
+                    .setPositiveButton("Limpar") { _, _ ->
+                        ClickCertoDiagLog.clear()
+                        Toast.makeText(this, "Logs limpos", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
             }
             .show()
     }
@@ -1280,16 +1294,27 @@ class MainActivity : AppCompatActivity() {
             binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
         }
         binding.btnHexClearAll.setOnClickListener {
-            if (selectedPreferredHexKeys.isNotEmpty()) {
-                pushSpHexUndoSnapshot()
+            if (selectedPreferredHexKeys.isEmpty()) {
+                binding.spHexPickerMapView.clearPendingDrawing()
+                Toast.makeText(this, "Nenhuma região marcada para limpar", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
             }
-            binding.spHexPickerMapView.clearPendingDrawing()
-            selectedPreferredHexKeys = emptySet()
-            updateHexToolbarUi()
-            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
-            val updated = collectSettingsFromUi()
-            RideStorage.saveSettings(this, updated)
-            Toast.makeText(this, "Regiões limpas", Toast.LENGTH_SHORT).show()
+            val count = selectedPreferredHexKeys.size
+            AlertDialog.Builder(this)
+                .setTitle("Limpar todas as regiões")
+                .setMessage("Deseja limpar todas as $count regiões verdes marcadas no mapa?")
+                .setPositiveButton("Limpar") { _, _ ->
+                    pushSpHexUndoSnapshot()
+                    binding.spHexPickerMapView.clearPendingDrawing()
+                    selectedPreferredHexKeys = emptySet()
+                    updateHexToolbarUi()
+                    binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+                    val updated = collectSettingsFromUi()
+                    RideStorage.saveSettings(this, updated)
+                    Toast.makeText(this, "Regiões limpas", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
         }
         binding.btnHexPencil.setOnClickListener {
             selectedHexPencilMode = !selectedHexPencilMode
@@ -2288,21 +2313,28 @@ class MainActivity : AppCompatActivity() {
         binding.btnSpRegionsClearFiltered.setOnClickListener {
             val filtered = filteredSpRegionPresets()
             if (filtered.isEmpty()) return@setOnClickListener
-            pushSpHexUndoSnapshot()
-            selectedPreferredHexKeys = RideStorage.applySpRegionPresetsBatch(
-                selectedPreferredHexKeys,
-                filtered,
-                select = false
-            )
-            updateHexToolbarUi()
-            binding.spHexPickerMapView.setState(
-                selectedHexGridMode,
-                selectedPreferredHexKeys,
-                selectedHexBrush,
-                selectedHexPaintAdd
-            )
-            RideStorage.saveSettings(this, collectSettingsFromUi())
-            Toast.makeText(this, "Regiões da lista desmarcadas", Toast.LENGTH_SHORT).show()
+            AlertDialog.Builder(this)
+                .setTitle("Desmarcar regiões visíveis")
+                .setMessage("Deseja desmarcar as ${filtered.size} regiões exibidas no filtro atual?")
+                .setPositiveButton("Desmarcar") { _, _ ->
+                    pushSpHexUndoSnapshot()
+                    selectedPreferredHexKeys = RideStorage.applySpRegionPresetsBatch(
+                        selectedPreferredHexKeys,
+                        filtered,
+                        select = false
+                    )
+                    updateHexToolbarUi()
+                    binding.spHexPickerMapView.setState(
+                        selectedHexGridMode,
+                        selectedPreferredHexKeys,
+                        selectedHexBrush,
+                        selectedHexPaintAdd
+                    )
+                    RideStorage.saveSettings(this, collectSettingsFromUi())
+                    Toast.makeText(this, "Regiões da lista desmarcadas", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
         }
 
         binding.btnSaveSpRegions.setOnClickListener {

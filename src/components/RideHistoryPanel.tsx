@@ -16,6 +16,7 @@ import {
   extractRegion,
   formatBRL,
 } from '../utils/rideCalculator';
+import { ConfirmActionModal } from './ConfirmActionModal';
 
 const PLACEHOLDER_ADDRESSES = new Set([
   'entrada manual',
@@ -60,6 +61,20 @@ export function RideHistoryPanel({
   const [decisionFilter, setDecisionFilter] = useState<
     'Todas' | 'accepted' | 'rejected'
   >('Todas');
+  const [confirmState, setConfirmState] = useState<
+    | { kind: 'delete'; record: AnalyzedRideRecord }
+    | { kind: 'clear'; count: number; appDesc: string; decDesc: string }
+    | null
+  >(null);
+
+  const matchingClearCount = useMemo(() => {
+    return records.filter((item) => {
+      const matchApp = appFilter === 'Todas' || item.offer.app === appFilter;
+      const matchDecision =
+        decisionFilter === 'Todas' || item.decision === decisionFilter;
+      return matchApp && matchDecision;
+    }).length;
+  }, [records, appFilter, decisionFilter]);
 
   const filtered = useMemo(() => {
     return records.filter((item) => {
@@ -289,8 +304,23 @@ export function RideHistoryPanel({
           {records.length > 0 && (
             <button
               type="button"
-              onClick={() => onClearFiltered(appFilter, decisionFilter)}
-              className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+              disabled={matchingClearCount === 0}
+              onClick={() => {
+                const appDesc = appFilter === 'Todas' ? 'todos os apps' : appFilter;
+                const decDesc =
+                  decisionFilter === 'accepted'
+                    ? 'somente corridas aceitas'
+                    : decisionFilter === 'rejected'
+                      ? 'somente corridas recusadas'
+                      : 'todas as corridas (aceitas e recusadas)';
+                setConfirmState({
+                  kind: 'clear',
+                  count: matchingClearCount,
+                  appDesc,
+                  decDesc,
+                });
+              }}
+              className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
             >
               {appFilter === 'Todas' && decisionFilter === 'Todas'
                 ? 'Limpar Tudo'
@@ -361,7 +391,7 @@ export function RideHistoryPanel({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onDeleteRecord(item.offer.id)}
+                      onClick={() => setConfirmState({ kind: 'delete', record: item })}
                       aria-label="Excluir cartão"
                       className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
                     >
@@ -577,7 +607,7 @@ export function RideHistoryPanel({
                     <td className="py-3 px-4 text-right">
                       <button
                         type="button"
-                        onClick={() => onDeleteRecord(item.offer.id)}
+                        onClick={() => setConfirmState({ kind: 'delete', record: item })}
                         aria-label="Excluir corrida"
                         className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
                       >
@@ -591,6 +621,29 @@ export function RideHistoryPanel({
           </table>
         </div>
       )}
+
+      <ConfirmActionModal
+        open={confirmState !== null}
+        title={confirmState?.kind === 'clear' ? 'Limpar histórico' : 'Excluir corrida'}
+        message={
+          confirmState?.kind === 'clear'
+            ? `Deseja limpar ${confirmState.decDesc} de ${confirmState.appDesc} (${confirmState.count} registro${confirmState.count === 1 ? '' : 's'})? Esta ação remove os registros selecionados do histórico.`
+            : confirmState?.kind === 'delete'
+              ? `Deseja excluir a corrida ${confirmState.record.offer.app} de ${formatBRL(confirmState.record.offer.fareBRL)} do histórico?`
+              : ''
+        }
+        confirmLabel={confirmState?.kind === 'clear' ? 'Limpar' : 'Excluir'}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (!confirmState) return;
+          if (confirmState.kind === 'clear') {
+            onClearFiltered(appFilter, decisionFilter);
+          } else {
+            onDeleteRecord(confirmState.record.offer.id);
+          }
+          setConfirmState(null);
+        }}
+      />
     </section>
   );
 }

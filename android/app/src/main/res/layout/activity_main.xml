@@ -2320,7 +2320,10 @@
                             android:id="@+id/hexHeatmapView"
                             android:layout_width="match_parent"
                             android:layout_height="520dp"
-                            android:layout_marginTop="10dp" />
+                            android:layout_marginStart="20dp"
+                            android:layout_marginEnd="20dp"
+                            android:layout_marginTop="16dp"
+                            android:layout_marginBottom="16dp" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -3093,7 +3096,10 @@
                             android:id="@+id/spHexPickerMapView"
                             android:layout_width="match_parent"
                             android:layout_height="560dp"
-                            android:layout_marginTop="8dp" />
+                            android:layout_marginStart="20dp"
+                            android:layout_marginEnd="20dp"
+                            android:layout_marginTop="16dp"
+                            android:layout_marginBottom="16dp" />
 
                         <TextView
                             android:id="@+id/tvPreferredHexCount"

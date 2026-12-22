@@ -1,4 +1,6 @@
 import { MapPinned, RotateCcw, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import {
   DEFAULT_AUTO_ACCEPT_CONFIG,
   type AutoAcceptConfig,
@@ -38,6 +40,7 @@ export function AutomationSettingsPanel({
   onOpenSpRegionsMap,
 }: AutomationSettingsPanelProps) {
 
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const activeVehicleType: VehicleType = settings.vehicleType ?? 'combustion';
   const vehicleBreakdown = computeVehicleBreakdown(settings);
 
@@ -608,7 +611,7 @@ export function AutomationSettingsPanel({
           </div>
           <button
             type="button"
-            onClick={() => onChangeSettings(DEFAULT_DRIVER_SETTINGS)}
+            onClick={() => setConfirmResetOpen(true)}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -1026,6 +1029,19 @@ export function AutomationSettingsPanel({
           </p>
         </div>
       </section>
+
+      <ConfirmActionModal
+        open={confirmResetOpen}
+        title="Restaurar padrão"
+        message="Deseja restaurar as metas do semáforo e os custos do veículo para os valores padrão?"
+        confirmLabel="Restaurar"
+        tone="warning"
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={() => {
+          onChangeSettings(DEFAULT_DRIVER_SETTINGS);
+          setConfirmResetOpen(false);
+        }}
+      />
     </div>
   );
 }

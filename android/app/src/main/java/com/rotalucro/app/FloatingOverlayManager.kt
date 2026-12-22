@@ -131,6 +131,7 @@ class FloatingOverlayManager(private val context: Context) {
         val isAccessibilityCtx = context is AccessibilityService
         val canDrawAppOverlay = Settings.canDrawOverlays(context)
         if (!isAccessibilityCtx && !canDrawAppOverlay) {
+            ClickCertoDiagLog.log("POPUP", "Falha: sem permissão de sobreposição ($packageName)")
             onError?.invoke("Sem permissão de Sobrepor Tela")
             return
         }
@@ -141,6 +142,7 @@ class FloatingOverlayManager(private val context: Context) {
             val view = try {
                 LayoutInflater.from(context).inflate(R.layout.overlay_semaphore_card, null)
             } catch (e: Throwable) {
+                ClickCertoDiagLog.log("POPUP", "Falha ao inflar layout ($packageName): ${e.javaClass.simpleName}")
                 onError?.invoke("Falha ao inflar pop-up: ${e.javaClass.simpleName}")
                 return@Runnable
             }
@@ -312,11 +314,13 @@ class FloatingOverlayManager(private val context: Context) {
             }
 
             var addedWm: WindowManager? = null
+            var addedWinType: Int = -1
             var lastErr: Throwable? = null
             for ((wm, winType, flags) in attempts) {
                 try {
                     wm.addView(view, buildParams(winType, flags))
                     addedWm = wm
+                    addedWinType = winType
                     break
                 } catch (e: Throwable) {
                     lastErr = e
@@ -328,10 +332,17 @@ class FloatingOverlayManager(private val context: Context) {
             }
 
             if (addedWm != null) {
+                val typeLabel = when (addedWinType) {
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> "ACCESSIBILITY_OVERLAY"
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY -> "APPLICATION_OVERLAY"
+                    else -> "type=$addedWinType"
+                }
                 activeOverlays[packageName] = OverlayEntry(view, addedWm)
                 activePackageSnapshot = activeOverlays.keys.toSet()
+                ClickCertoDiagLog.log("POPUP", "Pop-up exibido ($packageName, $typeLabel, ${popupWidth}px em x=$targetX, y=$targetY)")
             } else {
                 val detail = lastErr?.let { "${it.javaClass.simpleName}: ${it.message?.take(60).orEmpty()}" } ?: "Sem janela disponível"
+                ClickCertoDiagLog.log("POPUP", "Falha ao adicionar pop-up ($packageName): $detail")
                 onError?.invoke("Falha pop-up: $detail")
             }
         }

@@ -228,6 +228,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastFullWindowScanMs: Long = 0L
     @Volatile
+    private var lastNeutralScanMs: Long = 0L
+    @Volatile
     private var lastAutoAcceptMs: Long = 0L
     private val geocodeCache = object : LinkedHashMap<String, Pair<Double, Double>?>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Double, Double>?>?): Boolean = size > 120
@@ -711,7 +713,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
             serviceInfo = info
             lastScanStatus = "Leitor conectado (Uber / 99 / InDrive)"
-            ClickCertoDiagLog.log("SERVIÇO", "AccessibilityService iniciado e conectado")
+            ClickCertoDiagLog.log(
+                "SERVIÇO",
+                "AccessibilityService conectado (evt=0x${info.eventTypes.toString(16)}, flags=0x${info.flags.toString(16)}, overlay=${Settings.canDrawOverlays(this)}, ler99=${cachedSettings.read99Enabled}, voz=${cachedSettings.voiceReadEnabled})"
+            )
         } catch (e: Throwable) {
             lastScanStatus = "Erro ao configurar leitor: ${e.javaClass.simpleName}"
             ClickCertoDiagLog.log("SERVIÇO", "Falha ao configurar AccessibilityService: ${e.javaClass.simpleName}")
@@ -766,10 +771,24 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         } catch (t: Throwable) {
             perAppDiagStatus[appName] = "$appName: erro (${t.javaClass.simpleName})"
             updateCombinedDiagStatus()
+            ClickCertoDiagLog.logThrottled(
+                key = "tree_err_$appName",
+                tag = "ERRO",
+                message = "$appName erro ao ler árvore: ${t.javaClass.simpleName}: ${t.message?.take(60).orEmpty()}",
+                minIntervalMs = 3_000L
+            )
             return false
         }
         if (cardLines.isEmpty()) {
             try { checkInTripTransition(appKey, root) } catch (_: Throwable) {}
+            if (appName == "99") {
+                ClickCertoDiagLog.logThrottled(
+                    key = "tree_empty_99",
+                    tag = "ÁRVORE",
+                    message = "99 árvore consultada ($refreshKey): 0 linhas de cartaz",
+                    minIntervalMs = 3_500L
+                )
+            }
             val nowMono = SystemClock.elapsedRealtime()
             val lastDiag = lastDiagByAppMs[appName] ?: 0L
             if ((nowMono - lastDiag) >= 2_500L) {
@@ -785,6 +804,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val pairsCount = try { RideParser.extractTimeDistancePairsCount(cardLines) } catch (_: Throwable) { -1 }
             perAppDiagStatus[appName] = "$appName: cartaz (${cardLines.size} txt, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount)"
             updateCombinedDiagStatus()
+            if (appName == "99") {
+                ClickCertoDiagLog.logThrottled(
+                    key = "tree_no_offer_99",
+                    tag = "ÁRVORE",
+                    message = "99 árvore consultada ($refreshKey): ${cardLines.size} linhas, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount (oferta não validada)",
+                    minIntervalMs = 3_000L
+                )
+            }
             return false
         }
 
@@ -837,6 +864,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             (now - (lastOfferTimestamps[appKey] ?: 0L)) < sameRideCooldownMs
         val nowMono = SystemClock.elapsedRealtime()
         if (withinSameRide30s || isSameOfferStillVisible || recentlyDismissedSame) {
+            if (appName == "99") {
+                ClickCertoDiagLog.logThrottled(
+                    key = "offer_suppressed_99",
+                    tag = "99",
+                    message = "Oferta 99 repetida/suprimida (30s=$withinSameRide30s, visivel=$isSameOfferStillVisible, fechada=$recentlyDismissedSame)",
+                    minIntervalMs = 4_000L
+                )
+            }
             activeOfferLastSeenMs[appKey] = nowMono
             missedOfferScanCount[appKey] = 0
             foundOfferPackages.add(appKey)
@@ -870,6 +905,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente na main thread livre
         if (::overlayManager.isInitialized) {
+            ClickCertoDiagLog.log(
+                "POPUP",
+                "Enviando para FloatingOverlayManager: $appName ${RideCalculator.formatBRL(offer.fareBRL)} (${calc.verdict.name}, bounds=${effectiveBounds.left},${effectiveBounds.top} ${effectiveBounds.width()}x${effectiveBounds.height()})"
+            )
             overlayManager.showSemaphorePopup(
                 packageName = appKey,
                 windowBounds = effectiveBounds,
@@ -881,6 +920,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 },
                 onError = { err ->
                     lastScanStatus = err
+                    ClickCertoDiagLog.log("POPUP", "Erro ao exibir pop-up ($appName): $err")
                     clearOverlayTracking(appKey)
                     val errNow = SystemClock.elapsedRealtime()
                     if ((errNow - lastOfferErrorToastMs) >= 6_000L) {
@@ -898,6 +938,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     }
                 }
             )
+        } else {
+            ClickCertoDiagLog.log("POPUP", "ERRO: overlayManager não inicializado para $appName")
         }
 
         // Reinicia o timer de fechamento automático (teto de segurança; normalmente fecha assim que a corrida sai da tela)
@@ -917,11 +959,26 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val alreadySpokenSame = (lastSpokenSame > 0L && (now - lastSpokenSame) < sameRideCooldownMs) ||
             ((lastSpokenSignatureByPkg[appKey] == signature || lastSpokenSignatureByPkg[appKey] == rideIdentityKey) &&
                 (now - (lastSpokenSignatureAtMs[appKey] ?: 0L)) < sameRideCooldownMs)
-        if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized && !alreadySpokenSame) {
-            recentOfferSpokenMs[rideIdentityKey] = now
-            lastSpokenSignatureByPkg[appKey] = rideIdentityKey
-            lastSpokenSignatureAtMs[appKey] = now
-            voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName, rideKey = rideIdentityKey)
+        when {
+            !settings.voiceReadEnabled -> {
+                ClickCertoDiagLog.log("VOZ", "Ignorado ($appName): leitura por voz desativada nas configurações")
+            }
+            !::voiceSpeaker.isInitialized -> {
+                ClickCertoDiagLog.log("VOZ", "ERRO ($appName): voiceSpeaker não inicializado")
+            }
+            alreadySpokenSame -> {
+                ClickCertoDiagLog.log("VOZ", "Ignorado ($appName): mesma corrida já falada há menos de 30s")
+            }
+            else -> {
+                recentOfferSpokenMs[rideIdentityKey] = now
+                lastSpokenSignatureByPkg[appKey] = rideIdentityKey
+                lastSpokenSignatureAtMs[appKey] = now
+                ClickCertoDiagLog.log(
+                    "VOZ",
+                    "Solicitação enviada ao RideVoiceSpeaker: $appName ${RideCalculator.formatBRL(offer.fareBRL)} (${calc.verdict.name})"
+                )
+                voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName, rideKey = rideIdentityKey)
+            }
         }
 
         // 3) Histórico (busca GPS em segundo plano para nunca atrasar o pop-up)
@@ -1626,9 +1683,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 return treePkg
             }
         }
-        if (!rawPkg.isNullOrEmpty() && rawPkg != "android" && rawPkg != "com.android.systemui") {
-            return rawPkg
-        }
         val title = try { window?.title?.toString()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
         if (title.contains("99") || title.contains("didi")) {
             return DriverSettings.PACKAGE_99
@@ -1638,6 +1692,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         if (title.contains("indrive")) {
             return DriverSettings.PACKAGE_INDRIVE
+        }
+        if (!rawPkg.isNullOrEmpty() && rawPkg != "android" && rawPkg != "com.android.systemui") {
+            return rawPkg
         }
         val winType = try { window?.type ?: -1 } catch (_: Exception) { -1 }
         if (fallbackPkg != null &&
@@ -1680,6 +1737,29 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         val dm = resources.displayMetrics
         val fullScreenArea = dm.widthPixels.toLong() * dm.heightPixels.toLong()
+
+        if (windowList.isEmpty() && activeRoot == null) {
+            ClickCertoDiagLog.logThrottled(
+                key = "scan_empty_wins",
+                tag = "JANELA",
+                message = "Varredura sem janelas (windows=0, activeRoot=null, priority=${priorityPkg ?: "null"})",
+                minIntervalMs = 4_000L
+            )
+        } else if (priorityPkg == null || DriverSettings.is99Package(priorityPkg)) {
+            val summary = windowList.take(6).mapNotNull { w ->
+                val r = try { w.root } catch (_: Exception) { null } ?: return@mapNotNull null
+                val raw = try { r.packageName?.toString()?.trim() } catch (_: Exception) { null }
+                if (!raw.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(raw)) return@mapNotNull null
+                val t = try { w.title?.toString()?.take(18) } catch (_: Exception) { null }
+                if (t.isNullOrBlank()) (raw ?: "null") else "${raw ?: "null"}($t)"
+            }.joinToString(",")
+            ClickCertoDiagLog.logThrottled(
+                key = "scan_summary",
+                tag = "JANELA",
+                message = "Varredura: windows=${windowList.size}, active=${activeRawPkg ?: "null"} [$summary]",
+                minIntervalMs = 4_000L
+            )
+        }
 
         // Varre apenas janelas relevantes (99, Uber, InDrive) e prioriza overlays/popups sobre o mapa
         val resolvedEntries = windowList.mapIndexedNotNull { idx, window ->
@@ -1901,16 +1981,41 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         if (eventPkg == null) {
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                if (rawEventPkg != null &&
-                    rawEventPkg != "android" &&
-                    rawEventPkg != "com.android.systemui" &&
+            if (rawEventPkg.isNullOrBlank() || rawEventPkg == "android") {
+                val nowNeutral = SystemClock.elapsedRealtime()
+                if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    ClickCertoDiagLog.logThrottled(
+                        key = "evt_neutral_state",
+                        tag = "EVENTO",
+                        message = "Evento neutro (${rawEventPkg ?: "null"} / ${AccessibilityEvent.eventTypeToString(eventType)}) -> varrendo janelas",
+                        minIntervalMs = 3_500L
+                    )
+                    lastNeutralScanMs = nowNeutral
+                    scheduleBackgroundScan(priorityPkg = null, force = true)
+                    scheduleBurstFollowUp()
+                } else if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                    (nowNeutral - lastNeutralScanMs) >= 400L
+                ) {
+                    lastNeutralScanMs = nowNeutral
+                    scheduleBackgroundScan(priorityPkg = null, force = false)
+                }
+            } else if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val nonNeutralPkg = rawEventPkg
+                if (nonNeutralPkg != "com.android.systemui" &&
+                    !nonNeutralPkg.contains("rotalucro", ignoreCase = true) &&
+                    !nonNeutralPkg.contains("launcher", ignoreCase = true)
+                ) {
+                    ClickCertoDiagLog.logThrottled(
+                        key = "evt_unmatched_$nonNeutralPkg",
+                        tag = "EVENTO",
+                        message = "Pacote não monitorado em tela: $nonNeutralPkg",
+                        minIntervalMs = 4_000L
+                    )
+                }
+                if (nonNeutralPkg != "com.android.systemui" &&
                     (hasVisibleMonitoredInLastScan || last99InForeground || isAnyClickerActive())
                 ) {
                     scheduleBackgroundScan(priorityPkg = null, force = true)
-                } else if ((rawEventPkg.isNullOrBlank() || rawEventPkg == "android") && hasVisibleMonitoredInLastScan) {
-                    scheduleBackgroundScan(priorityPkg = null, force = true)
-                    scheduleBurstFollowUp()
                 }
             }
             return
@@ -1920,7 +2025,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             ClickCertoDiagLog.logThrottled(
                 key = "evt_99",
                 tag = "EVENTO",
-                message = "99 evento recebido (${AccessibilityEvent.eventTypeToString(eventType)})",
+                message = "99 evento recebido ($eventPkg, raw=${rawEventPkg ?: "null"}, ${AccessibilityEvent.eventTypeToString(eventType)})",
                 minIntervalMs = 2500L
             )
         }
@@ -1946,6 +2051,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val appName = DriverSettings.appNameFromPackage(eventPkg)
             perAppDiagStatus[appName] = "$appName: DESMARCADO na aba Ganhos"
             updateCombinedDiagStatus()
+            if (appName == "99") {
+                ClickCertoDiagLog.logThrottled(
+                    key = "99_disabled_cfg",
+                    tag = "99",
+                    message = "Leitura da 99 bloqueada: opção desmarcada nas configurações (read99Enabled=false)",
+                    minIntervalMs = 4_000L
+                )
+            }
             if (!isWindowChange) return
         }
 

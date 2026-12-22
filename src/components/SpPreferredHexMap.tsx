@@ -20,6 +20,7 @@ import {
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AutoAcceptConfig, AutoAcceptRegionMode, HexGridMode, HexTierId } from '../types/ride';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import {
   applyBrushToPreferredKeys,
   applySpRegionPresetsBatch,
@@ -468,6 +469,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   const [isRegionsExpanded, setIsRegionsExpanded] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [confirmClearMode, setConfirmClearMode] = useState<'all' | 'visible' | null>(null);
 
   const [pencilMode, setPencilMode] = useState(false);
   const pencilModeRef = useRef(false);
@@ -1424,10 +1426,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
             {config.preferredHexKeys.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  pushUndoSnapshot(config.preferredHexKeys);
-                  onChange({ ...config, preferredHexKeys: [] });
-                }}
+                onClick={() => setConfirmClearMode('all')}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -1547,7 +1546,9 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
 
           <div
             className={`relative rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-100 ${
-              isFullscreen ? 'flex-1 min-h-0' : 'h-[520px] sm:h-[620px]'
+              isFullscreen
+                ? 'flex-1 min-h-0 mx-3 sm:mx-5 my-3'
+                : 'h-[520px] sm:h-[620px] mx-5 sm:mx-8 my-4'
             }`}
           >
             <div ref={containerRef} className="w-full h-full z-0" />
@@ -1752,17 +1753,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                 <button
                   type="button"
                   disabled={filteredRegions.length === 0}
-                  onClick={() => {
-                    pushUndoSnapshot(config.preferredHexKeys);
-                    onChange({
-                      ...config,
-                      preferredHexKeys: applySpRegionPresetsBatch(
-                        config.preferredHexKeys,
-                        filteredRegions,
-                        false
-                      ),
-                    });
-                  }}
+                  onClick={() => setConfirmClearMode('visible')}
                   className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40"
                 >
                   Desmarcar visíveis
@@ -1868,6 +1859,39 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
           )}
         </div>
       </section>
+
+      <ConfirmActionModal
+        open={confirmClearMode !== null}
+        title={
+          confirmClearMode === 'visible'
+            ? 'Desmarcar regiões visíveis'
+            : 'Limpar todas as regiões'
+        }
+        message={
+          confirmClearMode === 'visible'
+            ? `Deseja desmarcar as ${filteredRegions.length} regiões visíveis na lista atual?`
+            : `Deseja limpar todas as ${summary.positive} regiões verdes marcadas no mapa?`
+        }
+        confirmLabel={confirmClearMode === 'visible' ? 'Desmarcar' : 'Limpar'}
+        onCancel={() => setConfirmClearMode(null)}
+        onConfirm={() => {
+          if (confirmClearMode === 'all') {
+            pushUndoSnapshot(config.preferredHexKeys);
+            onChange({ ...config, preferredHexKeys: [] });
+          } else if (confirmClearMode === 'visible') {
+            pushUndoSnapshot(config.preferredHexKeys);
+            onChange({
+              ...config,
+              preferredHexKeys: applySpRegionPresetsBatch(
+                config.preferredHexKeys,
+                filteredRegions,
+                false
+              ),
+            });
+          }
+          setConfirmClearMode(null);
+        }}
+      />
     </div>
   );
 }

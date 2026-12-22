@@ -252,7 +252,7 @@ data class DriverSettings(
 }
 
 object ClickCertoDiagLog {
-    private const val MAX_LINES = 80
+    private const val MAX_LINES = 140
     private val lock = Any()
     private val entries = ArrayDeque<String>(MAX_LINES + 2)
     private val throttles = HashMap<String, Long>()

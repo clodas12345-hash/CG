@@ -74,6 +74,7 @@ class FloatingClickerController(
     private val handleEntries = mutableListOf<HandleEntry>()
 
     private var recordOverlayView: View? = null
+    private var confirmOverlayView: View? = null
 
     private val steps = mutableListOf<ClickerStep>()
     var isVisible: Boolean = false
@@ -232,6 +233,7 @@ class FloatingClickerController(
         handler.post {
             stopPlayingImmediate(persistStop = !preserveSavedState)
             stopRecordingOverlay()
+            dismissConfirmOverlay()
             clearHandleWindows()
             bandLayerView?.let {
                 try { wm.removeView(it) } catch (_: Exception) {}
@@ -260,6 +262,7 @@ class FloatingClickerController(
             }
             stopPlayingImmediate(persistStop = false)
             stopRecordingOverlay()
+            dismissConfirmOverlay()
             if (isVisible || wasPlaying) {
                 isSuspendedForSensitiveApp = true
             }
@@ -452,6 +455,116 @@ class FloatingClickerController(
         steps.removeAt(steps.lastIndex)
         reindexSteps()
         rebuildTargets()
+    }
+
+    private fun dismissConfirmOverlay() {
+        confirmOverlayView?.let {
+            try { wm.removeView(it) } catch (_: Exception) {}
+        }
+        confirmOverlayView = null
+    }
+
+    private fun confirmRemoveLastStep() {
+        if (steps.isEmpty()) {
+            Toast.makeText(context, "Nenhum alvo para remover", Toast.LENGTH_SHORT).show()
+            return
+        }
+        dismissConfirmOverlay()
+        val lastNumber = steps.size
+        val backdrop = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#88000000"))
+            setPadding((20 * density).toInt(), (20 * density).toInt(), (20 * density).toInt(), (20 * density).toInt())
+            setOnClickListener { dismissConfirmOverlay() }
+        }
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (18 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 16f * density
+                setColor(Color.parseColor("#0F172A"))
+                setStroke((1.5f * density).toInt().coerceAtLeast(2), Color.parseColor("#334155"))
+            }
+            setOnClickListener { }
+        }
+        val tvTitle = TextView(context).apply {
+            text = "Remover alvo"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val tvMsg = TextView(context).apply {
+            text = "Deseja remover o último alvo (#$lastNumber)?"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 13f
+            setPadding(0, (8 * density).toInt(), 0, (14 * density).toInt())
+        }
+        val btnRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val btnCancel = TextView(context).apply {
+            text = "Cancelar"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding((14 * density).toInt(), (9 * density).toInt(), (14 * density).toInt(), (9 * density).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(Color.parseColor("#1E293B"))
+            }
+            setOnClickListener { dismissConfirmOverlay() }
+        }
+        val spacer = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams((10 * density).toInt(), 1)
+        }
+        val btnConfirm = TextView(context).apply {
+            text = "Remover"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding((14 * density).toInt(), (9 * density).toInt(), (14 * density).toInt(), (9 * density).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(Color.parseColor("#E11D48"))
+            }
+            setOnClickListener {
+                dismissConfirmOverlay()
+                removeLastStep()
+            }
+        }
+        btnRow.addView(btnCancel)
+        btnRow.addView(spacer)
+        btnRow.addView(btnConfirm)
+        card.addView(tvTitle)
+        card.addView(tvMsg)
+        card.addView(btnRow)
+        backdrop.addView(
+            card,
+            LinearLayout.LayoutParams((290 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        try {
+            wm.addView(backdrop, params)
+            confirmOverlayView = backdrop
+        } catch (_: Exception) {
+            Toast.makeText(context, "Não foi possível abrir confirmação", Toast.LENGTH_SHORT).show()
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -722,7 +835,7 @@ class FloatingClickerController(
         bar.addView(btnAddSwipe)
         collapsibleButtons.add(btnAddSwipe)
 
-        val btnRemove = makeBtn("−", "#FFFFFF", 22f, "Remover último alvo") { removeLastStep() }
+        val btnRemove = makeBtn("−", "#FFFFFF", 22f, "Remover último alvo") { confirmRemoveLastStep() }
         bar.addView(btnRemove)
         collapsibleButtons.add(btnRemove)
 
