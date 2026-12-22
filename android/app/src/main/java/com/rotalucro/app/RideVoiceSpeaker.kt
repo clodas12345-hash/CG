@@ -5,19 +5,30 @@ import android.media.AudioAttributes
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
 
+    companion object {
+        const val SAME_RIDE_SPEECH_COOLDOWN_MS = 30_000L
+        private const val SOFT_SPEECH_RATE = 0.95f
+        private const val SOFT_SPEECH_PITCH = 0.94f
+    }
+
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = TextToSpeech(appContext, this)
+
     @Volatile
     private var isReady = false
+
     @Volatile
     private var initFailed = false
     private val pendingQueue = ArrayDeque<String>()
+    private val recentSpokenByKey = ConcurrentHashMap<String, Long>()
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
@@ -26,13 +37,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
                 tts?.setLanguage(Locale.getDefault())
             }
-            tts?.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            tts?.setSpeechRate(1.24f)
+            applySofterVoiceProfile(tts)
             isReady = true
             initFailed = false
             val queued = synchronized(pendingQueue) {
@@ -49,25 +54,138 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    private fun applySofterVoiceProfile(engine: TextToSpeech?) {
+        if (engine == null) return
+        try {
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+        } catch (_: Throwable) {
+            try {
+                engine.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+            } catch (_: Throwable) {
+            }
+        }
+
+        try {
+            val bestSoftVoice = selectSofterPortugueseVoice(engine)
+            if (bestSoftVoice != null) {
+                engine.voice = bestSoftVoice
+            }
+        } catch (_: Throwable) {
+        }
+
+        try {
+            engine.setSpeechRate(SOFT_SPEECH_RATE)
+            engine.setPitch(SOFT_SPEECH_PITCH)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun selectSofterPortugueseVoice(engine: TextToSpeech): Voice? {
+        val voices = try {
+            engine.voices
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        val ptVoices = voices.filter { voice ->
+            voice.locale?.language?.equals("pt", ignoreCase = true) == true
+        }
+        if (ptVoices.isEmpty()) return null
+
+        return ptVoices.maxByOrNull { voice ->
+            var score = 0
+            val loc = voice.locale
+            val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
+            if (loc != null && loc.country.equals("BR", ignoreCase = true)) score += 120
+            if (!voice.isNetworkConnectionRequired) score += 80
+            if (voice.quality >= Voice.QUALITY_HIGH) score += 45
+            else if (voice.quality >= Voice.QUALITY_NORMAL) score += 20
+
+            // Prioriza timbres mais naturais, neurais e suaves em português
+            if (nameLower.contains("wavenet") || nameLower.contains("neural") || nameLower.contains("natural")) {
+                score += 45
+            }
+            if (nameLower.contains("afs") || nameLower.contains("ptd") || nameLower.contains("pte") || nameLower.contains("ptf")) {
+                score += 35
+            }
+            if (nameLower.contains("female") || nameLower.contains("luciana") || nameLower.contains("francisca") || nameLower.contains("camila") || nameLower.contains("vitoria")) {
+                score += 30
+            }
+            if (nameLower.contains("male") || nameLower.contains("robot") || nameLower.contains("espeak") || nameLower.contains("compact")) {
+                score -= 25
+            }
+            score
+        }
+    }
+
     @Volatile
     private var lastSpokenMessage: String? = null
+
     @Volatile
     private var lastSpokenTimeMs: Long = 0L
 
-    fun speakRideVerdict(fareBRL: Double, verdict: RideVerdict, appName: String = "") {
+    fun buildVerdictSpeechMessage(
+        fareBRL: Double,
+        verdict: RideVerdict,
+        appName: String = ""
+    ): String {
         val valueSpeech = formatFareForSpeech(fareBRL)
-        val prefix = if (appName.isNotBlank()) "$appName, " else ""
-        val message = when (verdict) {
-            RideVerdict.GREEN -> "${prefix}Aceitar, $valueSpeech"
-            RideVerdict.YELLOW -> "${prefix}Analisar, $valueSpeech"
-            RideVerdict.RED -> "${prefix}Recusar, $valueSpeech"
+        val phrase = when (verdict) {
+            RideVerdict.GREEN -> "aceitar corrida no valor de $valueSpeech"
+            RideVerdict.YELLOW -> "analisar corrida no valor de $valueSpeech"
+            RideVerdict.RED -> "recusar corrida no valor de $valueSpeech"
         }
+        return if (appName.isNotBlank()) {
+            "$appName, $phrase"
+        } else {
+            phrase.replaceFirstChar { it.uppercase(Locale("pt", "BR")) }
+        }
+    }
+
+    fun speakRideVerdict(
+        fareBRL: Double,
+        verdict: RideVerdict,
+        appName: String = "",
+        rideKey: String = "",
+        bypassCooldown: Boolean = false
+    ) {
+        val message = buildVerdictSpeechMessage(fareBRL, verdict, appName)
         val now = System.currentTimeMillis()
-        if (message == lastSpokenMessage && (now - lastSpokenTimeMs) < 1_200L) {
-            return
+        val effectiveKey = if (rideKey.isNotBlank()) {
+            rideKey
+        } else {
+            "${appName.lowercase(Locale.ROOT)}|${verdict.name}|${(fareBRL.coerceAtLeast(0.0) * 100.0).roundToInt()}"
         }
-        // Se outro app tocou nos últimos 2,2s, adiciona na fila curta; caso contrário interrompe fala antiga e lê na hora
-        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 2_200L) {
+
+        if (!bypassCooldown) {
+            val it = recentSpokenByKey.entries.iterator()
+            while (it.hasNext()) {
+                if ((now - it.next().value) >= 60_000L) {
+                    it.remove()
+                }
+            }
+            val lastForRide = recentSpokenByKey[effectiveKey] ?: 0L
+            if (lastForRide > 0L && (now - lastForRide) < SAME_RIDE_SPEECH_COOLDOWN_MS) {
+                return
+            }
+            if (message == lastSpokenMessage && (now - lastSpokenTimeMs) < SAME_RIDE_SPEECH_COOLDOWN_MS) {
+                return
+            }
+            recentSpokenByKey[effectiveKey] = now
+        }
+
+        // Se outro anúncio diferente tocou nos últimos 3s, coloca na fila; caso contrário lê na hora com calma
+        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 3_000L) {
             TextToSpeech.QUEUE_ADD
         } else {
             TextToSpeech.QUEUE_FLUSH
@@ -102,20 +220,22 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             return
         }
         try {
+            tts?.setSpeechRate(SOFT_SPEECH_RATE)
+            tts?.setPitch(SOFT_SPEECH_PITCH)
             tts?.speak(message, queueMode, null, "ride_${System.currentTimeMillis()}")
         } catch (_: Exception) {
         }
     }
 
-    private fun formatFareForSpeech(value: Double): String {
+    fun formatFareForSpeech(value: Double): String {
         val totalCents = (value.coerceAtLeast(0.0) * 100.0).roundToInt()
         val reais = totalCents / 100
         val centavos = totalCents % 100
         val reaisLabel = if (reais == 1) "1 real" else "$reais reais"
         return when {
             centavos == 0 -> reaisLabel
-            centavos < 10 -> "$reaisLabel e ${if (centavos == 1) "1 centavo" else "$centavos centavos"}"
-            else -> "$reaisLabel e $centavos"
+            centavos == 1 -> "$reaisLabel e 1 centavo"
+            else -> "$reaisLabel e $centavos centavos"
         }
     }
 
@@ -124,6 +244,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             synchronized(pendingQueue) {
                 pendingQueue.clear()
             }
+            recentSpokenByKey.clear()
             isReady = false
             try {
                 tts?.stop()

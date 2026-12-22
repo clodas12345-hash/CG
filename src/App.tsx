@@ -53,6 +53,11 @@ import {
   DEFAULT_DRIVER_SETTINGS,
   formatBRL,
 } from './utils/rideCalculator';
+import {
+  buildRideIdentityKey,
+  shouldAlertSameRide,
+  speakSoftRideVerdict,
+} from './utils/rideVoice';
 import { sanitizePreferredHexKeys } from './utils/spHexGrid';
 
 type WorkspaceTab = 'simulator' | 'ocr' | 'history' | 'heatmap' | 'android';
@@ -171,6 +176,7 @@ export default function App() {
 
   const cycleCounterRef = useRef(0);
   const gestureToggleRef = useRef<'tap' | 'swipe_down'>('tap');
+  const recentPopupAlertMapRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     const timer = window.setTimeout(() => setShowSplash(false), 850);
@@ -309,19 +315,31 @@ export default function App() {
     []
   );
 
-  const notifyRideOffer = useCallback((offer: RideOffer, calc: RideCalculation) => {
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      try {
-        new Notification(`${offer.app}: ${calc.verdictLabel} (${formatBRL(offer.fareBRL)})`, {
-          body: `${formatBRL(calc.grossPerKm)}/km · ${formatBRL(calc.grossPerHour)}/h · ${offer.originAddress}`,
-          icon: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
-          badge: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
-        });
-      } catch {
-        // ignore notification errors in restricted iframes
+  const notifyRideOffer = useCallback(
+    (offer: RideOffer, calc: RideCalculation) => {
+      const rideKey = buildRideIdentityKey(offer);
+      if (!shouldAlertSameRide(rideKey, recentPopupAlertMapRef.current)) {
+        return;
       }
-    }
-  }, []);
+
+      speakSoftRideVerdict(offer, calc, {
+        enabled: settings.voiceReadEnabled ?? true,
+      });
+
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          new Notification(`${offer.app}: ${calc.verdictLabel} (${formatBRL(offer.fareBRL)})`, {
+            body: `${formatBRL(calc.grossPerKm)}/km · ${formatBRL(calc.grossPerHour)}/h · ${offer.originAddress}`,
+            icon: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
+            badge: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
+          });
+        } catch {
+          // ignore notification errors in restricted iframes
+        }
+      }
+    },
+    [settings.voiceReadEnabled]
+  );
 
   const triggerRideOffer = useCallback(
     (preferredApp?: Exclude<RideApp, 'Outro'>) => {
@@ -570,11 +588,12 @@ export default function App() {
   const handleAiRideDetected = useCallback(
     (offer: RideOffer, calc: RideCalculation) => {
       appendToHistory(offer, calc);
+      notifyRideOffer(offer, calc);
       if (automation.enabled) {
         setPauseRemainingMs(automation.pauseOnRideSec * 1000);
       }
     },
-    [appendToHistory, automation.enabled, automation.pauseOnRideSec]
+    [appendToHistory, automation.enabled, automation.pauseOnRideSec, notifyRideOffer]
   );
 
   const handleSeedSampleHistory = useCallback(() => {

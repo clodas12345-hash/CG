@@ -617,7 +617,7 @@ export function AutomationSettingsPanel({
         </div>
 
         {/* Evaluate Mode */}
-        <div className="flex items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
           <span className="text-slate-600 dark:text-slate-400">
             Base de avaliação do semáforo
           </span>
@@ -646,6 +646,25 @@ export function AutomationSettingsPanel({
             </button>
           </div>
         </div>
+
+        <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs cursor-pointer">
+          <div>
+            <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+              Leitura por voz suave e pop-up único (1x a cada 30s por corrida)
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Fala aceitar, analisar ou recusar corrida no valor da chamada com cadência calma.
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.voiceReadEnabled ?? true}
+            onChange={(e) =>
+              onChangeSettings({ ...settings, voiceReadEnabled: e.target.checked })
+            }
+            className="w-4 h-4 rounded accent-emerald-600 shrink-0"
+          />
+        </label>
 
         {/* R$/km and R$/hour inputs */}
         <div className="grid grid-cols-2 gap-3">

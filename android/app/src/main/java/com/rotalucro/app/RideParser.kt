@@ -7,50 +7,50 @@ import kotlin.math.abs
 
 object RideParser {
 
-    private val DURATION_PATTERN = "(?:(\\d+)\\s*h(?:oras?)?(?:\\s*e?\\s*(\\d+)\\s*min(?:uto)?s?)?|(\\d+)\\s*min(?:uto)?s?)"
+    private val DURATION_PATTERN = "(?:~\\s*)?(?:(\\d+)\\s*h(?:oras?)?(?:\\s*e?\\s*(\\d+)\\s*(?:min(?:uto)?s?|m)?)?|(\\d+)\\s*min(?:uto)?s?)"
 
-    // Uber e 99: "6 min • 1.2 km", "6 min / 1.2 km", "6 min | 1.2 km" ou "1 h e 3 min • 28.5 km"
+    // Uber e 99: "6 min • 1.2 km", "6 min / 1.2 km", "~4 min — ~1,2 km" ou "1 h e 3 min • 28.5 km"
     private val UBER_PAIR_REGEX = Regex(
-        "$DURATION_PATTERN\\s*[•·\\-/|]\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\b",
+        "$DURATION_PATTERN\\s*[•·\\-–—/|]\\s*(?:~\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\b",
         RegexOption.IGNORE_CASE
     )
 
-    // 99 e Uber popup claro/escuro e Radar: "3 min (0.7 km)", "3 min • (1.0 km)", "5 minutos (1.3 km)", "24 minutos (10.2 km)"
+    // 99 e Uber popup claro/escuro e Radar: "3 min (0.7 km)", "~4 min (~1,2 km)", "5 minutos (1.3 km)"
     private val NINETY_NINE_POPUP_PAIR_REGEX = Regex(
-        "$DURATION_PATTERN\\s*[•·\\-/|]?\\s*\\(\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)",
+        "$DURATION_PATTERN\\s*[•·\\-–—/|]?\\s*\\(\\s*(?:~\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)",
         RegexOption.IGNORE_CASE
     )
 
-    // 99 lista Solicitações: "(8 min 1,9 km)", "(5 min • 835 m)", "(5 min, 835 m)", "(5 min / 1,9 km)"
+    // 99 lista Solicitações: "(8 min 1,9 km)", "(5 min • 835 m)", "(~4 min • ~1,2 km)", "(5 min / 1,9 km)"
     private val NINETY_NINE_LIST_PAIR_REGEX = Regex(
-        "\\(\\s*$DURATION_PATTERN(?:\\s*[•·\\-/|,;]\\s*|\\s+)(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)",
+        "\\(\\s*$DURATION_PATTERN(?:\\s*[•·\\-–—/|,;]\\s*|\\s+)(?:~\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)",
         RegexOption.IGNORE_CASE
     )
 
-    // Formatos separados por vírgula ou espaço simples: "3 min, 0.7 km" ou "5 minutos 1.3 km"
+    // Formatos separados por vírgula ou espaço simples: "3 min, 0.7 km" ou "~4 min ~1,2 km"
     private val SPACE_COMMA_PAIR_REGEX = Regex(
-        "$DURATION_PATTERN\\s*[,;]?\\s+(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\b",
+        "$DURATION_PATTERN\\s*[,;]?\\s+(?:~\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\b",
         RegexOption.IGNORE_CASE
     )
 
-    // Formatos invertidos: "1,2 km • 6 min", "2.5 km (8 min)", "4,0 km - 11 min", "1,9 km / 8 min", "1,9 km 8 min"
+    // Formatos invertidos: "1,2 km • 6 min", "2.5 km (8 min)", "~1,2 km — ~4 min", "1,9 km / 8 min"
     private val REVERSE_PAIR_REGEX = Regex(
-        "(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*(?:[•·\\-/|,;]|\\(|\\s+)\\s*$DURATION_PATTERN\\s*\\)?",
+        "(?:~\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*(?:[•·\\-–—/|,;]|\\(|\\s+)\\s*$DURATION_PATTERN\\s*\\)?",
         RegexOption.IGNORE_CASE
     )
 
     // Compacto "5m • 1,2 km" / "5m (1,2 km)" / "1,2 km • 5m" (apenas quando pareado explicitamente com km)
     private val COMPACT_M_PAIR_REGEX = Regex(
-        "\\b(\\d{1,3})\\s*m\\s*(?:[•·\\-/|]\\s*|\\(\\s*)(\\d+(?:[.,]\\d+)?)\\s*km\\b\\s*\\)?",
+        "\\b(?:~\\s*)?(\\d{1,3})\\s*m\\s*(?:[•·\\-–—/|]\\s*|\\(\\s*)(?:~\\s*)?(\\d+(?:[.,]\\d+)?)\\s*km\\b\\s*\\)?",
         RegexOption.IGNORE_CASE
     )
     private val REVERSE_COMPACT_M_PAIR_REGEX = Regex(
-        "(\\d+(?:[.,]\\d+)?)\\s*km\\s*[•·\\-/|]\\s*(\\d{1,3})\\s*m\\b",
+        "(?:~\\s*)?(\\d+(?:[.,]\\d+)?)\\s*km\\s*[•·\\-–—/|]\\s*(?:~\\s*)?(\\d{1,3})\\s*m\\b",
         RegexOption.IGNORE_CASE
     )
 
     private val PREFIX_PAIR_CLEAN_REGEX = Regex(
-        "^\\s*(?:\\(\\s*$DURATION_PATTERN(?:\\s*[•·\\-/|,;]\\s*|\\s+)\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)|$DURATION_PATTERN\\s*(?:[•·\\-/|]|\\()\\s*\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)?|\\(?\\s*\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\))\\s*",
+        "^\\s*(?:\\(\\s*$DURATION_PATTERN(?:\\s*[•·\\-–—/|,;]\\s*|\\s+)(?:~\\s*)?\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)|$DURATION_PATTERN\\s*(?:[•·\\-–—/|]|\\()\\s*(?:~\\s*)?\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\)?|\\(?\\s*(?:~\\s*)?\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*\\))\\s*",
         RegexOption.IGNORE_CASE
     )
 
@@ -338,8 +338,8 @@ object RideParser {
     )
 
     private val OFFER_BUTTON_REGEX = Regex(
-        "^\\s*(?:aceitar|aceita|aceito|escolher|pegar|corresponder|combinar|match|selecionar|confirmar|confirma|tenho\\s+interesse|tem\\s+interesse|solicitar|ofertar|oferecer|enviar\\s+oferta|recusar|rejeitar|(?:deslize|deslizar|arraste|arrastar|toque)\\s+para\\s+aceitar)" +
-            "(?:\\s+(?:corrida|viagem|agora|oferta|pedido|tarifa|por\\s+R\\$\\s*[\\d.,]+|R\\$\\s*[\\d.,]+|[·•\\-]?\\s*\\(?\\d+(?::\\d+)?\\s*s?\\)?))*\\s*$",
+        "^\\s*(?:aceitar|aceita|aceito|escolher|pegar|corresponder|combinar|match|selecionar|confirmar|confirma|tenho\\s+interesse|tem\\s+interesse|solicitar|ofertar|oferecer|enviar\\s+oferta|recusar|rejeitar|(?:deslize|deslizar|arraste|arrastar|toque|tocar)\\s+para\\s+aceitar)" +
+            "(?:\\s+(?:corrida|viagem|agora|oferta|pedido|tarifa|(?:por\\s+)?R\\$\\s*[\\d.,]+|[·•\\-–—]?\\s*\\(?\\d+(?::\\d+)?\\s*s?\\)?))*\\s*$",
         RegexOption.IGNORE_CASE
     )
 
@@ -349,7 +349,12 @@ object RideParser {
     )
 
     private val OFFER_BUTTON_FALSE_POSITIVE_REGEX = Regex(
-        "\\b(?:n[ãa]o\\s+aceitar|termos|pol[íi]tica|privacidade|cancelar\\s+viagem|cancelar\\s+corrida|cookie)\\b",
+        "\\b(?:n[ãa]o\\s+aceitar|termos|pol[íi]tica|privacidade|cancelar\\s+viagem|cancelar\\s+corrida|cancelamento|finalizar|concluir|cookie)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val ACCEPT_OR_PICK_CTA_REGEX = Regex(
+        "\\b(?:aceitar|aceita|aceito|escolher|pegar\\s+(?:corrida|viagem)|corresponder|combinar|tenho\\s+interesse|tem\\s+interesse|ofertar|enviar\\s+oferta|desliz(?:e|ar)\\s+para\\s+aceitar|toc(?:ar|que)\\s+para\\s+aceitar)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -370,6 +375,13 @@ object RideParser {
         if (text.isEmpty() || text.length > 140) return false
         if (OFFER_BUTTON_REGEX.matches(text)) return true
         return OFFER_BUTTON_CONTAINS_REGEX.containsMatchIn(text) &&
+            !OFFER_BUTTON_FALSE_POSITIVE_REGEX.containsMatchIn(text)
+    }
+
+    private fun isAcceptOrPickButtonText(raw: String?): Boolean {
+        val text = raw?.trim() ?: return false
+        if (text.isEmpty() || text.length > 100) return false
+        return ACCEPT_OR_PICK_CTA_REGEX.containsMatchIn(text) &&
             !OFFER_BUTTON_FALSE_POSITIVE_REGEX.containsMatchIn(text)
     }
 
@@ -477,7 +489,15 @@ object RideParser {
         val normalized = raw?.toString()?.let { normalizeSpaces(it) } ?: return
         if (normalized.isEmpty()) return
         if (!seenOnNode.add(normalized)) return
-        normalized.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { out.add(it) }
+        val splitLines = normalized.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        splitLines.forEach { out.add(it) }
+        // Se um botão da 99 vier com quebra de linha ("Deslize\npara aceitar" ou "Aceitar\nR$ 18,50"), preserva também a forma junta
+        if (splitLines.size >= 2 && normalized.length <= 72) {
+            val joinedBtn = splitLines.joinToString(" ")
+            if (isOfferButtonText(joinedBtn)) {
+                out.add(joinedBtn)
+            }
+        }
     }
 
     private fun isTopEarningsOrNonOfferNode(
@@ -514,14 +534,14 @@ object RideParser {
             return true
         }
 
-        // Bloqueia o campo de valor recebido no topo da janela principal da Uber ("R$ 67,05") e da 99 ("R$184,89")
-        // (somente em janelas principais altas que começam no topo e texto curto de pílula, nunca em popups/diálogos/listas de oferta).
+        // Bloqueia o campo de valor recebido no topo da janela principal em tela cheia da Uber ("R$ 67,05") e da 99 ("R$184,89")
+        // (apenas em janelas full-height >= 1350px, nunca em popups/diálogos flutuantes de corrida da 99).
         if (!isRealOfferText &&
             rawText.length <= 24 &&
             windowBounds != null &&
             windowBounds.top <= 120 &&
             windowBounds.width() > 100 &&
-            windowBounds.height() >= 820
+            windowBounds.height() >= 1350
         ) {
             val rect = Rect()
             try {
@@ -529,8 +549,8 @@ object RideParser {
             } catch (_: Throwable) {
             }
             if (rect.width() > 0 && rect.height() > 0) {
-                val topZoneBottom = windowBounds.top + (windowBounds.height() * 0.062f)
-                val maxPillHeight = windowBounds.height() * 0.058f
+                val topZoneBottom = windowBounds.top + (windowBounds.height() * 0.055f)
+                val maxPillHeight = windowBounds.height() * 0.052f
                 if (rect.centerY() <= topZoneBottom && rect.height() <= maxPillHeight) {
                     val parent = try { node.parent } catch (_: Throwable) { null }
                     val parentCombined = if (parent != null) {
@@ -546,6 +566,11 @@ object RideParser {
                             parentCombined.contains("pop") ||
                             parentCombined.contains("plus") ||
                             parentCombined.contains("negocia") ||
+                            parentCombined.contains("tarifa") ||
+                            parentCombined.contains("corrida") ||
+                            parentCombined.contains("viagem") ||
+                            parentCombined.contains("embarque") ||
+                            parentCombined.contains("destino") ||
                             parentCombined.contains("min") ||
                             parentCombined.contains("km")
                         )
@@ -587,13 +612,12 @@ object RideParser {
             return true
         }
         val viewId = try { node.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
+        // IMPORTANTE (99): não bloqueia "map_container" / "mapfragment", pois a 99 aninha o card/botão de corrida dentro dele!
         if (viewId.contains("mapview") ||
             viewId.contains("map_view") ||
             viewId.contains("google_map") ||
             viewId.contains("didi_map") ||
-            viewId.contains("mapbox") ||
-            viewId.contains("map_container") ||
-            viewId.contains("mapfragment")
+            viewId.contains("mapbox")
         ) {
             return childCount >= 14
         }
@@ -601,13 +625,32 @@ object RideParser {
         return (cls.contains("mapview") || cls.contains("glsurfaceview")) && childCount >= 12
     }
 
+    private fun isScrollableListContainer(node: AccessibilityNodeInfo): Boolean {
+        val cls = try { node.className?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" }
+        return cls.contains("recyclerview") ||
+            cls.contains("listview") ||
+            cls.contains("scrollview") ||
+            cls.contains("viewpager")
+    }
+
     private fun isOverlayLayerContainer(node: AccessibilityNodeInfo): Boolean {
+        if (isScrollableListContainer(node)) return false
         val viewId = try { node.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-        if (viewId.contains("map")) return false
+        if (viewId.contains("mapview") ||
+            viewId.contains("map_view") ||
+            viewId.contains("google_map") ||
+            viewId.contains("didi_map") ||
+            viewId.contains("mapbox")
+        ) {
+            return false
+        }
         val cls = try { node.className?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" }
         return cls.endsWith("framelayout") ||
             cls.endsWith("coordinatorlayout") ||
             cls.endsWith("relativelayout") ||
+            cls.endsWith("constraintlayout") ||
+            cls.endsWith("linearlayout") ||
+            cls.endsWith("drawerlayout") ||
             cls.contains("composeview")
     }
 
@@ -640,14 +683,26 @@ object RideParser {
         val rawDescSeq = try { node.contentDescription } catch (_: Throwable) { null }
         val rawText = rawTextSeq?.toString()?.let { normalizeSpaces(it) }.orEmpty()
         val rawDesc = rawDescSeq?.toString()?.let { normalizeSpaces(it) }.orEmpty()
+        val count = try { node.childCount } catch (_: Exception) { 0 }
 
-        if (isTopEarningsOrNonOfferNode(node, rawText, rawDesc, windowBounds)) return
+        val suppressNode = isTopEarningsOrNonOfferNode(node, rawText, rawDesc, windowBounds)
+        if (suppressNode) {
+            val combinedLower = "$rawText $rawDesc".lowercase()
+            val isWholePromoSubtree = count <= 2 ||
+                combinedLower.contains("valor recebido") ||
+                combinedLower.contains("99 abastece") ||
+                combinedLower.contains("99abastece") ||
+                combinedLower.contains("posto de serviço") ||
+                combinedLower.contains("posto de servico")
+            if (isWholePromoSubtree) return
+        }
 
         val seenOnNode = HashSet<String>(4)
-        if (rawText.isNotEmpty()) appendNormalizedLines(rawText, seenOnNode, out)
-        if (rawDesc.isNotEmpty()) appendNormalizedLines(rawDesc, seenOnNode, out)
+        if (!suppressNode) {
+            if (rawText.isNotEmpty()) appendNormalizedLines(rawText, seenOnNode, out)
+            if (rawDesc.isNotEmpty()) appendNormalizedLines(rawDesc, seenOnNode, out)
+        }
 
-        val count = try { node.childCount } catch (_: Exception) { 0 }
         if (rawText.isEmpty() && rawDesc.isEmpty()) {
             if (depth <= 6 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 try {
@@ -688,8 +743,8 @@ object RideParser {
         // Quando reverseTopLevel=true, atravessa wrappers estruturais (DecorView/LinearLayout/FrameLayout/CoordinatorLayout)
         // sem inverter listas (RecyclerView/ListView/ScrollView), containers de mapa nem nós com filhos diretos de texto.
         val shouldReverseChildren = reverseTopLevel &&
-            depth < 8 &&
-            count in 2..8 &&
+            depth < 9 &&
+            count in 2..16 &&
             isOverlayLayerContainer(node) &&
             !hasDirectTextChildren(node, count)
         if (shouldReverseChildren) {
@@ -697,11 +752,11 @@ object RideParser {
                 if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) break
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
                 val childCount = try { child.childCount } catch (_: Exception) { 0 }
-                val childCanReverse = depth < 6 && isOverlayLayerContainer(child) && !hasDirectTextChildren(child, childCount)
+                val childCanReverse = depth < 7 && isOverlayLayerContainer(child) && !hasDirectTextChildren(child, childCount)
                 collectNodes(child, out, depth + 1, windowBounds, maxNodes, childCanReverse, maxVisitedNodes, visitedCounter)
             }
         } else {
-            val propagateReverse = reverseTopLevel && depth < 8 && (count == 1 || !isOverlayLayerContainer(node))
+            val propagateReverse = reverseTopLevel && depth < 9 && !isScrollableListContainer(node) && (count == 1 || !isOverlayLayerContainer(node))
             for (i in 0 until count) {
                 if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) break
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
@@ -817,8 +872,8 @@ object RideParser {
             joinedLower.contains("eletric-pro")
     }
 
-    private fun hasStrongOfferHint(joinedLower: String, pairsCount: Int): Boolean {
-        if (IN_TRIP_BLOCK_KEYWORDS.any { joinedLower.contains(it) }) return false
+    private fun hasStrongOfferHint(joinedLower: String, pairsCount: Int, hasAcceptCta: Boolean = false): Boolean {
+        if (!hasAcceptCta && IN_TRIP_BLOCK_KEYWORDS.any { joinedLower.contains(it) }) return false
         if (pairsCount >= 2 && (
                 joinedLower.contains("est. de") ||
                     joinedLower.contains("radar de viagens") ||
@@ -924,6 +979,10 @@ object RideParser {
             if (lines.isEmpty()) return null
             val joined = lines.joinToString(" ").lowercase()
             val hasOfferBtnInAll = lines.any { isOfferButtonText(it) }
+            val hasAcceptOrPickCta = lines.any { isAcceptOrPickButtonText(it) }
+            val isInTripBlocked = IN_TRIP_BLOCK_KEYWORDS.any { joined.contains(it) } && !hasAcceptOrPickCta
+            if (isInTripBlocked) return null
+
             val hasInDriveOffer = isInDrive && (
                 hasOfferBtnInAll ||
                     joined.contains("pedido de viagem") ||
@@ -977,7 +1036,13 @@ object RideParser {
             if (fares.isEmpty()) return null
             val pairs = extractTimeDistancePairs(lines)
             val hasRatePerKm = joined.contains("/km")
-            val has99PopupStruct = is99 && pairs.size >= 2 && (has99CategoryBadge(joined) || extractRating(lines) != "—")
+            val hasIdleUiText = !hasAcceptOrPickCta && !is99List && IDLE_SCREEN_MARKERS.any { joined.contains(it) }
+            val has99PopupStruct = is99 && !hasIdleUiText && pairs.size >= 2 && (
+                has99CategoryBadge(joined) ||
+                    extractRating(lines) != "—" ||
+                    joined.contains("novo") ||
+                    lines.any { looksLikeStreetAddress(cleanAddressText(it)) }
+                )
 
             if (isInDrive) {
                 if (hasInDriveOffer && (pairs.size >= 2 || (allowSinglePair && (pairs.isNotEmpty() || hasRatePerKm)))) {
@@ -988,7 +1053,7 @@ object RideParser {
 
             val hasHint = hasOfferBtnInAll ||
                 is99List ||
-                hasStrongOfferHint(joined, pairs.size) ||
+                hasStrongOfferHint(joined, pairs.size, hasAcceptOrPickCta) ||
                 hasUberRateOrBadge ||
                 has99RateOrBadge ||
                 has99PopupStruct
@@ -1009,23 +1074,26 @@ object RideParser {
 
         // 1) CAMINHO ULTRA-RÁPIDO (1 passagem no topo/Z-order da janela, com cap no MapView):
         // Bottom sheets, pop-ups e lista "< Solicitações" ficam no fim da árvore e são lidos nos primeiros nós em < 30ms.
-        val fastLines = ArrayList<String>(96)
+        val fastLines = ArrayList<String>(128)
         val fastVisited = intArrayOf(0)
         collectNodes(
             node = root,
             out = fastLines,
             windowBounds = resolvedWindowBounds,
-            maxNodes = 180,
+            maxNodes = 260,
             reverseTopLevel = true,
-            maxVisitedNodes = 360,
+            maxVisitedNodes = 480,
             visitedCounter = fastVisited
         )
-        evaluateWindowLines(fastLines, allowSinglePair = isInDrive || is99 || fastVisited[0] < 360)?.let {
+        evaluateWindowLines(fastLines, allowSinglePair = isInDrive || is99 || fastVisited[0] < 480)?.let {
             return it
         }
 
-        // Se toda a janela já foi percorrida em fastLines (< 360 nós) e não havia oferta, retorna imediato (evita revarredura!)
-        if (fastVisited[0] < 360 && !fastLines.any { it.contains("R$", ignoreCase = true) }) {
+        // Se toda a janela já foi percorrida em fastLines sem truncar e não havia nem R$ nem botão, retorna imediato
+        if (fastVisited[0] < 480 &&
+            fastLines.size < 250 &&
+            !fastLines.any { it.contains("R$", ignoreCase = true) || isOfferButtonText(it) }
+        ) {
             return emptyList()
         }
 
@@ -1095,16 +1163,16 @@ object RideParser {
             }
         }
 
-        // 3) Varredura profunda apenas se a passagem rápida atingiu o teto de 360 nós ou havia botão sem pares completos
-        if (fastVisited[0] >= 360 || buttonNodes.isNotEmpty()) {
-            val deepLines = ArrayList<String>(140)
+        // 3) Varredura profunda apenas se a passagem rápida atingiu o teto de nós ou havia botão sem pares completos
+        if (fastVisited[0] >= 480 || fastLines.size >= 250 || buttonNodes.isNotEmpty()) {
+            val deepLines = ArrayList<String>(160)
             collectNodes(
                 node = root,
                 out = deepLines,
                 windowBounds = resolvedWindowBounds,
-                maxNodes = 360,
+                maxNodes = 420,
                 reverseTopLevel = true,
-                maxVisitedNodes = 780
+                maxVisitedNodes = 900
             )
             evaluateWindowLines(deepLines, allowSinglePair = true)?.let {
                 return it
@@ -1261,7 +1329,7 @@ object RideParser {
                 continue
             }
             val lineStartsWithPlus = line.trimStart().startsWith("+")
-            if (prevTrim == "+" || prevTrim.endsWith("+")) {
+            if (prevTrim == "+" || Regex("(?:^|\\s)\\+$").containsMatchIn(prevTrim)) {
                 continue
             }
             if (fareMatches.size <= 1 && lineStartsWithPlus) {
@@ -1362,32 +1430,44 @@ object RideParser {
             val line = PAIR_NOISE_STRIP_REGEX.replace(rawLine, " ")
             if (line.isBlank()) continue
             var matchedForward = false
+            val lineForwardMatches = mutableListOf<Triple<IntRange, Pair<Int, Double>, String>>()
             for (regex in listOf(UBER_PAIR_REGEX, NINETY_NINE_POPUP_PAIR_REGEX, NINETY_NINE_LIST_PAIR_REGEX, SPACE_COMMA_PAIR_REGEX)) {
                 val matches = regex.findAll(line).toList()
                 if (matches.isEmpty()) continue
-                matchedForward = true
                 for (m in matches) {
                     val mins = parseDurationFromGroups(m.groupValues[1], m.groupValues[2], m.groupValues[3])
                     val km = parseDistanceKm(m.groupValues[4], m.groupValues[5])
                     if (mins != null && km != null && km >= 0.0 && (mins > 0 || km > 0.0)) {
-                        val safeMins = mins.coerceAtLeast(1)
-                        val afterMatch = line.substring(m.range.last + 1)
-                        val remainder = cleanAddressText(afterMatch)
-                        val last = pairs.lastOrNull()
-                        val isSamePairNearby = last != null &&
-                            last.mins == safeMins &&
-                            abs(last.km - km) < 0.001 &&
-                            (i - last.lineIndex) in 0..4
-                        if (isSamePairNearby && last != null) {
-                            if (last.sameLineRemainder.isBlank() && remainder.isNotBlank()) {
-                                pairs[pairs.lastIndex] = last.copy(sameLineRemainder = remainder)
-                            }
-                        } else {
-                            pairs.add(PairOccurrence(i, safeMins, km, remainder))
+                        val overlaps = lineForwardMatches.any { existing ->
+                            m.range.first <= existing.first.last && m.range.last >= existing.first.first
+                        }
+                        if (!overlaps) {
+                            val safeMins = mins.coerceAtLeast(1)
+                            val afterMatch = line.substring(m.range.last + 1)
+                            val remainder = cleanAddressText(afterMatch)
+                            lineForwardMatches.add(Triple(m.range, safeMins to km, remainder))
                         }
                     }
                 }
-                break
+            }
+            if (lineForwardMatches.isNotEmpty()) {
+                matchedForward = true
+                lineForwardMatches.sortBy { it.first.first }
+                for ((_, durDist, remainder) in lineForwardMatches) {
+                    val (safeMins, km) = durDist
+                    val last = pairs.lastOrNull()
+                    val isSamePairNearby = last != null &&
+                        last.mins == safeMins &&
+                        abs(last.km - km) < 0.001 &&
+                        (i - last.lineIndex) in 0..4
+                    if (isSamePairNearby && last != null) {
+                        if (last.sameLineRemainder.isBlank() && remainder.isNotBlank()) {
+                            pairs[pairs.lastIndex] = last.copy(sameLineRemainder = remainder)
+                        }
+                    } else {
+                        pairs.add(PairOccurrence(i, safeMins, km, remainder))
+                    }
+                }
             }
             if (!matchedForward) {
                 val revMatches = REVERSE_PAIR_REGEX.findAll(line).toList()
@@ -1430,8 +1510,7 @@ object RideParser {
         }
 
         // Suporte nativo aos selos do mapa do inDrive e layouts com tempo e distância em TextViews separados (99/Uber):
-        // linha i = "3 min" (ou "Embarque: 3 min"), linha i+1 = "1,3 km" (e "23 min" / "9,7 km")
-        // Não casa "~1,3 km" do rodapé ou taxas "/km" com tempos não relacionados.
+        // linha i = "3 min" ou "~4 min", linha i+1 = "1,3 km" ou "~1,2 km"
         if (pairs.size < 2) {
             val usedIndexes = mutableSetOf<Int>()
             val sepSet = setOf("•", "·", "-", "–", "—", "|", "(", ")", "embarque", "viagem", "distância", "distancia", "tempo")
@@ -1439,7 +1518,7 @@ object RideParser {
                 if (i in usedIndexes || i + 1 >= lines.size) continue
                 val cur = lines[i].trim()
                 val curLower = cur.lowercase()
-                if (cur.startsWith("~") || curLower.contains("/km") || curLower.contains("km/h")) continue
+                if (curLower.contains("/km") || curLower.contains("km/h") || curLower.contains("para retirada") || curLower.contains("chegue antes")) continue
                 var partnerIdx = i + 1
                 var next = lines[partnerIdx].trim()
                 if (next.lowercase().trimEnd(':') in sepSet && i + 2 < lines.size && (i + 2) !in usedIndexes) {
@@ -1448,7 +1527,7 @@ object RideParser {
                 }
                 if (partnerIdx in usedIndexes) continue
                 val nextLower = next.lowercase()
-                if (next.startsWith("~") || nextLower.contains("/km") || nextLower.contains("km/h")) continue
+                if (nextLower.contains("/km") || nextLower.contains("km/h") || nextLower.contains("para retirada") || nextLower.contains("chegue antes")) continue
 
                 val durCur = PURE_DURATION_REGEX.find(cur) ?: RELAXED_DURATION_LINE_REGEX.find(cur)
                 val distNext = PURE_DIST_REGEX.find(next) ?: RELAXED_DIST_LINE_REGEX.find(next)
@@ -1692,7 +1771,8 @@ object RideParser {
         } else null
 
         val hasOfferButton = lines.any { line -> isOfferButtonText(line) }
-        val hasStrongCard = hasStrongOfferHint(joinedAll, structuredPairs.size)
+        val hasAcceptOrPickCta = lines.any { line -> isAcceptOrPickButtonText(line) }
+        val hasStrongCard = hasStrongOfferHint(joinedAll, structuredPairs.size, hasAcceptOrPickCta)
         val hasInDriveHeader = isInDrive && (
             joinedAll.contains("pedido de viagem") ||
                 joinedAll.contains("ofereça sua tarifa") ||
@@ -1731,8 +1811,8 @@ object RideParser {
                 joinedAll.contains("preço dinâmico") ||
                 joinedAll.contains("preco dinamico")
             )
-        val isInTripScreen = IN_TRIP_BLOCK_KEYWORDS.any { joinedAll.contains(it) } &&
-            (!hasOfferButton || joinedAll.contains("iniciar viagem") || joinedAll.contains("finalizar viagem") || joinedAll.contains("cheguei ao local"))
+        // Permite corridas encadeadas (ex.: nova oferta com botão Aceitar/Escolher sobre tela "Finalizar viagem" da 99)
+        val isInTripScreen = IN_TRIP_BLOCK_KEYWORDS.any { joinedAll.contains(it) } && !hasAcceptOrPickCta
         if (isInTripScreen) return null
 
         val has99ListHeader = is99 && (
@@ -1740,14 +1820,20 @@ object RideParser {
                 joinedAll.contains("solicitacoes") ||
                 joinedAll.contains("escolha uma")
             )
-        val has99PopupHeader = is99 && (
+        val hasIdleUiMarkers = !hasAcceptOrPickCta && !has99ListHeader && IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }
+        val has99PopupHeader = is99 && !hasIdleUiMarkers && (
             is99OfferText(joinedAll) ||
                 joinedAll.contains("prioritário") ||
                 joinedAll.contains("prioritario") ||
                 (joinedAll.contains("corridas") && joinedAll.contains("/km")) ||
                 joinedAll.contains("/km") ||
                 appDisplayedRatePerKm != null ||
-                (structuredPairs.size >= 2 && (has99CategoryBadge(joinedAll) || extractRating(lines) != "—"))
+                (structuredPairs.size >= 2 && (
+                    has99CategoryBadge(joinedAll) ||
+                        extractRating(lines) != "—" ||
+                        joinedAll.contains("novo") ||
+                        lines.any { looksLikeStreetAddress(cleanAddressText(it)) }
+                    ))
             )
         val hasLooseDistAndTime = (is99 || isUber || isInDrive) &&
             DIST_WORD_REGEX.containsMatchIn(joinedAll) &&
@@ -1859,7 +1945,7 @@ object RideParser {
         } else {
             val safeText = lines.filter { line ->
                 val lower = line.lowercase()
-                !lower.trimStart().startsWith("~") &&
+                !lower.contains("para retirada") &&
                     !lower.contains("/km") &&
                     !lower.contains("/hr") &&
                     !lower.contains("/h") &&

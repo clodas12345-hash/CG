@@ -24,6 +24,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -132,7 +133,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private data class PendingOffer(
         val id: String,
         val timestampMs: Long,
-        val savedCard: SavedRideCard
+        val savedCard: SavedRideCard,
+        val rideIdentityKey: String = ""
     )
 
     @Volatile
@@ -148,8 +150,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var touchWatcherView: View? = null
     private var touchWatcherWm: WindowManager? = null
     private val lastOfferSignatures = ConcurrentHashMap<String, String>()
+    private val lastRideIdentityKeys = ConcurrentHashMap<String, String>()
     private val lastOfferTimestamps = ConcurrentHashMap<String, Long>()
     private val recentOfferShownMs = ConcurrentHashMap<String, Long>()
+    private val recentOfferSpokenMs = ConcurrentHashMap<String, Long>()
     private val dismissedOfferSignatures = ConcurrentHashMap<String, String>()
     private val dismissedOfferTimestamps = ConcurrentHashMap<String, Long>()
     private val lastSpokenSignatureByPkg = ConcurrentHashMap<String, String>()
@@ -517,7 +521,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
                     AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
                     AccessibilityEvent.TYPE_WINDOWS_CHANGED or
-                    AccessibilityEvent.TYPE_VIEW_CLICKED
+                    AccessibilityEvent.TYPE_VIEW_CLICKED or
+                    AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
                 feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
                 notificationTimeout = 0L
                 // Não restringe packageNames no SO para não perder eventos de 99 clonada/perfil de trabalho/DiDi;
@@ -563,7 +568,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 // Só força root.refresh() em mudança real de janela ou quando já há indício de cartaz (evita travar em mapa parado)
                 val nowRefresh = SystemClock.elapsedRealtime()
                 val lastRefresh = lastRefreshByPackageMs[refreshKey] ?: 0L
-                val minRefreshInterval = if (cardLines.isNotEmpty()) 250L else 1_200L
+                val minRefreshInterval = if (cardLines.isNotEmpty()) 250L else 450L
                 if (forceRefreshNode || (nowRefresh - lastRefresh) >= minRefreshInterval) {
                     lastRefreshByPackageMs[refreshKey] = nowRefresh
                     val refreshed = try { root.refresh() } catch (_: Exception) { false }
@@ -599,7 +604,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val now = System.currentTimeMillis()
-        val sameOfferCooldownMs = 1_800L
+        val sameRideCooldownMs = 30_000L
         val normalizedOrigin = offer.originAddress
             .trim()
             .lowercase(java.util.Locale.ROOT)
@@ -612,34 +617,50 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val totalKmKey = String.format(java.util.Locale.US, "%.1f", offer.pickupDistanceKm + offer.tripDistanceKm)
         val totalMinKey = offer.pickupTimeMin + offer.tripTimeMin
         val signature = "${fareFormatted}_${totalKmKey}_${totalMinKey}_${normalizedOrigin}_$normalizedDest"
-        val offerKey = "$appKey|$signature"
 
-        // Limpa registros antigos para manter o mapa enxuto
-        val it = recentOfferShownMs.entries.iterator()
-        while (it.hasNext()) {
-            if ((now - it.next().value) >= 60_000L) {
-                it.remove()
+        val hasRealOrigin = normalizedOrigin.isNotBlank() && !normalizedOrigin.startsWith("embarque detectado")
+        val hasRealDest = normalizedDest.isNotBlank() && !normalizedDest.startsWith("destino detectado")
+        val rideIdentityKey = if (hasRealOrigin || hasRealDest) {
+            "$appKey|$fareFormatted|${normalizedOrigin.take(36)}|${normalizedDest.take(36)}"
+        } else {
+            "$appKey|$fareFormatted|$totalKmKey"
+        }
+
+        // Limpa apenas registros com mais de 60s para manter a memória enxuta sem perder a janela de 30s
+        val itShown = recentOfferShownMs.entries.iterator()
+        while (itShown.hasNext()) {
+            if ((now - itShown.next().value) >= 60_000L) {
+                itShown.remove()
+            }
+        }
+        val itSpoken = recentOfferSpokenMs.entries.iterator()
+        while (itSpoken.hasNext()) {
+            if ((now - itSpoken.next().value) >= 60_000L) {
+                itSpoken.remove()
             }
         }
 
-        val lastShownSame = recentOfferShownMs[offerKey] ?: 0L
+        val lastShownSame = recentOfferShownMs[rideIdentityKey] ?: 0L
+        val withinSameRide30s = lastShownSame > 0L && (now - lastShownSame) < sameRideCooldownMs
         val dismissedSig = dismissedOfferSignatures[appKey]
         val dismissedAt = dismissedOfferTimestamps[appKey] ?: 0L
-        val recentlyDismissedSame = dismissedSig == signature && (now - dismissedAt) < sameOfferCooldownMs
+        val recentlyDismissedSame = (dismissedSig == signature || dismissedSig == rideIdentityKey) &&
+            (now - dismissedAt) < sameRideCooldownMs
         val lastSig = lastOfferSignatures[appKey]
-        val isOverlayCurrentlyOpen = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
-        val isSameOfferStillVisible = signature == lastSig && (now - (lastOfferTimestamps[appKey] ?: 0L)) < 18_000L
-        val isBounceRecent = (now - lastShownSame) < (if (isOverlayCurrentlyOpen) sameOfferCooldownMs else 800L)
+        val lastRideKey = lastRideIdentityKeys[appKey]
+        val isSameOfferStillVisible = (signature == lastSig || rideIdentityKey == lastRideKey) &&
+            (now - (lastOfferTimestamps[appKey] ?: 0L)) < sameRideCooldownMs
         val nowMono = SystemClock.elapsedRealtime()
-        if (isSameOfferStillVisible || isBounceRecent || recentlyDismissedSame) {
+        if (withinSameRide30s || isSameOfferStillVisible || recentlyDismissedSame) {
             activeOfferLastSeenMs[appKey] = nowMono
             missedOfferScanCount[appKey] = 0
             foundOfferPackages.add(appKey)
             return true
         }
         lastOfferSignatures[appKey] = signature
+        lastRideIdentityKeys[appKey] = rideIdentityKey
         lastOfferTimestamps[appKey] = now
-        recentOfferShownMs[offerKey] = now
+        recentOfferShownMs[rideIdentityKey] = now
         dismissedOfferSignatures.remove(appKey)
         dismissedOfferTimestamps.remove(appKey)
         activeOfferShownMs[appKey] = nowMono
@@ -702,18 +723,26 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
         pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
 
-        // 2) Leitura em voz alta (sempre que surgir uma corrida nova neste aplicativo)
-        val alreadySpokenSame = lastSpokenSignatureByPkg[appKey] == signature &&
-            (now - (lastSpokenSignatureAtMs[appKey] ?: 0L)) < 18_000L
+        // 2) Leitura em voz alta suave (apenas 1 vez a cada 30 segundos para a mesma corrida)
+        val lastSpokenSame = recentOfferSpokenMs[rideIdentityKey] ?: 0L
+        val alreadySpokenSame = (lastSpokenSame > 0L && (now - lastSpokenSame) < sameRideCooldownMs) ||
+            ((lastSpokenSignatureByPkg[appKey] == signature || lastSpokenSignatureByPkg[appKey] == rideIdentityKey) &&
+                (now - (lastSpokenSignatureAtMs[appKey] ?: 0L)) < sameRideCooldownMs)
         if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized && !alreadySpokenSame) {
-            lastSpokenSignatureByPkg[appKey] = signature
+            recentOfferSpokenMs[rideIdentityKey] = now
+            lastSpokenSignatureByPkg[appKey] = rideIdentityKey
             lastSpokenSignatureAtMs[appKey] = now
-            voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName)
+            voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName, rideKey = rideIdentityKey)
         }
 
         // 3) Histórico (busca GPS em segundo plano para nunca atrasar o pop-up)
         val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
-        pendingOffers[appKey] = PendingOffer(id = offer.id, timestampMs = now, savedCard = savedCard)
+        pendingOffers[appKey] = PendingOffer(
+            id = offer.id,
+            timestampMs = now,
+            savedCard = savedCard,
+            rideIdentityKey = rideIdentityKey
+        )
         ioExecutor.execute {
             try {
                 val coords = getLastKnownLocationSafe()
@@ -855,7 +884,15 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             handler.post {
                 val activePending = pendingOffers[pkg] ?: return@post
                 if (activePending.id != offerId) return@post
-                performAutoAcceptClick(pkg, offerId, offer.fareBRL, settings.voiceReadEnabled, reasonLabel, attempt = 0)
+                performAutoAcceptClick(
+                    pkg = pkg,
+                    offerId = offerId,
+                    fareBRL = offer.fareBRL,
+                    speak = settings.voiceReadEnabled,
+                    reasonLabel = reasonLabel,
+                    attempt = 0,
+                    rideIdentityKey = activePending.rideIdentityKey
+                )
             }
         }
     }
@@ -994,7 +1031,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         fareBRL: Double,
         speak: Boolean,
         reasonLabel: String = "Região preferida",
-        attempt: Int = 0
+        attempt: Int = 0,
+        rideIdentityKey: String = ""
     ) {
         val now = System.currentTimeMillis()
         if ((now - lastAutoAcceptMs) < 3_000L) return
@@ -1003,7 +1041,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val seenRootHashes = mutableSetOf<Int>()
         try {
             rootInActiveWindow?.let {
-                if (isSameMonitoredApp(it.packageName?.toString(), pkg) && seenRootHashes.add(System.identityHashCode(it))) {
+                val rPkg = resolveWindowPackageName(null, it, pkg)
+                if (isSameMonitoredApp(rPkg, pkg) && seenRootHashes.add(System.identityHashCode(it))) {
                     roots.add(it)
                 }
             }
@@ -1012,7 +1051,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         try {
             windows?.forEach { w ->
                 val r = try { w.root } catch (_: Exception) { null }
-                if (r != null && isSameMonitoredApp(r.packageName?.toString(), pkg) && seenRootHashes.add(System.identityHashCode(r))) {
+                val rPkg = if (r != null) resolveWindowPackageName(w, r, pkg) else null
+                if (r != null && isSameMonitoredApp(rPkg, pkg) && seenRootHashes.add(System.identityHashCode(r))) {
                     roots.add(r)
                 }
             }
@@ -1025,7 +1065,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 handler.postDelayed({
                     val activePending = pendingOffers[pkg] ?: return@postDelayed
                     if (activePending.id != offerId) return@postDelayed
-                    performAutoAcceptClick(pkg, offerId, fareBRL, speak, reasonLabel, attempt + 1)
+                    performAutoAcceptClick(pkg, offerId, fareBRL, speak, reasonLabel, attempt + 1, rideIdentityKey)
                 }, 220L)
             } else {
                 lastScanStatus = "Aceite auto: botão Aceitar/Confirmar não encontrado"
@@ -1074,8 +1114,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 "ACCEPTED",
                 "ACEITA AUTOMATICAMENTE (${RideCalculator.formatBRL(fareBRL)}) · $reasonLabel"
             )
-            if (speak && ::voiceSpeaker.isInitialized) {
-                voiceSpeaker.speakRideVerdict(fareBRL, RideVerdict.GREEN, DriverSettings.appNameFromPackage(pkg))
+            val alreadySpoken30s = rideIdentityKey.isNotBlank() &&
+                (now - (recentOfferSpokenMs[rideIdentityKey] ?: 0L)) < 30_000L
+            if (speak && ::voiceSpeaker.isInitialized && !alreadySpoken30s) {
+                if (rideIdentityKey.isNotBlank()) recentOfferSpokenMs[rideIdentityKey] = now
+                voiceSpeaker.speakRideVerdict(
+                    fareBRL,
+                    RideVerdict.GREEN,
+                    DriverSettings.appNameFromPackage(pkg),
+                    rideKey = rideIdentityKey
+                )
             }
         }
     }
@@ -1138,9 +1186,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private fun clearOfferState(appKey: String) {
         lastOfferSignatures.remove(appKey)
+        lastRideIdentityKeys.remove(appKey)
         lastOfferTimestamps.remove(appKey)
-        lastSpokenSignatureByPkg.remove(appKey)
-        lastSpokenSignatureAtMs.remove(appKey)
     }
 
     private fun reconcileActiveOverlays(
@@ -1197,7 +1244,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private fun markOfferDismissedByUser(appKey: String) {
         val slotKey = appSlotKey(appKey)
         clearOverlayTracking(slotKey)
-        val sig = lastOfferSignatures[slotKey]
+        val sig = lastRideIdentityKeys[slotKey] ?: lastOfferSignatures[slotKey]
         if (sig != null) {
             dismissedOfferSignatures[slotKey] = sig
             dismissedOfferTimestamps[slotKey] = System.currentTimeMillis()
@@ -1342,6 +1389,70 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun resolvePackageFromTree(
+        node: AccessibilityNodeInfo?,
+        depth: Int = 0,
+        visited: IntArray = intArrayOf(0)
+    ): String? {
+        if (node == null || depth > 5 || visited[0] >= 42) return null
+        visited[0]++
+        val nodePkg = try { node.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        if (!nodePkg.isNullOrEmpty() && isMonitoredPackage(nodePkg)) {
+            return nodePkg
+        }
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        val limit = minOf(count, 10)
+        // Verifica filhos do fim para o começo e também do início (overlays costumam ficar nas pontas)
+        for (i in 0 until limit) {
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            resolvePackageFromTree(child, depth + 1, visited)?.let { return it }
+        }
+        if (count > limit) {
+            for (i in (count - 1) downTo maxOf(limit, count - 6)) {
+                val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+                resolvePackageFromTree(child, depth + 1, visited)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun resolveWindowPackageName(
+        window: AccessibilityWindowInfo?,
+        root: AccessibilityNodeInfo?,
+        fallbackPkg: String? = null
+    ): String? {
+        val rawPkg = try { root?.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        if (!rawPkg.isNullOrEmpty() && isMonitoredPackage(rawPkg)) {
+            return rawPkg
+        }
+        // Em diálogos flutuantes e overlays da 99, o nó raiz pode vir com packageName nulo ou "android"
+        val treePkg = resolvePackageFromTree(root)
+        if (!treePkg.isNullOrEmpty()) {
+            return treePkg
+        }
+        if (!rawPkg.isNullOrEmpty() && rawPkg != "android" && rawPkg != "com.android.systemui") {
+            return rawPkg
+        }
+        val title = try { window?.title?.toString()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
+        if (title.contains("99") || title.contains("didi")) {
+            return DriverSettings.PACKAGE_99
+        }
+        if (title.contains("uber")) {
+            return DriverSettings.PACKAGE_UBER
+        }
+        if (title.contains("indrive")) {
+            return DriverSettings.PACKAGE_INDRIVE
+        }
+        val winType = try { window?.type ?: -1 } catch (_: Exception) { -1 }
+        if (fallbackPkg != null &&
+            isMonitoredPackage(fallbackPkg) &&
+            (winType == AccessibilityWindowInfo.TYPE_APPLICATION_OVERLAY || winType == AccessibilityWindowInfo.TYPE_SYSTEM)
+        ) {
+            return fallbackPkg
+        }
+        return rawPkg
+    }
+
     private fun executeWindowScan(priorityPkg: String?, force: Boolean) {
         val nowMono = SystemClock.elapsedRealtime()
         lastFullWindowScanMs = nowMono
@@ -1352,34 +1463,52 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val visiblePackages = mutableSetOf<String>()
         var anyMonitoredVisible = false
 
-        // Varre TODAS as janelas da tela dividida do tablet de forma independente (99, Uber, InDrive).
-        // getWindows() já vem ordenado da camada mais alta (popup/diálogo) para a mais baixa (mapa/fundo).
-        val windowList = try { windows } catch (_: Exception) { emptyList() }
-        val orderedWindows = if (priorityPkg != null && windowList.size > 1) {
-            windowList.sortedBy { w ->
-                val p = try { w.root?.packageName?.toString() } catch (_: Exception) { null }
-                if (isSameMonitoredApp(p, priorityPkg)) 0 else 1
-            }
-        } else {
-            windowList
-        }
+        val dm = resources.displayMetrics
+        val fullScreenArea = dm.widthPixels.toLong() * dm.heightPixels.toLong()
 
-        for ((wIdx, window) in orderedWindows.withIndex()) {
-            val root = try { window.root } catch (_: Exception) { null } ?: continue
-            val pkg = try { root.packageName?.toString() } catch (_: Exception) { null } ?: continue
-            if (isMonitoredPackage(pkg)) {
+        // Varre TODAS as janelas (pop-ups flutuantes, diálogos e tela dividida) de forma independente (99, Uber, InDrive).
+        // Prioriza janelas de overlay/diálogo flutuante (comuns na 99) sobre a janela de mapa de fundo.
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        val resolvedEntries = windowList.mapIndexedNotNull { idx, window ->
+            val root = try { window.root } catch (_: Exception) { null } ?: return@mapIndexedNotNull null
+            val pkg = resolveWindowPackageName(window, root, priorityPkg) ?: return@mapIndexedNotNull null
+            val winType = try { window.type } catch (_: Exception) { AccessibilityWindowInfo.TYPE_APPLICATION }
+            val bounds = Rect()
+            try {
+                window.getBoundsInScreen(bounds)
+            } catch (_: Exception) {
+            }
+            val area = if (bounds.width() > 0 && bounds.height() > 0) {
+                bounds.width().toLong() * bounds.height().toLong()
+            } else fullScreenArea
+            val isFloatingOverlay = winType == AccessibilityWindowInfo.TYPE_APPLICATION_OVERLAY ||
+                winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
+                (fullScreenArea > 0L && area in 1L until (fullScreenArea * 82L / 100L))
+            val isMonitored = isMonitoredPackage(pkg)
+            val tier = when {
+                isMonitored && isFloatingOverlay -> 0
+                isMonitored && priorityPkg != null && isSameMonitoredApp(pkg, priorityPkg) -> 1
+                isMonitored -> 2
+                else -> 3
+            }
+            Triple(Triple(tier, idx, pkg), Triple(window, root, bounds), isMonitored)
+        }.sortedWith(compareBy<Triple<Triple<Int, Int, String>, Triple<AccessibilityWindowInfo, AccessibilityNodeInfo, Rect>, Boolean>> { it.first.first }.thenBy { it.first.second })
+
+        for (entry in resolvedEntries) {
+            val idx = entry.first.second
+            val pkg = entry.first.third
+            val window = entry.second.first
+            val root = entry.second.second
+            val bounds = entry.second.third
+            val isMonitored = entry.third
+            if (isMonitored) {
                 anyMonitoredVisible = true
             }
             val appKey = appSlotKey(pkg)
             visiblePackages.add(appKey)
             if (!isPackageEnabledForReading(pkg, settings) || appKey in foundOfferPackages) continue
 
-            val bounds = Rect()
-            try {
-                window.getBoundsInScreen(bounds)
-            } catch (_: Exception) {
-            }
-            val winId = try { window.id } catch (_: Exception) { wIdx }
+            val winId = try { window.id } catch (_: Exception) { idx }
             val forceWinRefresh = force && (priorityPkg == null || isSameMonitoredApp(pkg, priorityPkg))
             processRootNode(
                 pkg = pkg,
@@ -1395,7 +1524,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         // Garante leitura também via rootInActiveWindow caso alguma janela não esteja em windows
         val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
-        val activePkg = try { activeRoot?.packageName?.toString() } catch (_: Exception) { null }
+        val activePkg = resolveWindowPackageName(null, activeRoot, priorityPkg)
         if (activePkg != null) {
             if (isMonitoredPackage(activePkg)) {
                 anyMonitoredVisible = true
@@ -1494,9 +1623,25 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Restrito exclusivamente aos 3 aplicativos monitorados (Uber, 99 e InDrive)
-        val eventPkg = event.packageName?.toString()
-        if (eventPkg == null || !isMonitoredPackage(eventPkg)) return
+        // Resolve pacote pelo evento ou pelo nó fonte (diálogos/overlays da 99 podem vir com packageName nulo ou "android")
+        val rawEventPkg = event.packageName?.toString()
+        val eventPkg = when {
+            rawEventPkg != null && isMonitoredPackage(rawEventPkg) -> rawEventPkg
+            else -> {
+                val srcPkg = try { event.source?.packageName?.toString() } catch (_: Exception) { null }
+                if (srcPkg != null && isMonitoredPackage(srcPkg)) srcPkg else null
+            }
+        }
+        if (eventPkg == null) {
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                (rawEventPkg.isNullOrBlank() || rawEventPkg == "android") &&
+                hasVisibleMonitoredInLastScan
+            ) {
+                scheduleBackgroundScan(priorityPkg = null, force = true)
+                scheduleBurstFollowUp()
+            }
+            return
+        }
 
         ensureForegroundWatchdog()
 
@@ -1509,7 +1654,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             return
         }
 
-        val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
         val hasOfferCue = !isWindowChange && eventLooksLikeOfferCue(event)
         val settings = getSettingsFast(forceRefresh = isWindowChange)
         val appKey = appSlotKey(eventPkg)
@@ -1546,7 +1692,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         var bestArea = 0L
         for (window in windowList) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
-            val pkg = try { root.packageName?.toString() } catch (_: Exception) { null } ?: continue
+            val pkg = resolveWindowPackageName(window, root, packageName) ?: continue
             if (isSameMonitoredApp(pkg, packageName)) {
                 val r = Rect()
                 try {
@@ -1562,7 +1708,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         if (bestRect != null) return bestRect
         val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
-        val activePkg = try { activeRoot?.packageName?.toString() } catch (_: Exception) { null }
+        val activePkg = resolveWindowPackageName(null, activeRoot, packageName)
         if (activeRoot != null && isSameMonitoredApp(activePkg, packageName)) {
             val r = Rect()
             try {

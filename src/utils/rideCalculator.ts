@@ -22,6 +22,7 @@ export const DEFAULT_DRIVER_SETTINGS: DriverSettings = {
   electricityPricePerKwh: 0.85,
   electricKmPerKwh: 6.8,
   electricMaintenancePerKm: 0.07,
+  voiceReadEnabled: true,
   evaluateOn: 'gross',
 };
 

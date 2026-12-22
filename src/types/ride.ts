@@ -34,6 +34,7 @@ export interface DriverSettings {
   electricityPricePerKwh?: number;
   electricKmPerKwh?: number;
   electricMaintenancePerKm?: number;
+  voiceReadEnabled?: boolean;
   evaluateOn: 'gross' | 'net';
 }
 

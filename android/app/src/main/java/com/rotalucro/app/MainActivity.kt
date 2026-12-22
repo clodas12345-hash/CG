@@ -874,7 +874,12 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             if (sampleSettings.voiceReadEnabled) {
-                voiceSpeaker?.speakRideVerdict(sampleOffer.fareBRL, sampleCalc.verdict)
+                voiceSpeaker?.speakRideVerdict(
+                    fareBRL = sampleOffer.fareBRL,
+                    verdict = sampleCalc.verdict,
+                    appName = sampleOffer.appName,
+                    bypassCooldown = true
+                )
             }
             val viaLabel = if (sentViaService) "via Acessibilidade" else "via Sobrepor Tela"
             Toast.makeText(this, "Teste de pop-up flutuante enviado ($viaLabel)", Toast.LENGTH_SHORT).show()

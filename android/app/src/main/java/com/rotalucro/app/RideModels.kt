@@ -135,11 +135,15 @@ data class DriverSettings(
             "com.taxis99",
             "com.app99.motorista",
             "com.taxis99.motorista",
+            "com.ninetynine.driver",
+            "com.nineninetaxis.driver",
             "com.didi.global.driver",
             "com.didi.brazil.driver",
+            "com.didi.brazil.driver.app",
             "com.didi.driver",
             "com.didichuxing.driver",
             "com.nine9.driver",
+            "com.sdu.didi.gsui",
             "com.xiaojukeji.didi.global.driver",
             "com.xiaojukeji.didi.brazil.driver"
         )
@@ -167,14 +171,16 @@ data class DriverSettings(
                 p.contains("app99") ||
                 p.contains("didiglobal") ||
                 p.contains("didichuxing") ||
+                p.contains("sdu.didi") ||
                 p.contains("xiaojukeji") ||
                 p.contains("nine9") ||
                 p.contains("ninenine") ||
+                p.contains("ninetynine") ||
                 p.contains("99motorista") ||
                 p.contains("motorista99") ||
                 p.contains("driver99") ||
                 p.contains("99pop") ||
-                (p.contains("didi") && (p.contains("driver") || p.contains("motorista") || p.contains("taxi"))) ||
+                (p.contains("didi") && (p.contains("driver") || p.contains("motorista") || p.contains("taxi") || p.contains("gsui") || p.contains("brazil"))) ||
                 Regex("(?:^|[._\\-])99(?:$|[._\\-]|driver|motorista|taxi|app|pop)").containsMatchIn(p)
         }
 
