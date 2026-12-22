@@ -156,8 +156,6 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    private typealias SystemTypeOrSpeech = Any
-
     @Volatile
     private var lastSpokenMessage: String? = null
 
