@@ -124,8 +124,9 @@ class TabletSplitAutomationService : AccessibilityService() {
     override fun onInterrupt() {}
 }`;
 
-const KOTLIN_OCR_FALLBACK = `// Fallback com MediaProjection por região (recorta Esquerda, Centro e Direita no tablet)
-package com.rotalucro.ocr
+const KOTLIN_OCR_FALLBACK = `// Fallback real implementado em android/app/src/main/java/com/rotalucro/app/TabletSplitOcrExtractor.kt
+// + ScreenCaptureOcrService.kt (MediaProjection Android 10-14 com FOREGROUND_SERVICE_MEDIA_PROJECTION)
+package com.rotalucro.app
 
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -133,41 +134,36 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
-object TabletSplitOcrExtractor {
+class TabletSplitOcrExtractor {
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
     fun analyzeSplitRegion(
         fullScreenBitmap: Bitmap,
         paneBounds: Rect,
-        costPerKm: Double,
-        onResult: (perKm: Double, perHour: Double, netProfit: Double) -> Unit
+        region: SplitRegion, // LEFT | CENTER | RIGHT | FULL
+        packageName: String,
+        settings: DriverSettings,
+        screenWidth: Int = fullScreenBitmap.width,
+        screenHeight: Int = fullScreenBitmap.height,
+        onOffer: (OcrRegionResult) -> Unit
     ) {
-        val cropped = Bitmap.createBitmap(
-            fullScreenBitmap,
-            paneBounds.left.coerceAtLeast(0),
-            paneBounds.top.coerceAtLeast(0),
-            paneBounds.width().coerceAtMost(fullScreenBitmap.width - paneBounds.left),
-            paneBounds.height().coerceAtMost(fullScreenBitmap.height - paneBounds.top)
-        )
-        val image = InputImage.fromBitmap(cropped, 0)
-        recognizer.process(image).addOnSuccessListener { visionText ->
-            val raw = visionText.text
-            val fare = Regex("R\\$\\s?(\\d+[,.]\\d{2})").find(raw)
-                ?.groupValues?.get(1)?.replace(",", ".")?.toDoubleOrNull() ?: return@addOnSuccessListener
-            val kmTotal = Regex("(\\d+[,.]\\d+)\\s?km").findAll(raw)
-                .mapNotNull { it.groupValues[1].replace(",", ".").toDoubleOrNull() }
-                .sum()
-            val minTotal = Regex("(\\d+)\\s?min").findAll(raw)
-                .mapNotNull { it.groupValues[1].toIntOrNull() }
-                .sum()
+        // 1) Valida Bitmap (isRecycled, width/height) e mapeia limites reais da região
+        val mapped = mapScreenBoundsToBitmap(paneBounds, fullScreenBitmap.width, fullScreenBitmap.height, screenWidth, screenHeight)
+        val cropped = cropBitmapSafely(fullScreenBitmap, mapped) ?: return
 
-            if (kmTotal > 0 && minTotal > 0) {
-                val perKm = fare / kmTotal
-                val perHour = (fare / minTotal) * 60.0
-                val netProfit = fare - (kmTotal * costPerKm)
-                onResult(perKm, perHour, netProfit)
+        // 2) ML Kit OCR ordenado visualmente (topo->base, esquerda->direita)
+        recognizer.process(InputImage.fromBitmap(cropped, 0))
+            .addOnSuccessListener { visionText ->
+                val lines = normalizeOcrLines(visionText)
+                // 3) Reaproveita RideParser + fallback OCR (valor, embarque, viagem, tempo e endereços)
+                val offer = extractOfferFromOcrLines(packageName, lines, region) ?: return@addOnSuccessListener
+                // 4) Deduplicação por região + cálculo oficial em RideCalculator
+                val calc = RideCalculator.calculate(offer, settings)
+                onOffer(OcrRegionResult(region, packageName, offer, calc, lines))
             }
-        }
+            .addOnCompleteListener {
+                if (cropped !== fullScreenBitmap && !cropped.isRecycled) cropped.recycle()
+            }
     }
 }`;
 

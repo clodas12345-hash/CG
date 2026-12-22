@@ -168,6 +168,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private lateinit var overlayManager: FloatingOverlayManager
     private lateinit var voiceSpeaker: RideVoiceSpeaker
     private var floatingClicker: FloatingClickerController? = null
+    private val ocrExtractor = TabletSplitOcrExtractor()
+    private val ocrInProgress = AtomicBoolean(false)
+    private val lastOcrAttemptByRegionMs = ConcurrentHashMap<String, Long>()
+    private val ocrActiveOfferApps = ConcurrentHashMap<String, Long>()
 
     private fun isOverlayReady(): Boolean = ::overlayManager.isInitialized
 
@@ -452,6 +456,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
+        ocrActiveOfferApps.clear()
+        ocrExtractor.clearRegionCache()
+        ScreenCaptureOcrService.setSensitivePaused(true)
         hasVisibleMonitoredInLastScan = false
         lastTargetInForegroundForClicker = false
         if (last99InForeground) {
@@ -788,6 +795,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     message = "99 árvore consultada ($refreshKey): 0 linhas de cartaz",
                     minIntervalMs = 3_500L
                 )
+                maybeRunOcrFallback(pkg, bounds, settings)
             }
             val nowMono = SystemClock.elapsedRealtime()
             val lastDiag = lastDiagByAppMs[appName] ?: 0L
@@ -811,10 +819,141 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     message = "99 árvore consultada ($refreshKey): ${cardLines.size} linhas, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount (oferta não validada)",
                     minIntervalMs = 3_000L
                 )
+                maybeRunOcrFallback(pkg, bounds, settings)
             }
             return false
         }
 
+        // Acessibilidade leu a oferta com sucesso: assume controle normal sobre o overlay da 99
+        ocrActiveOfferApps.remove(appKey)
+        return handleDetectedOffer(
+            pkg = pkg,
+            appKey = appKey,
+            appName = appName,
+            offer = offer,
+            bounds = bounds,
+            settings = settings,
+            foundOfferPackages = foundOfferPackages,
+            source = "A11Y"
+        )
+    }
+
+    private fun maybeRunOcrFallback(
+        pkg: String,
+        bounds: Rect,
+        settings: DriverSettings
+    ) {
+        if (!DriverSettings.is99Package(pkg) || !settings.read99Enabled) return
+        if (!isServiceRunning || isSensitiveAppActive) return
+        if (!ScreenCaptureOcrService.isCaptureActive) return
+
+        val appKey = appSlotKey(pkg)
+        if (::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()) {
+            return
+        }
+
+        val dm = resources.displayMetrics
+        val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
+            bounds
+        } else {
+            Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        }
+        val region = TabletSplitOcrExtractor.resolveRegionForBounds(effectiveBounds, dm.widthPixels)
+        val nowMono = SystemClock.elapsedRealtime()
+        val lastAttempt = lastOcrAttemptByRegionMs[region.name] ?: 0L
+        if ((nowMono - lastAttempt) < 1_800L) return
+        if (!ocrInProgress.compareAndSet(false, true)) return
+        lastOcrAttemptByRegionMs[region.name] = nowMono
+
+        val accepted = ScreenCaptureOcrService.requestCaptureFrame { frame ->
+            if (frame == null) {
+                ocrInProgress.set(false)
+                return@requestCaptureFrame
+            }
+            if (!isServiceRunning || isSensitiveAppActive || !DriverSettings.is99Package(pkg)) {
+                try {
+                    if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
+                } catch (_: Throwable) {
+                }
+                ocrInProgress.set(false)
+                return@requestCaptureFrame
+            }
+            val safeReleaseFrame = {
+                try {
+                    if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
+                } catch (_: Throwable) {
+                }
+                ocrInProgress.set(false)
+            }
+            ocrExtractor.analyzeSplitRegion(
+                fullScreenBitmap = frame.bitmap,
+                paneBounds = effectiveBounds,
+                region = region,
+                packageName = pkg,
+                settings = settings,
+                screenWidth = frame.screenWidth,
+                screenHeight = frame.screenHeight,
+                shouldAbort = { !isServiceRunning || isSensitiveAppActive },
+                onOffer = { result ->
+                    try {
+                        if (!isSensitiveAppActive && isServiceRunning) {
+                            handler.post {
+                                if (!isSensitiveAppActive && isServiceRunning) {
+                                    ocrActiveOfferApps[appKey] = SystemClock.elapsedRealtime()
+                                    handleDetectedOffer(
+                                        pkg = result.packageName,
+                                        appKey = appKey,
+                                        appName = "99",
+                                        offer = result.offer,
+                                        bounds = effectiveBounds,
+                                        settings = getSettingsFast(),
+                                        foundOfferPackages = null,
+                                        source = "OCR-${result.region.label}"
+                                    )
+                                }
+                            }
+                        }
+                    } finally {
+                        safeReleaseFrame()
+                    }
+                },
+                onNoMatch = { reg, lineCount ->
+                    if (lineCount > 0) {
+                        ClickCertoDiagLog.logThrottled(
+                            key = "ocr_nomatch_${reg.name}",
+                            tag = "OCR",
+                            message = "99 OCR (${reg.label}): $lineCount linhas sem oferta válida",
+                            minIntervalMs = 5_000L
+                        )
+                    }
+                    safeReleaseFrame()
+                },
+                onError = { reg, errMsg ->
+                    ClickCertoDiagLog.logThrottled(
+                        key = "ocr_err_${reg.name}",
+                        tag = "OCR",
+                        message = "99 OCR erro (${reg.label}): $errMsg",
+                        minIntervalMs = 4_000L
+                    )
+                    safeReleaseFrame()
+                }
+            )
+        }
+        if (!accepted) {
+            ocrInProgress.set(false)
+        }
+    }
+
+    private fun handleDetectedOffer(
+        pkg: String,
+        appKey: String,
+        appName: String,
+        offer: RideOffer,
+        bounds: Rect,
+        settings: DriverSettings,
+        foundOfferPackages: MutableSet<String>?,
+        source: String = "A11Y"
+    ): Boolean {
         val now = System.currentTimeMillis()
         val sameRideCooldownMs = 30_000L
         val normalizedOrigin = offer.originAddress
@@ -873,13 +1012,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 ClickCertoDiagLog.logThrottled(
                     key = "offer_suppressed_99",
                     tag = "99",
-                    message = "Oferta 99 repetida/suprimida (janela=$withinSameRideWindow, visivel=$isSameOfferStillVisible, fechada=$recentlyDismissedSame, key=$rideIdentityKey)",
+                    message = "Oferta 99 repetida/suprimida [$source] (janela=$withinSameRideWindow, visivel=$isSameOfferStillVisible, fechada=$recentlyDismissedSame, key=$rideIdentityKey)",
                     minIntervalMs = 4_000L
                 )
             }
             activeOfferLastSeenMs[appKey] = nowMono
             missedOfferScanCount[appKey] = 0
-            foundOfferPackages.add(appKey)
+            foundOfferPackages?.add(appKey)
             return true
         }
         lastOfferSignatures[appKey] = signature
@@ -891,7 +1030,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferShownMs[appKey] = nowMono
         activeOfferLastSeenMs[appKey] = nowMono
         missedOfferScanCount[appKey] = 0
-        foundOfferPackages.add(appKey)
+        foundOfferPackages?.add(appKey)
 
         val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
             bounds
@@ -901,18 +1040,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val calc = RideCalculator.calculate(offer, settings)
-        perAppDiagStatus[appName] = "$appName: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
+        perAppDiagStatus[appName] = "$appName [$source]: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
         updateCombinedDiagStatus()
         ClickCertoDiagLog.log(
-            if (appName == "99") "99" else "OFERTA",
-            "$appName oferta detectada: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category}, ${calc.totalDistanceKm.let { String.format(Locale.US, "%.1f", it) }}km)"
+            if (source.startsWith("OCR")) "OCR" else if (appName == "99") "99" else "OFERTA",
+            "$appName oferta detectada [$source]: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category}, ${calc.totalDistanceKm.let { String.format(Locale.US, "%.1f", it) }}km, ${RideCalculator.formatBRL(calc.grossPerKm)}/km, ${RideCalculator.formatBRL(calc.grossPerHour)}/h, Líq ${RideCalculator.formatBRL(calc.netProfitBRL)})"
         )
 
         // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente na main thread livre
         if (::overlayManager.isInitialized) {
             ClickCertoDiagLog.log(
                 "POPUP",
-                "Enviando para FloatingOverlayManager: $appName ${RideCalculator.formatBRL(offer.fareBRL)} (${calc.verdict.name}, bounds=${effectiveBounds.left},${effectiveBounds.top} ${effectiveBounds.width()}x${effectiveBounds.height()})"
+                "Enviando para FloatingOverlayManager [$source]: $appName ${RideCalculator.formatBRL(offer.fareBRL)} (${calc.verdict.name}, bounds=${effectiveBounds.left},${effectiveBounds.top} ${effectiveBounds.width()}x${effectiveBounds.height()})"
             )
             overlayManager.showSemaphorePopup(
                 packageName = appKey,
@@ -982,7 +1121,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 lastSpokenSignatureAtMs[appKey] = now
                 ClickCertoDiagLog.log(
                     "VOZ",
-                    "Solicitação enviada ao RideVoiceSpeaker: $appName ${RideCalculator.formatBRL(offer.fareBRL)} (${calc.verdict.name})"
+                    "Solicitação enviada ao RideVoiceSpeaker [$source]: $appName ${RideCalculator.formatBRL(offer.fareBRL)} (${calc.verdict.name})"
                 )
                 voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName, rideKey = rideIdentityKey)
             }
@@ -1435,6 +1574,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferShownMs.remove(appKey)
         activeOfferLastSeenMs.remove(appKey)
         missedOfferScanCount.remove(appKey)
+        ocrActiveOfferApps.remove(appKey)
     }
 
     private fun dismissOverlayTracking(appKey: String) {
@@ -1483,6 +1623,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     clearOverlayTracking(appKey)
                     clearOfferState(appKey)
                 }
+                continue
+            }
+
+            // Se o pop-up veio do OCR fallback, mantém aberto enquanto o app 99 continuar visível
+            // (fecha ao tocar, aceitar/recusar, sair da 99, abrir banco ou no teto de 18s)
+            if (isOverlayOpen && appKey in ocrActiveOfferApps && appKey in visiblePackages) {
                 continue
             }
 
@@ -1881,6 +2027,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         // Saiu do modo de proteção bancária ao não haver mais nenhum app financeiro em tela
         if (isSensitiveAppActive) {
             isSensitiveAppActive = false
+            ScreenCaptureOcrService.setSensitivePaused(false)
             ClickCertoDiagLog.log("BANCO", "Saiu do app financeiro -> proteção restaurada")
             if (anyMonitoredVisible) {
                 floatingClicker?.restoreAfterSensitiveAppIfVisible()
@@ -2253,6 +2400,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (::voiceSpeaker.isInitialized) {
             voiceSpeaker.shutdown()
         }
+        ocrActiveOfferApps.clear()
+        ocrExtractor.close()
     }
 }
 

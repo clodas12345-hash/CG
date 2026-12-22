@@ -2,6 +2,7 @@ package com.rotalucro.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Dialog
 import android.app.TimePickerDialog
 import android.content.ClipData
@@ -11,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -121,6 +123,30 @@ class MainActivity : AppCompatActivity() {
             openAppInfoForBattery()
         } else {
             Toast.makeText(this, "Segundo plano liberado (Sem restrição)", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private var ocrToggleButtonRef: Button? = null
+
+    private val mediaProjectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenCaptureOcrService.start(applicationContext, result.resultCode, data)
+            Toast.makeText(
+                this,
+                "Fallback OCR 99 ativado (usado apenas quando a Acessibilidade não ler textos).",
+                Toast.LENGTH_LONG
+            ).show()
+            binding.root.postDelayed({
+                updateOcrToggleButtonLabel()
+                updatePermissionStatus()
+            }, 350L)
+        } else {
+            Toast.makeText(this, "Captura OCR 99 cancelada", Toast.LENGTH_SHORT).show()
+            updateOcrToggleButtonLabel()
+            updatePermissionStatus()
         }
     }
 
@@ -931,6 +957,44 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Teste de pop-up flutuante enviado ($viaLabel)", Toast.LENGTH_SHORT).show()
         }
 
+        val btnToggleOcr = view.findViewById<Button>(R.id.btnDialogToggleOcrCapture)
+        ocrToggleButtonRef = btnToggleOcr
+        updateOcrToggleButtonLabel()
+        btnToggleOcr.setOnClickListener {
+            if (ScreenCaptureOcrService.isCaptureActive) {
+                AlertDialog.Builder(this)
+                    .setTitle("Desativar OCR 99")
+                    .setMessage("Deseja encerrar a captura de tela do fallback OCR da 99? A leitura principal pela Acessibilidade continuará funcionando normalmente.")
+                    .setPositiveButton("Desativar") { _, _ ->
+                        ScreenCaptureOcrService.stop(applicationContext)
+                        binding.root.postDelayed({
+                            updateOcrToggleButtonLabel()
+                            updatePermissionStatus()
+                        }, 250L)
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Ativar OCR 99 (Fallback)")
+                    .setMessage("A captura de tela (MediaProjection) é usada apenas como alternativa quando a 99 não exibe textos na árvore de acessibilidade.\n\n• Não interfere no Uber.\n• É pausada automaticamente em apps de banco.\n• Processa apenas sob demanda para economizar bateria.")
+                    .setPositiveButton("Continuar") { _, _ ->
+                        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                        if (mpm == null) {
+                            Toast.makeText(this, "MediaProjection indisponível neste dispositivo", Toast.LENGTH_LONG).show()
+                        } else {
+                            try {
+                                mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                            } catch (t: Throwable) {
+                                Toast.makeText(this, "Erro ao solicitar captura: ${t.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+        }
+
         val dialog = AlertDialog.Builder(this)
             .setView(view)
             .setPositiveButton("Fechar", null)
@@ -952,9 +1016,21 @@ class MainActivity : AppCompatActivity() {
 
         dialog.setOnDismissListener {
             settingsDialogStatusText = null
+            ocrToggleButtonRef = null
         }
 
         dialog.show()
+    }
+
+    private fun updateOcrToggleButtonLabel() {
+        val btn = ocrToggleButtonRef ?: return
+        if (ScreenCaptureOcrService.isCaptureActive) {
+            btn.text = "Desativar OCR 99 (Ativo)"
+            btn.setTextColor(Color.parseColor("#34D399"))
+        } else {
+            btn.text = "Ativar OCR 99 (Captura de Tela)"
+            btn.setTextColor(Color.parseColor("#38BDF8"))
+        }
     }
 
     private fun performBankModeDisableAccessibility() {
@@ -967,8 +1043,10 @@ class MainActivity : AppCompatActivity() {
         )
         RideStorage.saveSettings(this, updated)
         val disabledSelf = TabletSplitAccessibilityService.disableServiceCompletely()
+        ScreenCaptureOcrService.stop(applicationContext)
         KeepAliveAutomationService.stop(applicationContext)
         updateFloatingBarButtonLabel()
+        updateOcrToggleButtonLabel()
         updatePermissionStatus()
 
         binding.root.postDelayed({
@@ -2768,6 +2846,13 @@ class MainActivity : AppCompatActivity() {
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
             appendLine("Localização (GPS): ${tag(locOk)}")
             appendLine("Leitor conectado agora: ${if (svcRunning) "Sim" else "Não"}")
+            val ocrState = if (ScreenCaptureOcrService.isCaptureActive) {
+                "Ativo (${ScreenCaptureOcrService.lastFrameSize})"
+            } else {
+                val err = ScreenCaptureOcrService.lastCaptureError
+                if (!err.isNullOrBlank()) "Inativo ($err)" else "Inativo (opcional)"
+            }
+            appendLine("OCR 99 (MediaProjection): $ocrState")
             appendLine("Último app lido: ${TabletSplitAccessibilityService.lastSeenAppPackage}")
             append("Status: ${TabletSplitAccessibilityService.lastScanStatus}")
         }

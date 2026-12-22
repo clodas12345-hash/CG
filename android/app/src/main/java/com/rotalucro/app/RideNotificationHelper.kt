@@ -22,6 +22,7 @@ object RideNotificationHelper {
     private const val CHANNEL_ID_SERVICE = "rotalucro_background_service"
     private const val BRAND_COLOR_BLUE = "#0284C7"
     const val KEEP_ALIVE_NOTIFICATION_ID = 9902
+    const val OCR_CAPTURE_NOTIFICATION_ID = 9903
 
     @Volatile
     private var cachedLogoBitmap: Bitmap? = null
@@ -103,6 +104,14 @@ object RideNotificationHelper {
             builder.setLargeIcon(largeLogo)
         }
         return builder.build()
+    }
+
+    fun buildOcrCaptureNotification(
+        context: Context,
+        title: String,
+        content: String
+    ): Notification {
+        return buildKeepAliveNotification(context, title, content)
     }
 
     fun showFloatingRideNotification(
