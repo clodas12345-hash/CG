@@ -8,8 +8,10 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -41,9 +43,13 @@ import kotlin.math.sin
  */
 class FloatingClickerController(
     private val context: Context,
-    private val onDispatchGesture: (Path, Long) -> Unit,
+    private val onDispatchGesture: (Path, Long) -> Boolean,
     private val isPausedByRide: () -> Boolean,
-    private val onPlayingStateChanged: ((Boolean) -> Unit)? = null
+    private val onPlayingStateChanged: ((Boolean) -> Unit)? = null,
+    private val resolveTargetBounds: (() -> Rect?)? = null,
+    private val isExecutionAllowed: (() -> Pair<Boolean, String?>)? = null,
+    private val onAutoPausedByAppExit: ((String) -> Unit)? = null,
+    private val onCloseAndDisableClicker: (() -> Unit)? = null
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
@@ -84,11 +90,31 @@ class FloatingClickerController(
         get() = (46f * density).toInt()
 
     private var lastManualTouchMs: Long = 0L
+    @Volatile
+    private var wasTargetActiveInSession: Boolean = false
+    @Volatile
+    var isSuspendedForSensitiveApp: Boolean = false
+        private set
 
     private val sequenceRunnable = object : Runnable {
         override fun run() {
-            if (!isPlaying) return
+            if (!isPlaying || isSuspendedForSensitiveApp) return
             val settings = RideStorage.loadSettings(context)
+
+            val allowedPair = isExecutionAllowed?.invoke()
+            if (allowedPair != null && !allowedPair.first) {
+                val reason = allowedPair.second ?: "App alvo não está em primeiro plano"
+                if (wasTargetActiveInSession || reason.contains("banc", ignoreCase = true)) {
+                    ClickCertoDiagLog.log("CLICADOR", "Auto-pausado: $reason")
+                    stopPlayingImmediate()
+                    onAutoPausedByAppExit?.invoke(reason)
+                    return
+                }
+                ClickCertoDiagLog.logThrottled("fc_wait", 4000L, "CLICADOR", "Aguardando app alvo em primeiro plano: $reason")
+                handler.postDelayed(this, 450L)
+                return
+            }
+
             if (isPausedByRide()) {
                 handler.postDelayed(this, 350L)
                 return
@@ -99,6 +125,7 @@ class FloatingClickerController(
             }
             if (settings.clickerStopMode == "cycles" && completedCycles >= settings.clickerMaxCycles) {
                 stopPlaying()
+                ClickCertoDiagLog.log("CLICADOR", "Ciclos concluídos (${settings.clickerMaxCycles})")
                 Toast.makeText(context, "Ciclos concluídos (${settings.clickerMaxCycles})", Toast.LENGTH_SHORT).show()
                 return
             }
@@ -110,6 +137,22 @@ class FloatingClickerController(
             val ex = step.endXRatio.coerceIn(0.05f, 0.95f) * dm.widthPixels
             val ey = step.endYRatio.coerceIn(0.06f, 0.92f) * dm.heightPixels
 
+            val targetBounds = resolveTargetBounds?.invoke()
+            if (targetBounds != null && targetBounds.width() > 40 && targetBounds.height() > 40) {
+                val expanded = Rect(targetBounds).apply { inset(-8, -8) }
+                if (!expanded.contains(sx.toInt(), sy.toInt())) {
+                    ClickCertoDiagLog.logThrottled(
+                        "fc_bounds",
+                        3000L,
+                        "CLICADOR",
+                        "Alvo #${step.id} fora dos limites do app alvo (${sx.toInt()}x${sy.toInt()})"
+                    )
+                    handler.postDelayed(this, 500L)
+                    return
+                }
+            }
+            wasTargetActiveInSession = true
+
             // Garante que os alvos não interceptam o gesto sintético
             updateHandlesTouchability()
 
@@ -119,12 +162,22 @@ class FloatingClickerController(
                     lineTo(ex, ey)
                 }
             }
-            val durationMs = if (step.type == ClickerStepType.SWIPE) {
-                settings.clickerSwipeDurationMs.coerceIn(1000L, 10_000L)
+            val isSwipe = step.type == ClickerStepType.SWIPE
+            val configuredMs = if (isSwipe) {
+                settings.clickerSwipeDurationMs.coerceIn(260L, 10_000L)
             } else {
                 settings.clickerTapDurationMs.coerceIn(1000L, 10_000L)
             }
-            onDispatchGesture(path, durationMs)
+            // No Android, toque parado >= 400ms vira LONG PRESS e não aciona onClick; usar 65ms no gesto e preservar a cadência no intervalo
+            val dispatchDurationMs = if (isSwipe) configuredMs.coerceIn(260L, 2_500L) else 65L
+            val pacingRemainderMs = (configuredMs - dispatchDurationMs).coerceAtLeast(0L)
+            val dispatched = onDispatchGesture(path, dispatchDurationMs)
+            ClickCertoDiagLog.logThrottled(
+                "fc_exec",
+                1500L,
+                "GESTOS",
+                "Barra flutuante executou ${if (isSwipe) "ARRASTE" else "TOQUE"} (${dispatchDurationMs}ms, ok=$dispatched)"
+            )
 
             currentStepIndex++
             val wrapped = currentStepIndex >= steps.size
@@ -138,7 +191,7 @@ class FloatingClickerController(
             } else {
                 settings.clickerStepDelayMs.coerceIn(1000L, 30_000L)
             }
-            handler.postDelayed(this, nextDelayMs + durationMs)
+            handler.postDelayed(this, nextDelayMs + dispatchDurationMs + pacingRemainderMs)
         }
     }
 
@@ -148,9 +201,12 @@ class FloatingClickerController(
             return
         }
         handler.post {
+            isSuspendedForSensitiveApp = false
             loadStepsFromStorage()
             if (isVisible) {
+                barView?.visibility = View.VISIBLE
                 rebuildTargets()
+                ClickCertoDiagLog.log("JANELA", "Barra flutuante reexibida (${steps.size} passo(s))")
                 return@post
             }
             createBandLayer()
@@ -158,6 +214,7 @@ class FloatingClickerController(
             createFloatingBar()
             isVisible = true
             updateBarVisualState()
+            ClickCertoDiagLog.log("JANELA", "Barra flutuante identificada/criada (${steps.size} passo(s))")
         }
     }
 
@@ -181,12 +238,49 @@ class FloatingClickerController(
         }
     }
 
+    fun suspendForSensitiveApp() {
+        handler.post {
+            val wasPlaying = isPlaying
+            stopPlayingImmediate()
+            stopRecordingOverlay()
+            if (isVisible || wasPlaying) {
+                isSuspendedForSensitiveApp = true
+            }
+            barView?.visibility = View.GONE
+            bandLayerView?.visibility = View.GONE
+            for (entry in handleEntries) {
+                entry.view.visibility = View.GONE
+            }
+        }
+    }
+
+    fun restoreAfterSensitiveAppIfVisible() {
+        handler.post {
+            if (!isSuspendedForSensitiveApp) return@post
+            isSuspendedForSensitiveApp = false
+            if (isVisible) {
+                barView?.visibility = View.VISIBLE
+                rebuildTargets()
+                updateBarVisualState()
+                ClickCertoDiagLog.log("JANELA", "Barra flutuante restaurada fora do app bancário")
+            }
+        }
+    }
+
+    fun pauseOnly() {
+        handler.post {
+            stopPlayingImmediate()
+        }
+    }
+
     fun togglePlay() {
         handler.post {
             if (isPlaying) {
+                ClickCertoDiagLog.log("CLICADOR", "Barra flutuante pausada pelo motorista")
                 stopPlayingImmediate()
                 return@post
             }
+            isSuspendedForSensitiveApp = false
             if (!isVisible) {
                 if (!Settings.canDrawOverlays(context)) {
                     Toast.makeText(context, "Libere a permissão Sobrepor Tela primeiro", Toast.LENGTH_LONG).show()
@@ -197,6 +291,9 @@ class FloatingClickerController(
                 rebuildHandleWindows()
                 createFloatingBar()
                 isVisible = true
+            } else {
+                barView?.visibility = View.VISIBLE
+                rebuildTargets()
             }
             if (steps.isEmpty()) {
                 Toast.makeText(context, "Adicione ao menos 1 clique (+) ou arraste (⤢)", Toast.LENGTH_SHORT).show()
@@ -205,7 +302,9 @@ class FloatingClickerController(
             stopRecordingOverlay()
             currentStepIndex = 0
             completedCycles = 0
+            wasTargetActiveInSession = false
             isPlaying = true
+            ClickCertoDiagLog.log("CLICADOR", "Barra flutuante iniciada (${steps.size} passo(s))")
             onPlayingStateChanged?.invoke(true)
             updateHandlesTouchability()
             updateBarVisualState()
@@ -220,6 +319,7 @@ class FloatingClickerController(
     private fun stopPlayingImmediate() {
         val wasPlaying = isPlaying
         isPlaying = false
+        wasTargetActiveInSession = false
         handler.removeCallbacks(sequenceRunnable)
         if (wasPlaying) {
             onPlayingStateChanged?.invoke(false)
@@ -363,7 +463,11 @@ class FloatingClickerController(
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         try {
             wm.addView(capture, params)
             recordOverlayView = capture
@@ -392,7 +496,11 @@ class FloatingClickerController(
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         bandLayerView = layer
         try {
             wm.addView(layer, params)
@@ -460,6 +568,9 @@ class FloatingClickerController(
             gravity = Gravity.TOP or Gravity.START
             x = (xRatio * dmWidth - half).toInt().coerceIn(0, (dmWidth - size).coerceAtLeast(0))
             y = (yRatio * dmHeight - half).toInt().coerceIn(0, (dmHeight - size).coerceAtLeast(0))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
         val view = TargetHandleView(context, label, stepIndex, isEndHandle, params)
@@ -515,6 +626,9 @@ class FloatingClickerController(
             gravity = Gravity.TOP or Gravity.START
             x = (dm.widthPixels - (54 * density).toInt()).coerceAtLeast(0)
             y = (dm.heightPixels * 0.22f).toInt()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
         val bar = DraggableBarLayout(context, params).apply {
@@ -589,7 +703,11 @@ class FloatingClickerController(
         bar.addView(btnEye)
         collapsibleButtons.add(btnEye)
 
-        val btnClose = makeBtn("✕", "#CBD5E1", 17f, "Fechar barra flutuante") { hide() }
+        val btnClose = makeBtn("✕", "#CBD5E1", 17f, "Fechar barra e desativar clicador") {
+            hide()
+            onCloseAndDisableClicker?.invoke()
+            ClickCertoDiagLog.log("CLICADOR", "Barra flutuante fechada pelo botão X")
+        }
         bar.addView(btnClose)
         collapsibleButtons.add(btnClose)
 

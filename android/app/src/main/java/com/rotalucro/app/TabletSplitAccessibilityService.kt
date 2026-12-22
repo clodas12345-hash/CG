@@ -89,13 +89,47 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         fun toggleFloatingBar(): Boolean {
             val svc = currentService ?: return false
+            if (svc.isSensitiveAppActive) return false
             val ctrl = svc.floatingClicker ?: return false
             if (ctrl.isVisible) {
                 ctrl.hide()
+                ClickCertoDiagLog.log("JANELA", "Barra flutuante ocultada pelo usuário")
             } else {
                 ctrl.show()
             }
             return true
+        }
+
+        fun stopAndDisableClickerCompletely(): Boolean {
+            val svc = currentService
+            val ctx = svc ?: return false
+            val currentSettings = RideStorage.loadSettings(ctx)
+            if (currentSettings.clickerEnabled) {
+                RideStorage.saveSettings(ctx, currentSettings.copy(clickerEnabled = false))
+                invalidateSettingsCache()
+            }
+            svc.floatingClicker?.hide()
+            svc.cancelClickerLoop()
+            svc.removeTouchWatcherImmediate()
+            svc.lastTargetInForegroundForClicker = false
+            ClickCertoDiagLog.log("CLICADOR", "Clicador completamente pausado e desativado")
+            lastScanStatus = "Clicador pausado e desativado"
+            return true
+        }
+
+        fun disableServiceCompletely(): Boolean {
+            val svc = currentService ?: return false
+            stopAndDisableClickerCompletely()
+            svc.handleSensitiveAppEntered("Modo Banco manual", updateStatus = false)
+            ClickCertoDiagLog.log("BANCO", "Serviço de Acessibilidade desativado via Modo Banco (disableSelf)")
+            lastScanStatus = "Serviço desativado pelo Modo Banco"
+            isServiceRunning = false
+            return try {
+                svc.disableSelf()
+                true
+            } catch (_: Throwable) {
+                false
+            }
         }
 
         fun reloadClickerSteps() {
@@ -147,6 +181,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var syntheticUpIgnoreUntilMs: Long = 0L
     @Volatile
     private var lastClickerActiveState: Boolean = false
+    @Volatile
+    private var isSensitiveAppActive: Boolean = false
+    @Volatile
+    private var clickerLoopScheduled: Boolean = false
+    @Volatile
+    private var last99InForeground: Boolean = false
+    @Volatile
+    private var lastTargetInForegroundForClicker: Boolean = false
     private var touchWatcherView: View? = null
     private var touchWatcherWm: WindowManager? = null
     private val lastOfferSignatures = ConcurrentHashMap<String, String>()
@@ -337,6 +379,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun isClickerPausedNow(): Boolean {
+        if (isSensitiveAppActive) return true
         val now = System.currentTimeMillis()
         return now < pausedUntilMs || now < touchPausedUntilMs
     }
@@ -347,10 +390,82 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private fun registerManualScreenTouch() {
         val settings = getSettingsFast()
-        if (!isAnyClickerActive(settings)) return
+        if (!isAnyClickerActive(settings) || isSensitiveAppActive) return
         val pauseSec = settings.clickerPauseOnTouchSec.coerceIn(0, 120)
         if (pauseSec <= 0) return
         touchPausedUntilMs = System.currentTimeMillis() + (pauseSec * 1000L)
+    }
+
+    private fun cancelClickerLoop() {
+        handler.removeCallbacks(clickerRunnable)
+        clickerLoopScheduled = false
+    }
+
+    private fun ensureClickerLoopIfNeeded() {
+        val settings = getSettingsFast()
+        val shouldRun = isServiceRunning && !isSensitiveAppActive && isAnyClickerActive(settings)
+        if (!shouldRun) {
+            cancelClickerLoop()
+            return
+        }
+        if (!clickerLoopScheduled) {
+            clickerLoopScheduled = true
+            handler.removeCallbacks(clickerRunnable)
+            handler.postDelayed(clickerRunnable, 300L)
+        }
+    }
+
+    private fun handleSensitiveAppEntered(reason: String, updateStatus: Boolean = true) {
+        val alreadySensitive = isSensitiveAppActive
+        isSensitiveAppActive = true
+        foregroundWatchActive = false
+        handler.removeCallbacks(foregroundWatchRunnable)
+        handler.removeCallbacks(burstScanFast)
+        handler.removeCallbacks(burstScanFollow)
+        cancelClickerLoop()
+        floatingClicker?.suspendForSensitiveApp()
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissAll()
+        }
+        removeTouchWatcherImmediate()
+        synchronized(dismissLock) {
+            dismissRunnables.values.forEach { handler.removeCallbacks(it) }
+            dismissRunnables.clear()
+        }
+        pendingOffers.clear()
+        lastOfferSignatures.clear()
+        lastRideIdentityKeys.clear()
+        activeOfferShownMs.clear()
+        activeOfferLastSeenMs.clear()
+        missedOfferScanCount.clear()
+        hasVisibleMonitoredInLastScan = false
+        lastTargetInForegroundForClicker = false
+        if (last99InForeground) {
+            last99InForeground = false
+            ClickCertoDiagLog.log("99", "Usuário saiu da 99 -> proteção bancária ativada")
+        }
+        if (!alreadySensitive) {
+            ClickCertoDiagLog.logThrottled(
+                "bank_guard",
+                4000L,
+                "BANCO",
+                "App financeiro/sensível detectado ($reason): leitura, flutuante e gestos suspensos"
+            )
+        }
+        if (updateStatus) {
+            lastScanStatus = "Proteção bancária ativa: monitoramento e flutuantes suspensos"
+        }
+    }
+
+    private fun checkClickerExecutionAllowed(targetPkg: String): Pair<Boolean, String?> {
+        if (!isServiceRunning) return false to "Serviço inativo"
+        if (isSensitiveAppActive) return false to "App bancário/sensível em tela"
+        val bounds = findWindowBounds(targetPkg)
+        if (bounds == null) {
+            val expectedName = DriverSettings.appNameFromPackage(targetPkg)
+            return false to "$expectedName fora do primeiro plano"
+        }
+        return true to null
     }
 
     private fun syncClickerStateFromSettings() {
@@ -359,13 +474,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             return
         }
         val settings = getSettingsFast(forceRefresh = true)
-        val activeNow = isAnyClickerActive(settings)
+        val activeNow = isAnyClickerActive(settings) && !isSensitiveAppActive
         if (activeNow && !lastClickerActiveState) {
             // Ao ativar o clicador agora, começa sem herdar uma pausa de toque anterior
             touchPausedUntilMs = 0L
+            lastTargetInForegroundForClicker = false
+            ClickCertoDiagLog.log("CLICADOR", "Clicador ativado (alvo: ${DriverSettings.appNameFromPackage(settings.clickerTargetPackage)})")
+        } else if (!activeNow && lastClickerActiveState) {
+            ClickCertoDiagLog.log("CLICADOR", "Clicador pausado/desativado")
         }
         lastClickerActiveState = activeNow
         ensureTouchWatcherState(activeNow)
+        ensureClickerLoopIfNeeded()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -448,6 +568,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatchServiceGesture(path: Path, durationMs: Long): Boolean {
+        if (!isServiceRunning || isSensitiveAppActive) return false
         val safeDuration = durationMs.coerceIn(20L, 10_000L)
         val nowMono = SystemClock.elapsedRealtime()
         syntheticDownIgnoreUntilMs = nowMono + 320L
@@ -464,31 +585,56 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private val clickerRunnable = object : Runnable {
         override fun run() {
+            clickerLoopScheduled = false
             val settings = getSettingsFast()
             val isBarPlaying = floatingClicker?.isPlaying == true
             val anyActive = settings.clickerEnabled || isBarPlaying
-            ensureTouchWatcherState(anyActive)
+            if (!isServiceRunning || isSensitiveAppActive || !anyActive) {
+                ensureTouchWatcherState(false)
+                return
+            }
+            ensureTouchWatcherState(true)
 
             val paused = isClickerPausedNow()
             if (settings.clickerEnabled && !isBarPlaying && !paused) {
                 val targetBounds = findWindowBounds(settings.clickerTargetPackage)
                 if (targetBounds != null) {
+                    lastTargetInForegroundForClicker = true
+                    val appLabel = DriverSettings.appNameFromPackage(settings.clickerTargetPackage)
                     when (settings.clickerMode) {
-                        ClickerMode.TAP -> dispatchTapInBounds(targetBounds, settings.tapXRatio, settings.tapYRatio)
-                        ClickerMode.SWIPE_DOWN -> dispatchSwipeDownInBounds(targetBounds)
+                        ClickerMode.TAP -> {
+                            dispatchTapInBounds(targetBounds, settings.tapXRatio, settings.tapYRatio)
+                            ClickCertoDiagLog.logThrottled("fixed_exec", 2500L, "GESTOS", "Clique automático enviado para $appLabel")
+                        }
+                        ClickerMode.SWIPE_DOWN -> {
+                            dispatchSwipeDownInBounds(targetBounds)
+                            ClickCertoDiagLog.logThrottled("fixed_exec", 2500L, "GESTOS", "Arraste automático enviado para $appLabel")
+                        }
                         ClickerMode.ALTERNATE -> {
                             if (alternateSwipe) {
                                 dispatchSwipeDownInBounds(targetBounds)
+                                ClickCertoDiagLog.logThrottled("fixed_exec", 2500L, "GESTOS", "Arraste alternado enviado para $appLabel")
                             } else {
                                 dispatchTapInBounds(targetBounds, settings.tapXRatio, settings.tapYRatio)
+                                ClickCertoDiagLog.logThrottled("fixed_exec", 2500L, "GESTOS", "Clique alternado enviado para $appLabel")
                             }
                             alternateSwipe = !alternateSwipe
                         }
                     }
+                } else if (lastTargetInForegroundForClicker) {
+                    // Usuário saiu do app alvo (ex: saiu da 99) -> interrompe imediatamente ações automatizadas
+                    lastTargetInForegroundForClicker = false
+                    val appLabel = DriverSettings.appNameFromPackage(settings.clickerTargetPackage)
+                    ClickCertoDiagLog.log("CLICADOR", "Usuário saiu de $appLabel -> clicador fixo pausado")
+                    RideStorage.saveSettings(applicationContext, settings.copy(clickerEnabled = false))
+                    invalidateSettingsCache()
+                    syncClickerStateFromSettings()
+                    return
                 }
             }
 
             val delayMs = if (paused) 400L else (settings.intervalSec.coerceAtLeast(1)) * 1000L
+            clickerLoopScheduled = true
             handler.postDelayed(this, delayMs)
         }
     }
@@ -507,9 +653,25 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 if (playing) {
                     touchPausedUntilMs = 0L
                 }
-                val activeNow = isAnyClickerActive()
+                val activeNow = isAnyClickerActive() && !isSensitiveAppActive
                 lastClickerActiveState = activeNow
                 ensureTouchWatcherState(activeNow)
+                ensureClickerLoopIfNeeded()
+            },
+            resolveTargetBounds = {
+                val s = getSettingsFast()
+                findWindowBounds(s.clickerTargetPackage)
+            },
+            isExecutionAllowed = {
+                val s = getSettingsFast()
+                checkClickerExecutionAllowed(s.clickerTargetPackage)
+            },
+            onAutoPausedByAppExit = { reason ->
+                ClickCertoDiagLog.log("CLICADOR", "Barra flutuante pausada: $reason")
+                lastScanStatus = "Clicador pausado: $reason"
+            },
+            onCloseAndDisableClicker = {
+                stopAndDisableClickerCompletely()
             }
         )
         currentService = this
@@ -525,8 +687,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
                 feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
                 notificationTimeout = 0L
-                // Não restringe packageNames no SO para não perder eventos de 99 clonada/perfil de trabalho/DiDi;
-                // a filtragem imediata para Uber, 99 e InDrive ocorre em < 0.1 ms via isMonitoredPackage().
+                // Mantém compatibilidade com clones/perfis da 99; filtra imediatamente em <0.1ms e nunca inspeciona apps bancários.
                 packageNames = null
                 flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                     AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
@@ -534,12 +695,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
             serviceInfo = info
             lastScanStatus = "Leitor conectado (Uber / 99 / InDrive)"
+            ClickCertoDiagLog.log("SERVIÇO", "AccessibilityService iniciado e conectado")
         } catch (e: Throwable) {
             lastScanStatus = "Erro ao configurar leitor: ${e.javaClass.simpleName}"
+            ClickCertoDiagLog.log("SERVIÇO", "Falha ao configurar AccessibilityService: ${e.javaClass.simpleName}")
         }
         isServiceRunning = true
         syncClickerStateFromSettings()
-        handler.postDelayed(clickerRunnable, 2000L)
     }
 
     private fun processRootNode(
@@ -678,6 +840,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val calc = RideCalculator.calculate(offer, settings)
         perAppDiagStatus[appName] = "$appName: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
         updateCombinedDiagStatus()
+        ClickCertoDiagLog.log(
+            if (appName == "99") "99" else "OFERTA",
+            "$appName oferta detectada: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category}, ${calc.totalDistanceKm.let { String.format(Locale.US, "%.1f", it) }}km)"
+        )
 
         // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente na main thread livre
         if (::overlayManager.isInitialized) {
@@ -1422,13 +1588,20 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         fallbackPkg: String? = null
     ): String? {
         val rawPkg = try { root?.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        if (!rawPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(rawPkg)) {
+            // Proteção estrita: nunca atravessa árvore nem lê metadados de aplicativos bancários
+            return rawPkg
+        }
         if (!rawPkg.isNullOrEmpty() && isMonitoredPackage(rawPkg)) {
             return rawPkg
         }
-        // Em diálogos flutuantes e overlays da 99, o nó raiz pode vir com packageName nulo ou "android"
-        val treePkg = resolvePackageFromTree(root)
-        if (!treePkg.isNullOrEmpty()) {
-            return treePkg
+        // Só inspeciona subárvore para achar pacotes da 99/Uber/InDrive quando a raiz é neutra ("android") ou nula
+        val shouldProbeTree = rawPkg.isNullOrEmpty() || rawPkg == "android"
+        if (shouldProbeTree) {
+            val treePkg = resolvePackageFromTree(root)
+            if (!treePkg.isNullOrEmpty()) {
+                return treePkg
+            }
         }
         if (!rawPkg.isNullOrEmpty() && rawPkg != "android" && rawPkg != "com.android.systemui") {
             return rawPkg
@@ -1457,21 +1630,39 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val nowMono = SystemClock.elapsedRealtime()
         lastFullWindowScanMs = nowMono
 
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
+
+        // BLOQUEIO IMEDIATO PARA BANCOS: verifica packageName bruto antes de ler qualquer nó/texto/overlay
+        for (window in windowList) {
+            val rawRoot = try { window.root } catch (_: Exception) { null } ?: continue
+            val rawPkg = try { rawRoot.packageName?.toString()?.trim() } catch (_: Exception) { null }
+            if (!rawPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(rawPkg)) {
+                handleSensitiveAppEntered("janela ativa")
+                return
+            }
+        }
+        val activeRawPkg = try { activeRoot?.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        if (!activeRawPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(activeRawPkg)) {
+            handleSensitiveAppEntered("janela principal")
+            return
+        }
+
         val settings = getSettingsFast(forceRefresh = force)
         val scannedNodeHashes = mutableSetOf<Int>()
         val foundOfferPackages = mutableSetOf<String>()
         val visiblePackages = mutableSetOf<String>()
         var anyMonitoredVisible = false
+        var any99Visible = false
 
         val dm = resources.displayMetrics
         val fullScreenArea = dm.widthPixels.toLong() * dm.heightPixels.toLong()
 
-        // Varre TODAS as janelas (pop-ups flutuantes, diálogos e tela dividida) de forma independente (99, Uber, InDrive).
-        // Prioriza janelas de overlay/diálogo flutuante (comuns na 99) sobre a janela de mapa de fundo.
-        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        // Varre apenas janelas relevantes (99, Uber, InDrive) e prioriza overlays/popups sobre o mapa
         val resolvedEntries = windowList.mapIndexedNotNull { idx, window ->
             val root = try { window.root } catch (_: Exception) { null } ?: return@mapIndexedNotNull null
             val pkg = resolveWindowPackageName(window, root, priorityPkg) ?: return@mapIndexedNotNull null
+            if (!isMonitoredPackage(pkg)) return@mapIndexedNotNull null
             val winType = try { window.type } catch (_: Exception) { AccessibilityWindowInfo.TYPE_APPLICATION }
             val bounds = Rect()
             try {
@@ -1483,14 +1674,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             } else fullScreenArea
             val isFloatingOverlay = winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
                 (fullScreenArea > 0L && area in 1L until (fullScreenArea * 82L / 100L))
-            val isMonitored = isMonitoredPackage(pkg)
             val tier = when {
-                isMonitored && isFloatingOverlay -> 0
-                isMonitored && priorityPkg != null && isSameMonitoredApp(pkg, priorityPkg) -> 1
-                isMonitored -> 2
-                else -> 3
+                isFloatingOverlay -> 0
+                priorityPkg != null && isSameMonitoredApp(pkg, priorityPkg) -> 1
+                else -> 2
             }
-            Triple(Triple(tier, idx, pkg), Triple(window, root, bounds), isMonitored)
+            Triple(Triple(tier, idx, pkg), Triple(window, root, bounds), isFloatingOverlay)
         }.sortedWith(compareBy<Triple<Triple<Int, Int, String>, Triple<AccessibilityWindowInfo, AccessibilityNodeInfo, Rect>, Boolean>> { it.first.first }.thenBy { it.first.second })
 
         for (entry in resolvedEntries) {
@@ -1499,9 +1688,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val window = entry.second.first
             val root = entry.second.second
             val bounds = entry.second.third
-            val isMonitored = entry.third
-            if (isMonitored) {
-                anyMonitoredVisible = true
+            val isFloating = entry.third
+            anyMonitoredVisible = true
+            if (DriverSettings.is99Package(pkg)) {
+                any99Visible = true
+                if (isFloating) {
+                    ClickCertoDiagLog.logThrottled("99_float_win", 4000L, "JANELA", "Janela flutuante da 99 identificada (${bounds.width()}x${bounds.height()})")
+                }
             }
             val appKey = appSlotKey(pkg)
             visiblePackages.add(appKey)
@@ -1522,11 +1715,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         // Garante leitura também via rootInActiveWindow caso alguma janela não esteja em windows
-        val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = resolveWindowPackageName(null, activeRoot, priorityPkg)
-        if (activePkg != null) {
-            if (isMonitoredPackage(activePkg)) {
-                anyMonitoredVisible = true
+        if (activePkg != null && isMonitoredPackage(activePkg)) {
+            anyMonitoredVisible = true
+            if (DriverSettings.is99Package(activePkg)) {
+                any99Visible = true
             }
             val activeKey = appSlotKey(activePkg)
             visiblePackages.add(activeKey)
@@ -1549,6 +1742,43 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     refreshKey = "$activeKey#active",
                     forceRefreshNode = force
                 )
+            }
+        }
+
+        // Saiu do modo de proteção bancária ao não haver mais nenhum app financeiro em tela
+        if (isSensitiveAppActive) {
+            isSensitiveAppActive = false
+            ClickCertoDiagLog.log("BANCO", "Saiu do app financeiro -> proteção restaurada")
+            if (anyMonitoredVisible) {
+                floatingClicker?.restoreAfterSensitiveAppIfVisible()
+            }
+            ensureClickerLoopIfNeeded()
+        }
+
+        if (any99Visible && !last99InForeground) {
+            last99InForeground = true
+            ClickCertoDiagLog.log("99", "99 reconhecida em primeiro plano")
+        } else if (!any99Visible && last99InForeground) {
+            last99InForeground = false
+            ClickCertoDiagLog.log("99", "Usuário saiu da 99 -> leitura encerrada")
+        }
+
+        // Se o clicador estava rodando/ativo no app alvo e o usuário saiu dele, interrompe imediatamente
+        if (isAnyClickerActive(settings)) {
+            val targetVisibleNow = findWindowBounds(settings.clickerTargetPackage) != null
+            if (!targetVisibleNow && lastTargetInForegroundForClicker) {
+                lastTargetInForegroundForClicker = false
+                if (floatingClicker?.isPlaying == true) {
+                    floatingClicker?.pauseOnly()
+                }
+                if (settings.clickerEnabled) {
+                    RideStorage.saveSettings(applicationContext, settings.copy(clickerEnabled = false))
+                    invalidateSettingsCache()
+                    syncClickerStateFromSettings()
+                }
+                ClickCertoDiagLog.log("CLICADOR", "Usuário saiu do app alvo -> ações automatizadas interrompidas")
+            } else if (targetVisibleNow) {
+                lastTargetInForegroundForClicker = true
             }
         }
 
@@ -1614,32 +1844,60 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (event == null) return
 
         val eventType = event.eventType
+        val rawEventPkg = event.packageName?.toString()
+
+        // REGRA OBRIGATÓRIA DE PRIVACIDADE BANCÁRIA:
+        // Verifica packageName ANTES de ler event.text, event.contentDescription ou event.source.
+        if (!rawEventPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(rawEventPkg)) {
+            handleSensitiveAppEntered("evento")
+            return
+        }
+
         // Tudo abaixo roda em < 0.1ms na thread principal; leitura pesada vai para scanExecutor!
         if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            ensureForegroundWatchdog()
-            scheduleBackgroundScan(priorityPkg = null, force = true)
-            scheduleBurstFollowUp()
+            if (hasVisibleMonitoredInLastScan || isSensitiveAppActive || isAnyClickerActive() || floatingClicker?.isVisible == true) {
+                scheduleBackgroundScan(priorityPkg = null, force = true)
+            }
             return
         }
 
         // Resolve pacote pelo evento ou pelo nó fonte (diálogos/overlays da 99 podem vir com packageName nulo ou "android")
-        val rawEventPkg = event.packageName?.toString()
         val eventPkg = when {
             rawEventPkg != null && isMonitoredPackage(rawEventPkg) -> rawEventPkg
-            else -> {
+            rawEventPkg.isNullOrEmpty() || rawEventPkg == "android" -> {
                 val srcPkg = try { event.source?.packageName?.toString() } catch (_: Exception) { null }
+                if (!srcPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(srcPkg)) {
+                    handleSensitiveAppEntered("source")
+                    return
+                }
                 if (srcPkg != null && isMonitoredPackage(srcPkg)) srcPkg else null
             }
+            else -> null
         }
+
         if (eventPkg == null) {
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                (rawEventPkg.isNullOrBlank() || rawEventPkg == "android") &&
-                hasVisibleMonitoredInLastScan
-            ) {
-                scheduleBackgroundScan(priorityPkg = null, force = true)
-                scheduleBurstFollowUp()
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                if (rawEventPkg != null &&
+                    rawEventPkg != "android" &&
+                    rawEventPkg != "com.android.systemui" &&
+                    (hasVisibleMonitoredInLastScan || last99InForeground || isAnyClickerActive())
+                ) {
+                    scheduleBackgroundScan(priorityPkg = null, force = true)
+                } else if ((rawEventPkg.isNullOrBlank() || rawEventPkg == "android") && hasVisibleMonitoredInLastScan) {
+                    scheduleBackgroundScan(priorityPkg = null, force = true)
+                    scheduleBurstFollowUp()
+                }
             }
             return
+        }
+
+        if (DriverSettings.is99Package(eventPkg)) {
+            ClickCertoDiagLog.logThrottled(
+                "evt_99",
+                2500L,
+                "EVENTO",
+                "99 evento recebido (${AccessibilityEvent.eventTypeToString(eventType)})"
+            )
         }
 
         ensureForegroundWatchdog()
@@ -1738,8 +1996,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        ClickCertoDiagLog.log("SERVIÇO", "AccessibilityService desconectado (onUnbind)")
         isServiceRunning = false
         foregroundWatchActive = false
+        clickerLoopScheduled = false
+        last99InForeground = false
+        lastTargetInForegroundForClicker = false
         rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)
         removeTouchWatcherImmediate()
@@ -1758,8 +2020,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        ClickCertoDiagLog.log("SERVIÇO", "AccessibilityService interrompido (onInterrupt)")
         isServiceRunning = false
         foregroundWatchActive = false
+        clickerLoopScheduled = false
+        last99InForeground = false
+        lastTargetInForegroundForClicker = false
         rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)
         removeTouchWatcherImmediate()

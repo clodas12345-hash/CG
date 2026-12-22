@@ -196,6 +196,38 @@ data class DriverSettings(
             return isUberPackage(pkg) || is99Package(pkg) || isInDrivePackage(pkg)
         }
 
+        private val BANKING_EXACT_OR_SUBSTRING_MARKERS = listOf(
+            "com.nu.production", "nubank",
+            "com.itau", "br.com.itau", "itaucard", "credicard",
+            "com.bradesco", "br.com.bradesco", "br.com.next", "com.next",
+            "santander", "br.com.bb.", "bb.android",
+            "gabba.caixa", "br.gov.caixa", "com.caixa",
+            "intermedium", "c6bank", "picpay",
+            "mercadopago", "mercadolibre",
+            "pagseguro", "pagbank", "uol.ps.myaccount",
+            "br.com.neon", "com.neon",
+            "btgpactual", "xpinc", "com.xpi", "ricoinvestimentos",
+            "sicredi", "sicoob", "safra", "banrisul",
+            "bancooriginal", "bancopan", "bmg", "willbank", "digio",
+            "stone", "infinitepay", "recargapay", "celcoin", "sofisa", "daycoval",
+            "walletnfcrel", "samsung.android.spay", "meugovbr",
+            "paypal", "wise", "revolut", "nomad", "binance", "coinbase"
+        )
+
+        fun isBankingOrSensitivePackage(pkg: String?): Boolean {
+            val p = pkg?.lowercase(Locale.ROOT)?.trim() ?: return false
+            if (p.isEmpty() || p.contains("rotalucro") || isMonitoredPackage(p)) return false
+            if (p == "android" || p == "com.android.systemui" || p.startsWith("com.android.launcher")) return false
+            if (BANKING_EXACT_OR_SUBSTRING_MARKERS.any { p.contains(it) }) return true
+            return p.contains("bank") ||
+                p.contains("banco") ||
+                p.contains("financ") ||
+                p.contains("invest") ||
+                p.contains("wallet") ||
+                p.contains("carteira") ||
+                p.contains(".pix")
+        }
+
         fun appSlotKey(pkg: String): String = when {
             isUberPackage(pkg) -> PACKAGE_UBER
             is99Package(pkg) -> PACKAGE_99
@@ -208,6 +240,59 @@ data class DriverSettings(
             is99Package(pkg) -> "99"
             isInDrivePackage(pkg) -> "InDrive"
             else -> "Outro"
+        }
+    }
+}
+
+object ClickCertoDiagLog {
+    private const val MAX_LINES = 80
+    private val lock = Any()
+    private val entries = ArrayDeque<String>(MAX_LINES + 2)
+    private val throttles = HashMap<String, Long>()
+
+    fun log(tag: String, message: String) {
+        val nowMs = System.currentTimeMillis()
+        val timeFmt = try {
+            SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(nowMs))
+        } catch (_: Throwable) {
+            "--:--:--"
+        }
+        val line = "$timeFmt [$tag] $message"
+        try {
+            android.util.Log.i("ClickCerto99", line)
+        } catch (_: Throwable) {
+        }
+        synchronized(lock) {
+            if (entries.size >= MAX_LINES) {
+                entries.removeFirst()
+            }
+            entries.addLast(line)
+        }
+    }
+
+    fun logThrottled(key: String, tag: String, message: String, minIntervalMs: Long = 2_500L) {
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val prev = throttles[key] ?: 0L
+            if ((now - prev) < minIntervalMs) return
+            throttles[key] = now
+        }
+        log(tag, message)
+    }
+
+    fun snapshotText(): String {
+        synchronized(lock) {
+            if (entries.isEmpty()) {
+                return "Nenhum evento registrado ainda nesta sessão.\nAbra a 99, Uber ou InDrive para acompanhar eventos, janelas e gestos."
+            }
+            return entries.joinToString("\n")
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            entries.clear()
+            throttles.clear()
         }
     }
 }

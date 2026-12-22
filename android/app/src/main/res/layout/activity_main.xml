@@ -1911,6 +1911,77 @@
                     android:textStyle="bold"
                     app:cornerRadius="12dp" />
 
+                <!-- Proteção Bancária & Controle Total do Clicador -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Proteção Bancária e Controle do Serviço"
+                        android:textColor="#FBBF24"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="O serviço ignora aplicativos financeiros, suspende pop-ups/barra flutuante ao abrir bancos e interrompe gestos ao sair do app alvo. Alguns bancos detectam qualquer acessibilidade ligada no Android — use o Modo Banco antes de abrir seu banco."
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnStopDisableClicker"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_btn_outline_slate"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="Pausar e Desativar Clicador Completamente"
+                        android:textAllCaps="false"
+                        android:textColor="#FBBF24"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@null" />
+
+                    <Button
+                        android:id="@+id/btnBankModeDisableAccess"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:backgroundTint="#991B1B"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="Modo Banco · Desativar Acessibilidade"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold"
+                        app:cornerRadius="12dp" />
+
+                    <Button
+                        android:id="@+id/btnOpenDiagLogsFromClicker"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_btn_outline_slate"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="Ver Logs de Diagnóstico (99 / Clicador)"
+                        android:textAllCaps="false"
+                        android:textColor="#94A3B8"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@null" />
+                </LinearLayout>
+
             </LinearLayout>
         </ScrollView>
 

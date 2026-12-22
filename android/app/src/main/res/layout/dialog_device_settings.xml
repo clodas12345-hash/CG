@@ -173,9 +173,48 @@
             android:background="@drawable/bg_dark_card"
             android:lineSpacingExtra="3dp"
             android:padding="12dp"
-            android:text="1. Libere todas as permissões acima (Notificações, Sobrepor Tela, Segundo Plano e Acessibilidade).\n\n2. Se o Android mostrar 'Configurações restritas' ao ativar a Acessibilidade: abra Configurações do celular → Aplicativos → CLICK CERTO → toque nos 3 pontinhos (⋮) no topo → Permitir configurações restritas.\n\n3. Tela dividida no tablet: abra Uber, 99 e InDrive divididos na tela. O CLICK CERTO lê as 3 janelas de forma independente e envia cliques apenas para a janela escolhida.\n\n4. Pop-up de corrida: ao surgir corrida, o clicador pausa por 10 segundos. Toque uma vez no pop-up para fechá-lo e liberar o toque direto na corrida.\n\n5. Histórico e Mapa de Calor: somente corridas aceitas entram no mapa de calor de hora em hora.\n\n6. Escopo restrito: o CLICK CERTO monitora exclusivamente Uber, 99 e InDrive e ignora todos os outros aplicativos. Caso algum banco solicite, desative o serviço diretamente nas Configurações de Acessibilidade do Android."
+            android:text="1. Libere todas as permissões acima (Notificações, Sobrepor Tela, Segundo Plano e Acessibilidade).\n\n2. Se o Android mostrar 'Configurações restritas' ao ativar a Acessibilidade: abra Configurações do celular → Aplicativos → CLICK CERTO → toque nos 3 pontinhos (⋮) no topo → Permitir configurações restritas.\n\n3. Tela dividida no tablet: abra Uber, 99 e InDrive divididos na tela. O CLICK CERTO lê as 3 janelas de forma independente e envia cliques apenas para a janela escolhida.\n\n4. Pop-up de corrida: ao surgir corrida, o clicador pausa por 10 segundos. Toque uma vez no pop-up para fechá-lo e liberar o toque direto na corrida.\n\n5. Histórico e Mapa de Calor: somente corridas aceitas entram no mapa de calor de hora em hora.\n\n6. Escopo restrito e Modo Banco: o CLICK CERTO lê exclusivamente Uber, 99 e InDrive, suspende flutuantes e automação ao detectar apps financeiros e nunca captura telas de bancos. Caso algum banco exija desativar completamente a Acessibilidade do Android, use o botão 'Modo Banco (Desativar)' abaixo antes de acessar o banco."
             android:textColor="#CBD5E1"
             android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnDialogDisableAccessibility"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#991B1B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Modo Banco (Desativar)"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                app:cornerRadius="10dp" />
+
+            <Button
+                android:id="@+id/btnDialogViewDiagLogs"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_outline_slate"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Ver Logs 99"
+                android:textAllCaps="false"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                app:backgroundTint="@null" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/btnDialogAboutApp"

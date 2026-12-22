@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Dialog
 import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -473,6 +475,25 @@ class MainActivity : AppCompatActivity() {
             selectedStopMode = "cycles"
             updateStopModeButtons()
         }
+
+        binding.btnStopDisableClicker.setOnClickListener {
+            selectedClickerEnabled = false
+            updateClickerToggleButton()
+            val updated = collectSettingsFromUi().copy(clickerEnabled = false)
+            RideStorage.saveSettings(this, updated)
+            TabletSplitAccessibilityService.stopAndDisableClickerCompletely()
+            TabletSplitAccessibilityService.syncClickerState()
+            updateFloatingBarButtonLabel()
+            Toast.makeText(this, "Clicador pausado e desativado completamente", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnBankModeDisableAccess.setOnClickListener {
+            performBankModeDisableAccessibility()
+        }
+
+        binding.btnOpenDiagLogsFromClicker.setOnClickListener {
+            showDiagLogsDialog()
+        }
     }
 
     private fun updateStopModeButtons() {
@@ -890,6 +911,15 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Fechar", null)
             .create()
 
+        view.findViewById<Button>(R.id.btnDialogDisableAccessibility).setOnClickListener {
+            performBankModeDisableAccessibility()
+            tvStatus.text = buildPermissionStatusReport()
+        }
+
+        view.findViewById<Button>(R.id.btnDialogViewDiagLogs).setOnClickListener {
+            showDiagLogsDialog()
+        }
+
         view.findViewById<Button>(R.id.btnDialogAboutApp).setOnClickListener {
             dialog.dismiss()
             showAboutDialog()
@@ -900,6 +930,66 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.show()
+    }
+
+    private fun performBankModeDisableAccessibility() {
+        selectedClickerEnabled = false
+        updateClickerToggleButton()
+        val updated = collectSettingsFromUi().copy(clickerEnabled = false)
+        RideStorage.saveSettings(this, updated)
+        val disabledSelf = TabletSplitAccessibilityService.disableServiceCompletely()
+        updateFloatingBarButtonLabel()
+        updatePermissionStatus()
+
+        binding.root.postDelayed({
+            updatePermissionStatus()
+            val stillEnabled = isAccessibilityEnabled()
+            val msg = if (!stillEnabled) {
+                "Modo Banco ativado: clicador parado e Serviço de Acessibilidade desativado no Android."
+            } else if (disabledSelf) {
+                "Solicitação enviada ao Android. Se algum banco continuar exibindo alerta, toque em Abrir Configurações e desligue o serviço manualmente."
+            } else {
+                "Acessibilidade não está em execução ou precisa ser desligada nas Configurações do Android antes de usar bancos."
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Modo Banco · Proteção")
+                .setMessage(msg)
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Abrir Acessibilidade") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                .show()
+        }, 280L)
+    }
+
+    private fun showDiagLogsDialog() {
+        val logText = ClickCertoDiagLog.snapshotText()
+        val tv = TextView(this).apply {
+            text = logText
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setBackgroundColor(Color.parseColor("#0B0F17"))
+            setPadding(32, 28, 32, 28)
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        val scroll = android.widget.ScrollView(this).apply {
+            addView(tv)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Logs de Diagnóstico (99 / Clicador)")
+            .setView(scroll)
+            .setPositiveButton("Fechar", null)
+            .setNeutralButton("Copiar") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("ClickCertoLogs", ClickCertoDiagLog.snapshotText()))
+                Toast.makeText(this, "Logs copiados", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Limpar") { _, _ ->
+                ClickCertoDiagLog.clear()
+                Toast.makeText(this, "Logs limpos", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun hasPermission(permission: String): Boolean {

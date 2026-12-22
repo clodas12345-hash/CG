@@ -82,11 +82,11 @@ object RideParser {
     private val PURE_DURATION_REGEX = Regex("^[•·●■▪↑↓→\\-~\\s]*$DURATION_PATTERN(?:\\s*[•·\\-])?\\s*\\(?$", RegexOption.IGNORE_CASE)
     private val PURE_DURATION_DOT_REGEX = Regex("^[•·●■▪↑↓→\\-~\\s]*$DURATION_PATTERN\\.?$", RegexOption.IGNORE_CASE)
     private val RELAXED_DIST_LINE_REGEX = Regex(
-        "^[•·●■▪↑↓→\\-~\\s]*(?:(?:dist[âa]ncia|a|em)\\s*:?\\s*)?\\(?\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)?(?:\\s*(?:de\\s+(?:dist[âa]ncia|viagem)|at[ée]\\s+(?:o\\s+local|voc[êe]|embarque)|\\.))?$",
+        "^[•·●■▪↑↓→\\-~\\s]*(?:(?:dist[âa]ncia|a|em)\\s*:?\\s*)?\\(?\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\s*\\)?(?:\\s*(?:de\\s+(?:dist[âa]ncia|viagem|voc[êe]|percurso)|at[ée]\\s+(?:o\\s+local|voc[êe]|embarque)|\\.))?$",
         RegexOption.IGNORE_CASE
     )
     private val RELAXED_DURATION_LINE_REGEX = Regex(
-        "^[•·●■▪↑↓→\\-~\\s]*(?:(?:embarque|viagem|dura[çc][ãa]o|tempo|a|em)\\s*(?:em|:)?\\s*)?$DURATION_PATTERN(?:\\s*(?:at[ée]\\s+(?:o\\s+local|voc[êe]|embarque)|de\\s+viagem|[•·\\-.]))?\\s*\\(?$",
+        "^[•·●■▪↑↓→\\-~\\s]*(?:(?:embarque|viagem|dura[çc][ãa]o|tempo|a|em)\\s*(?:em|:)?\\s*)?$DURATION_PATTERN(?:\\s*(?:at[ée]\\s+(?:o\\s+local|voc[êe]|embarque)|de\\s+(?:viagem|voc[êe]|percurso)|[•·\\-.]))?\\s*\\(?$",
         RegexOption.IGNORE_CASE
     )
     private val RATING_ONLY_REGEX = Regex("^(?:[★⭐]\\s*)?[1-5][.,]\\d{1,2}(?:\\s*\\([\\d.,]+\\))?(?:\\s*[·•]\\s*\\+?\\d+\\s*corridas?)?$", RegexOption.IGNORE_CASE)
@@ -344,7 +344,7 @@ object RideParser {
     )
 
     private val OFFER_BUTTON_CONTAINS_REGEX = Regex(
-        "\\b(?:tenho\\s+interesse|tem\\s+interesse|estou\\s+interessad[oa]|aceitar|aceita|escolher|pegar|corresponder|combinar|confirmar|selecionar|solicitar|ofertar|enviar\\s+oferta|match)\\b",
+        "\\b(?:tenho\\s+interesse|tem\\s+interesse|estou\\s+interessad[oa]|aceitar|aceita|escolher|pegar|corresponder|combinar|confirmar|selecionar|solicitar|ofertar|enviar\\s+oferta|match|toc(?:ar|que)\\s+para\\s+aceitar|desliz(?:e|ar)\\s+para\\s+aceitar|arrast(?:e|ar)\\s+para\\s+aceitar)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -354,7 +354,7 @@ object RideParser {
     )
 
     private val ACCEPT_OR_PICK_CTA_REGEX = Regex(
-        "\\b(?:aceitar|aceita|aceito|escolher|pegar\\s+(?:corrida|viagem)|corresponder|combinar|tenho\\s+interesse|tem\\s+interesse|ofertar|enviar\\s+oferta|desliz(?:e|ar)\\s+para\\s+aceitar|toc(?:ar|que)\\s+para\\s+aceitar)\\b",
+        "\\b(?:aceitar|aceita|aceito|escolher|pegar\\s+(?:corrida|viagem)|corresponder|combinar|tenho\\s+interesse|tem\\s+interesse|ofertar|enviar\\s+oferta|desliz(?:e|ar)\\s+para\\s+aceitar|toc(?:ar|que)\\s+para\\s+aceitar|arrast(?:e|ar)\\s+para\\s+aceitar)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -673,10 +673,15 @@ object RideParser {
         maxNodes: Int = 320,
         reverseTopLevel: Boolean = false,
         maxVisitedNodes: Int = 750,
-        visitedCounter: IntArray = intArrayOf(0)
+        visitedCounter: IntArray = intArrayOf(0),
+        filterInvisible: Boolean = false
     ) {
         if (node == null || depth > 48 || out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) return
         if (isSystemBarNode(node)) return
+        if (filterInvisible && depth > 0) {
+            val visible = try { node.isVisibleToUser } catch (_: Throwable) { true }
+            if (!visible) return
+        }
         visitedCounter[0]++
 
         val rawTextSeq = try { node.text } catch (_: Throwable) { null }
@@ -735,7 +740,7 @@ object RideParser {
             for (i in 0 until count) {
                 if (out.size >= maxNodes || visitedCounter[0] >= mapBudgetLimit) break
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-                collectNodes(child, out, depth + 1, windowBounds, maxNodes, false, mapBudgetLimit, visitedCounter)
+                collectNodes(child, out, depth + 1, windowBounds, maxNodes, false, mapBudgetLimit, visitedCounter, filterInvisible)
             }
             return
         }
@@ -753,14 +758,14 @@ object RideParser {
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
                 val childCount = try { child.childCount } catch (_: Exception) { 0 }
                 val childCanReverse = depth < 7 && isOverlayLayerContainer(child) && !hasDirectTextChildren(child, childCount)
-                collectNodes(child, out, depth + 1, windowBounds, maxNodes, childCanReverse, maxVisitedNodes, visitedCounter)
+                collectNodes(child, out, depth + 1, windowBounds, maxNodes, childCanReverse, maxVisitedNodes, visitedCounter, filterInvisible)
             }
         } else {
             val propagateReverse = reverseTopLevel && depth < 9 && !isScrollableListContainer(node) && (count == 1 || !isOverlayLayerContainer(node))
             for (i in 0 until count) {
                 if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) break
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-                collectNodes(child, out, depth + 1, windowBounds, maxNodes, propagateReverse, maxVisitedNodes, visitedCounter)
+                collectNodes(child, out, depth + 1, windowBounds, maxNodes, propagateReverse, maxVisitedNodes, visitedCounter, filterInvisible)
             }
         }
     }
@@ -770,10 +775,15 @@ object RideParser {
         out: MutableList<AccessibilityNodeInfo>,
         depth: Int = 0,
         maxVisitedNodes: Int = 640,
-        visitedCounter: IntArray = intArrayOf(0)
+        visitedCounter: IntArray = intArrayOf(0),
+        filterInvisible: Boolean = false
     ) {
         if (node == null || depth > 46 || out.size >= 8 || visitedCounter[0] >= maxVisitedNodes) return
         if (isSystemBarNode(node)) return
+        if (filterInvisible && depth > 0) {
+            val visible = try { node.isVisibleToUser } catch (_: Throwable) { true }
+            if (!visible) return
+        }
         visitedCounter[0]++
         val txt = try { node.text?.toString()?.let { normalizeSpaces(it) } } catch (_: Throwable) { null }
         val desc = try { node.contentDescription?.toString()?.let { normalizeSpaces(it) } } catch (_: Throwable) { null }
@@ -786,7 +796,7 @@ object RideParser {
         for (i in count - 1 downTo 0) {
             if (out.size >= 8 || visitedCounter[0] >= maxVisitedNodes) break
             val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-            findOfferButtonNodes(child, out, depth + 1, maxVisitedNodes, visitedCounter)
+            findOfferButtonNodes(child, out, depth + 1, maxVisitedNodes, visitedCounter, filterInvisible)
         }
     }
 
@@ -1074,6 +1084,7 @@ object RideParser {
 
         // 1) CAMINHO ULTRA-RÁPIDO (1 passagem no topo/Z-order da janela, com cap no MapView):
         // Bottom sheets, pop-ups e lista "< Solicitações" ficam no fim da árvore e são lidos nos primeiros nós em < 30ms.
+        val filterInvisibleNodes = try { root.isVisibleToUser } catch (_: Throwable) { false }
         val fastLines = ArrayList<String>(128)
         val fastVisited = intArrayOf(0)
         collectNodes(
@@ -1083,7 +1094,8 @@ object RideParser {
             maxNodes = 260,
             reverseTopLevel = true,
             maxVisitedNodes = 480,
-            visitedCounter = fastVisited
+            visitedCounter = fastVisited,
+            filterInvisible = filterInvisibleNodes
         )
         evaluateWindowLines(fastLines, allowSinglePair = isInDrive || is99 || fastVisited[0] < 480)?.let {
             return it
@@ -1099,7 +1111,7 @@ object RideParser {
 
         // 2) Busca focada a partir do botão Aceitar/Escolher/Tenho interesse (quando há lista Radar ou árvore profunda)
         val buttonNodes = mutableListOf<AccessibilityNodeInfo>()
-        findOfferButtonNodes(root, buttonNodes, maxVisitedNodes = 640)
+        findOfferButtonNodes(root, buttonNodes, maxVisitedNodes = 640, filterInvisible = filterInvisibleNodes)
         if (is99 && buttonNodes.size > 1) {
             buttonNodes.sortBy { node ->
                 val r = Rect()
@@ -1143,7 +1155,8 @@ object RideParser {
                             windowBounds = resolvedWindowBounds,
                             maxNodes = 240,
                             reverseTopLevel = false,
-                            maxVisitedNodes = 360
+                            maxVisitedNodes = 360,
+                            filterInvisible = filterInvisibleNodes
                         )
                         if (candidateLines.size >= 4) {
                             val fares = extractMainFareOccurrences(candidateLines)
@@ -1172,7 +1185,8 @@ object RideParser {
                 windowBounds = resolvedWindowBounds,
                 maxNodes = 420,
                 reverseTopLevel = true,
-                maxVisitedNodes = 900
+                maxVisitedNodes = 900,
+                filterInvisible = filterInvisibleNodes
             )
             evaluateWindowLines(deepLines, allowSinglePair = true)?.let {
                 return it
@@ -1344,7 +1358,7 @@ object RideParser {
                 }
             }
 
-            // Trata casos onde "R$" / "~R$" e "13,04" (ou "13" + ",04") vêm em TextViews separados
+            // Trata casos onde "R$" / "~R$" e "13,04" (ou "13," + "04" / "13" + ",04") vêm em TextViews separados
             if (isSplitPrefix && i + 1 < lines.size) {
                 val nextLine = lines[i + 1].trim()
                 val nextLineLower = nextLine.lowercase()
@@ -1356,10 +1370,17 @@ object RideParser {
                         afterNumLower.startsWith(it) || afterNumLower.contains("para retirada")
                     }
                 if (!nextIsTrap) {
-                    val numMatch = Regex("^(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?)").find(nextLine)
+                    val numMatch = Regex("^(?:~\\s*)?(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?,?)").find(nextLine)
                     if (numMatch != null) {
                         var combinedRaw = numMatch.groupValues[1]
-                        if (!combinedRaw.contains(",") && !combinedRaw.contains(".") && i + 2 < lines.size) {
+                        if (combinedRaw.endsWith(",") && i + 2 < lines.size) {
+                            val digitsCents = Regex("^\\d{2}$").find(lines[i + 2].trim())
+                            if (digitsCents != null) {
+                                combinedRaw += digitsCents.value
+                            } else {
+                                combinedRaw = combinedRaw.dropLast(1)
+                            }
+                        } else if (!combinedRaw.contains(",") && !combinedRaw.contains(".") && i + 2 < lines.size) {
                             val centsMatch = Regex("^,\\d{2}$").find(lines[i + 2].trim())
                             if (centsMatch != null) {
                                 combinedRaw += centsMatch.value
@@ -1373,16 +1394,23 @@ object RideParser {
                 }
             }
 
-            // Trata caso "R$ 24" seguido de ",50" na linha seguinte (comum em tipografia split da 99)
-            if (fareMatches.size == 1 && i + 1 < lines.size && Regex("^,\\d{2}$").matches(lines[i + 1].trim())) {
+            // Trata caso "R$ 24" seguido de ",50" OU "R$ 24," seguido de "50" na linha seguinte (tipografia split da 99)
+            val nextTrim = if (i + 1 < lines.size) lines[i + 1].trim() else ""
+            if (fareMatches.size == 1 && i + 1 < lines.size) {
                 val m = fareMatches[0]
                 val rawWhole = m.groupValues[1].ifEmpty { m.groupValues[2] }
                 if (!rawWhole.contains(",") && !rawWhole.contains(".")) {
-                    val combined = "$rawWhole${lines[i + 1].trim()}"
-                    val value = parseFareValue(combined)
-                    if (value != null && value >= 2.0 && value <= 5000.0) {
-                        candidates.add(FareOccurrence(i, value))
-                        continue
+                    val combinedSplit = when {
+                        Regex("^,\\d{2}$").matches(nextTrim) -> "$rawWhole$nextTrim"
+                        line.trimEnd().endsWith(",") && Regex("^\\d{2}$").matches(nextTrim) -> "$rawWhole,$nextTrim"
+                        else -> null
+                    }
+                    if (combinedSplit != null) {
+                        val value = parseFareValue(combinedSplit)
+                        if (value != null && value >= 2.0 && value <= 5000.0) {
+                            candidates.add(FareOccurrence(i, value))
+                            continue
+                        }
                     }
                 }
             }
