@@ -1,6 +1,7 @@
 import {
   Activity,
   CalendarDays,
+  Cloud,
   Flame,
   History,
   Moon,
@@ -15,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutGiroCertoModal } from './components/AboutGiroCertoModal';
 import { AndroidBlueprintPanel } from './components/AndroidBlueprintPanel';
 import { AutomationSettingsPanel } from './components/AutomationSettingsPanel';
+import { CloudAccountModal } from './components/CloudAccountModal';
 import { DeviceSettingsModal } from './components/DeviceSettingsModal';
 import {
   DriverPhoneSimulator,
@@ -171,6 +173,7 @@ export default function App() {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isLogoZoomOpen, setIsLogoZoomOpen] = useState(false);
   const [isDeviceSettingsOpen, setIsDeviceSettingsOpen] = useState(false);
+  const [isCloudModalOpen, setIsCloudModalOpen] = useState(false);
   const [kpiPeriod, setKpiPeriod] = useState<KpiPeriod>('today');
   const [isAllDaysDialogOpen, setIsAllDaysDialogOpen] = useState(false);
 
@@ -766,6 +769,16 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setIsCloudModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 h-[38px] rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors cursor-pointer"
+              title="Cadastro na Nuvem e Resgate de Conta"
+              aria-label="Nuvem e Resgate de Conta"
+            >
+              <Cloud className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden sm:inline">Nuvem</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setIsDeviceSettingsOpen(true)}
               className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
               title="Configurações do aparelho (Notificações, permissões e manual)"
@@ -1221,6 +1234,20 @@ export default function App() {
           <span>Auditoria</span>
         </button>
       </nav>
+
+      <CloudAccountModal
+        isOpen={isCloudModalOpen}
+        onClose={() => setIsCloudModalOpen(false)}
+        currentSettings={settings}
+        onApplyCloudSettings={(cloudSettings) => {
+          setSettings(cloudSettings);
+          try {
+            localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(cloudSettings));
+          } catch {
+            // ignore
+          }
+        }}
+      />
 
       <DeviceSettingsModal
         isOpen={isDeviceSettingsOpen}

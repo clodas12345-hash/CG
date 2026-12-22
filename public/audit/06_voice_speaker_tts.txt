@@ -92,11 +92,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    private fun selectHumanPortugueseVoice(engine: TextToSystemTypeOrSpeech, genderPref: String): Voice? {
-        // Safe cast / handling for TextToSpeech engine
-        val ttsEngine = engine as? TextToSpeech ?: return null
+    private fun selectHumanPortugueseVoice(engine: TextToSpeech, genderPref: String): Voice? {
         val voices = try {
-            ttsEngine.voices
+            engine.voices
         } catch (_: Throwable) {
             null
         } ?: return null
@@ -155,8 +153,6 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             score
         }
     }
-
-    private typealias SystemTypeOrSpeech = Any
 
     @Volatile
     private var lastSpokenMessage: String? = null

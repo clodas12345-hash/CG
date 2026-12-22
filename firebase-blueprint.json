@@ -1,0 +1,61 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil de cadastro do motorista no Click Certo para backup e sincronização em múltiplos aparelhos",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identificador único do motorista",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Nome completo do motorista",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "description": "Número de telefone ou WhatsApp",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "email": {
+          "type": "string",
+          "description": "E-mail de cadastro",
+          "minLength": 5,
+          "maxLength": 120
+        },
+        "passwordHash": {
+          "type": "string",
+          "description": "Senha ou PIN de acesso",
+          "minLength": 4,
+          "maxLength": 128
+        },
+        "settings": {
+          "type": "object",
+          "description": "Configurações personalizadas do motorista salvas na nuvem"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Data de criação do cadastro",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Data da última atualização",
+          "maxLength": 40
+        }
+      },
+      "required": ["id", "name", "phone", "email", "passwordHash"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Coleção de perfis de motoristas para cadastro, nuvem e resgate de conta"
+    }
+  }
+}
