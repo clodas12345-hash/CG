@@ -103,6 +103,10 @@ export type AutoAcceptRegionMode = 'origin' | 'dest' | 'either' | 'both';
 
 export interface AutoAcceptConfig {
   enabled: boolean;
+  scheduleEnabled: boolean;
+  scheduleStart: string;
+  scheduleEnd: string;
+  scheduleRegionOnly: boolean;
   minPerKm: number;
   minPerHour: number;
   minFareBRL: number;
@@ -120,6 +124,10 @@ export interface AutoAcceptConfig {
 
 export const DEFAULT_AUTO_ACCEPT_CONFIG: AutoAcceptConfig = {
   enabled: false,
+  scheduleEnabled: false,
+  scheduleStart: '18:00',
+  scheduleEnd: '22:00',
+  scheduleRegionOnly: false,
   minPerKm: 2.5,
   minPerHour: 60,
   minFareBRL: 15,

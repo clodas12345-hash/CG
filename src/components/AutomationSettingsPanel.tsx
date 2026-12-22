@@ -130,16 +130,23 @@ export function AutomationSettingsPanel({
             className={`font-mono font-semibold ${
               chosenAutoAcceptApps.length === 0
                 ? 'text-amber-600 dark:text-amber-400'
-                : autoAcceptConfig.enabled
+                : autoAcceptConfig.enabled || autoAcceptConfig.scheduleEnabled
                   ? 'text-emerald-600 dark:text-emerald-400'
                   : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            {chosenAutoAcceptApps.length === 0
-              ? 'Nenhum app selecionado'
-              : autoAcceptConfig.enabled
-                ? `Ativo: ${chosenAutoAcceptApps.join(', ')}`
-                : `Pronto: ${chosenAutoAcceptApps.join(', ')}`}
+            {(() => {
+              if (chosenAutoAcceptApps.length === 0) return 'Nenhum app selecionado';
+              const appsText = chosenAutoAcceptApps.join(', ');
+              const schedSuffix = autoAcceptConfig.scheduleEnabled
+                ? ` · Horário ${autoAcceptConfig.scheduleStart}–${autoAcceptConfig.scheduleEnd}`
+                : '';
+              if (autoAcceptConfig.enabled) return `Ativo: ${appsText}${schedSuffix}`;
+              if (autoAcceptConfig.scheduleEnabled) {
+                return `Agendado (${autoAcceptConfig.scheduleStart}–${autoAcceptConfig.scheduleEnd}): ${appsText}`;
+              }
+              return `Pronto: ${appsText}`;
+            })()}
           </span>
 
           {onOpenSpRegionsMap && (

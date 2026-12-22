@@ -97,6 +97,12 @@ data class DriverSettings(
     val autoAcceptUber: Boolean = true,
     val autoAccept99: Boolean = true,
     val autoAcceptInDrive: Boolean = true,
+    val autoAcceptScheduleEnabled: Boolean = false,
+    val autoAcceptStartHour: Int = 18,
+    val autoAcceptStartMinute: Int = 0,
+    val autoAcceptEndHour: Int = 22,
+    val autoAcceptEndMinute: Int = 0,
+    val autoAcceptScheduleRegionOnly: Boolean = false,
     val preferredHexGridMode: String = "auto", // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     val preferredHexKeys: Set<String> = emptySet()
 ) {
@@ -391,6 +397,12 @@ object RideStorage {
                 autoAcceptUber = json.optBoolean("autoAcceptUber", true),
                 autoAccept99 = json.optBoolean("autoAccept99", true),
                 autoAcceptInDrive = json.optBoolean("autoAcceptInDrive", true),
+                autoAcceptScheduleEnabled = json.optBoolean("autoAcceptScheduleEnabled", false),
+                autoAcceptStartHour = json.optInt("autoAcceptStartHour", 18).coerceIn(0, 23),
+                autoAcceptStartMinute = json.optInt("autoAcceptStartMinute", 0).coerceIn(0, 59),
+                autoAcceptEndHour = json.optInt("autoAcceptEndHour", 22).coerceIn(0, 23),
+                autoAcceptEndMinute = json.optInt("autoAcceptEndMinute", 0).coerceIn(0, 59),
+                autoAcceptScheduleRegionOnly = json.optBoolean("autoAcceptScheduleRegionOnly", false),
                 preferredHexGridMode = json.optString("preferredHexGridMode", "auto").let {
                     if (it in setOf("auto", "a", "b", "z", "c", "d", "e")) it else "auto"
                 },
@@ -483,6 +495,12 @@ object RideStorage {
             put("autoAcceptUber", settings.autoAcceptUber)
             put("autoAccept99", settings.autoAccept99)
             put("autoAcceptInDrive", settings.autoAcceptInDrive)
+            put("autoAcceptScheduleEnabled", settings.autoAcceptScheduleEnabled)
+            put("autoAcceptStartHour", settings.autoAcceptStartHour.coerceIn(0, 23))
+            put("autoAcceptStartMinute", settings.autoAcceptStartMinute.coerceIn(0, 59))
+            put("autoAcceptEndHour", settings.autoAcceptEndHour.coerceIn(0, 23))
+            put("autoAcceptEndMinute", settings.autoAcceptEndMinute.coerceIn(0, 59))
+            put("autoAcceptScheduleRegionOnly", settings.autoAcceptScheduleRegionOnly)
             put("preferredHexGridMode", if (settings.preferredHexGridMode in setOf("auto", "a", "b", "z", "c", "d", "e")) settings.preferredHexGridMode else "auto")
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
@@ -511,6 +529,26 @@ object RideStorage {
             .putString(KEY_SETTINGS, json.toString())
             .apply()
         TabletSplitAccessibilityService.invalidateSettingsCache()
+    }
+
+    fun formatTimeHHMM(hour: Int, minute: Int): String =
+        String.format(Locale("pt", "BR"), "%02d:%02d", hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+
+    fun formatAutoAcceptScheduleWindow(settings: DriverSettings): String =
+        "${formatTimeHHMM(settings.autoAcceptStartHour, settings.autoAcceptStartMinute)} às ${formatTimeHHMM(settings.autoAcceptEndHour, settings.autoAcceptEndMinute)}"
+
+    fun isWithinAutoAcceptSchedule(
+        settings: DriverSettings,
+        nowCal: Calendar = Calendar.getInstance()
+    ): Boolean {
+        val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        val startMin = settings.autoAcceptStartHour.coerceIn(0, 23) * 60 + settings.autoAcceptStartMinute.coerceIn(0, 59)
+        val endMin = settings.autoAcceptEndHour.coerceIn(0, 23) * 60 + settings.autoAcceptEndMinute.coerceIn(0, 59)
+        return when {
+            startMin == endMin -> true
+            startMin < endMin -> nowMin in startMin..endMin
+            else -> nowMin >= startMin || nowMin <= endMin
+        }
     }
 
     private fun serializeCards(cards: List<SavedRideCard>): String {
@@ -1323,79 +1361,269 @@ object RideStorage {
         }
     }
 
+    private fun isPointInPolygonLatLng(
+        lat: Double,
+        lng: Double,
+        polygon: List<Pair<Double, Double>>
+    ): Boolean {
+        if (polygon.size < 3) return false
+        var inside = false
+        var j = polygon.size - 1
+        for (i in polygon.indices) {
+            val yi = polygon[i].first
+            val xi = polygon[i].second
+            val yj = polygon[j].first
+            val xj = polygon[j].second
+            val intersects = ((yi > lat) != (yj > lat)) &&
+                (lng < (xj - xi) * (lat - yi) / ((yj - yi).let { if (kotlin.math.abs(it) < 1e-12) 1e-12 else it }) + xi)
+            if (intersects) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    /**
+     * Preenche todos os hexágonos dentro e ao longo da borda de um polígono fechado desenhado à mão.
+     */
+    fun fillPolygonSpHexKeys(
+        currentKeys: Set<String>,
+        requestedTier: String,
+        polygon: List<Pair<Double, Double>>,
+        maxTotalKeys: Int = 4000
+    ): LinkedHashSet<String> {
+        val nextSet = sanitizeSpHexKeys(currentKeys)
+        if (polygon.size < 3) return nextSet
+
+        var minLat = polygon[0].first
+        var maxLat = polygon[0].first
+        var minLng = polygon[0].second
+        var maxLng = polygon[0].second
+        for (p in polygon) {
+            if (p.first < minLat) minLat = p.first
+            if (p.first > maxLat) maxLat = p.first
+            if (p.second < minLng) minLng = p.second
+            if (p.second > maxLng) maxLng = p.second
+        }
+
+        // Escolhe a camada pedida ou sobe automaticamente se o polígono for gigantesco para evitar excesso de células micro
+        var effectiveTier = if (requestedTier in HEX_TIERS_FINE_TO_COARSE) requestedTier else "z"
+        var startIdx = HEX_TIERS_FINE_TO_COARSE.indexOf(effectiveTier).coerceAtLeast(0)
+        var spacing = spacingForHexMode(effectiveTier)
+        var minQ = 0
+        var maxQ = 0
+        var minR = 0
+        var maxR = 0
+
+        for (tIdx in startIdx until HEX_TIERS_FINE_TO_COARSE.size) {
+            effectiveTier = HEX_TIERS_FINE_TO_COARSE[tIdx]
+            spacing = spacingForHexMode(effectiveTier)
+            val nw = latLngToHexAxial(maxLat, minLng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+            val se = latLngToHexAxial(minLat, maxLng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+            val ne = latLngToHexAxial(maxLat, maxLng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+            val sw = latLngToHexAxial(minLat, minLng, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+            minQ = minOf(nw.first, se.first, ne.first, sw.first) - 1
+            maxQ = maxOf(nw.first, se.first, ne.first, sw.first) + 1
+            minR = minOf(nw.second, se.second, ne.second, sw.second) - 1
+            maxR = maxOf(nw.second, se.second, ne.second, sw.second) + 1
+            val cellsCount = (maxQ - minQ + 1L) * (maxR - minR + 1L)
+            if (cellsCount <= 2600L || tIdx == HEX_TIERS_FINE_TO_COARSE.lastIndex) {
+                break
+            }
+        }
+
+        val polyCells = LinkedHashSet<Pair<Int, Int>>()
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLng = 111_320.0 * cos(Math.toRadians(SP_CENTER_LAT)).coerceAtLeast(0.1)
+
+        // 1) Marca hexágonos interceptados pela borda do desenho
+        for (i in polygon.indices) {
+            val a = polygon[i]
+            val b = polygon[(i + 1) % polygon.size]
+            val dy = (b.first - a.first) * metersPerDegLat
+            val dx = (b.second - a.second) * metersPerDegLng
+            val distMeters = sqrt(dx * dx + dy * dy)
+            val steps = kotlin.math.ceil(distMeters / (spacing * 0.35)).toInt().coerceIn(1, 320)
+            for (s in 0..steps) {
+                val t = s.toDouble() / steps.toDouble()
+                val pLat = a.first + (b.first - a.first) * t
+                val pLng = a.second + (b.second - a.second) * t
+                polyCells.add(latLngToHexAxial(pLat, pLng, SP_CENTER_LAT, SP_CENTER_LNG, spacing))
+            }
+        }
+
+        // 2) Preenche todos os hexágonos cujo centro cai dentro do polígono fechado
+        val padLat = (spacing * 0.6) / metersPerDegLat
+        val padLng = (spacing * 0.6) / metersPerDegLng
+        var checked = 0
+        for (r in minR..maxR) {
+            if (checked > 3600) break
+            for (q in minQ..maxQ) {
+                checked++
+                if (checked > 3600) break
+                val cell = q to r
+                if (cell in polyCells) continue
+                val (cLat, cLng) = hexCenterLatLng(q, r, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+                if (cLat < minLat - padLat || cLat > maxLat + padLat ||
+                    cLng < minLng - padLng || cLng > maxLng + padLng
+                ) {
+                    continue
+                }
+                if (isPointInPolygonLatLng(cLat, cLng, polygon)) {
+                    polyCells.add(cell)
+                }
+            }
+        }
+
+        for ((q, r) in polyCells) {
+            if (nextSet.size >= maxTotalKeys) break
+            val (hcLat, hcLng) = hexCenterLatLng(q, r, SP_CENTER_LAT, SP_CENTER_LNG, spacing)
+            if (!isLatLngInPreferredHex(hcLat, hcLng, nextSet, effectiveTier)) {
+                nextSet.add(makeSpHexKey(effectiveTier, q, r))
+            }
+        }
+
+        return healAndJoinSpHexKeys(nextSet, maxTotalKeys)
+    }
+
     val SP_REGION_PRESETS: List<SpRegionPreset> = listOf(
         // Centro
         SpRegionPreset("centro_se", "Centro Histórico / Sé", "Centro", -23.5505, -46.6333, "c", 13.0),
         SpRegionPreset("republica", "República / Sta. Cecília", "Centro", -23.5431, -46.6433, "c", 13.5),
+        SpRegionPreset("vila_buarque", "Vila Buarque / Mackenzie", "Centro", -23.5469, -46.6508, "c", 13.5),
         SpRegionPreset("higienopolis", "Higienópolis / Pacaembu", "Centro", -23.5453, -46.6606, "c", 13.5),
         SpRegionPreset("consolacao", "Consolação / Bela Vista", "Centro", -23.5569, -46.6531, "c", 13.5),
+        SpRegionPreset("bexiga", "Bexiga / Morro dos Ingleses", "Centro", -23.5594, -46.6464, "c", 13.5),
         SpRegionPreset("paulista", "Av. Paulista / Jardins", "Centro", -23.5614, -46.6559, "c", 13.5),
         SpRegionPreset("liberdade", "Liberdade / Aclimação", "Centro", -23.5665, -46.6345, "c", 13.5),
+        SpRegionPreset("glicerio", "Glicério / Lavapés", "Centro", -23.5586, -46.6257, "c", 13.5),
         SpRegionPreset("bras", "Brás / Pari", "Centro", -23.5427, -46.6152, "c", 13.5),
+        SpRegionPreset("caninde", "Canindé", "Centro", -23.5269, -46.6208, "c", 13.5),
         SpRegionPreset("bom_retiro", "Bom Retiro / Luz", "Centro", -23.5284, -46.6368, "c", 13.5),
+        SpRegionPreset("campos_eliseos", "Campos Elíseos / Sta. Ifigênia", "Centro", -23.5364, -46.6435, "c", 13.5),
         SpRegionPreset("cambuci", "Cambuci", "Centro", -23.5653, -46.6194, "c", 13.5),
         // Zona Sul
-        SpRegionPreset("vila_mariana", "Vila Mariana", "Zona Sul", -23.5892, -46.6347, "c", 13.5),
+        SpRegionPreset("jardim_paulista", "Jardim Paulista / Jd. Europa", "Zona Sul", -23.5718, -46.6669, "c", 13.5),
+        SpRegionPreset("ibirapuera", "Parque Ibirapuera / Indianópolis", "Zona Sul", -23.5882, -46.6579, "c", 13.5),
         SpRegionPreset("paraiso", "Paraíso", "Zona Sul", -23.5754, -46.6416, "c", 13.5),
+        SpRegionPreset("vila_mariana", "Vila Mariana", "Zona Sul", -23.5892, -46.6347, "c", 13.5),
+        SpRegionPreset("chacara_klabin", "Chácara Klabin / Vila Clementino", "Zona Sul", -23.5931, -46.6285, "c", 13.5),
         SpRegionPreset("moema", "Moema", "Zona Sul", -23.6012, -46.6657, "c", 13.5),
+        SpRegionPreset("vila_nova_conceicao", "Vila Nova Conceição", "Zona Sul", -23.5919, -46.6725, "c", 13.5),
         SpRegionPreset("itaim_bibi", "Itaim Bibi", "Zona Sul", -23.5844, -46.6786, "c", 13.5),
         SpRegionPreset("vila_olimpia", "Vila Olímpia", "Zona Sul", -23.5955, -46.6852, "c", 13.5),
         SpRegionPreset("brooklin", "Brooklin", "Zona Sul", -23.6105, -46.6897, "c", 13.5),
         SpRegionPreset("campo_belo", "Campo Belo", "Zona Sul", -23.6213, -46.6697, "c", 13.5),
         SpRegionPreset("congonhas", "Aeroporto Congonhas", "Zona Sul", -23.6261, -46.6564, "c", 13.5),
-        SpRegionPreset("saude", "Saúde / Pça. da Árvore", "Zona Sul", -23.6143, -46.6378, "c", 13.5),
+        SpRegionPreset("mirandopolis", "Mirandópolis / Pça. da Árvore", "Zona Sul", -23.6105, -46.6391, "c", 13.5),
+        SpRegionPreset("saude", "Saúde / Bosque da Saúde", "Zona Sul", -23.6184, -46.6335, "c", 13.5),
         SpRegionPreset("ipiranga", "Ipiranga", "Zona Sul", -23.5868, -46.6095, "c", 13.5),
-        SpRegionPreset("jabaquara", "Jabaquara", "Zona Sul", -23.6462, -46.6413, "d", 12.5),
-        SpRegionPreset("morumbi", "Morumbi", "Zona Sul", -23.6001, -46.7165, "d", 12.5),
+        SpRegionPreset("cursino", "Cursino / Saúde Sul", "Zona Sul", -23.6295, -46.6152, "c", 13.0),
+        SpRegionPreset("sacoma", "Sacomã / Anchieta", "Zona Sul", -23.6114, -46.5978, "c", 13.0),
+        SpRegionPreset("vila_mascote", "Vila Mascote / Sta. Catarina", "Zona Sul", -23.6435, -46.6584, "c", 13.0),
+        SpRegionPreset("jabaquara", "Jabaquara / Conceição", "Zona Sul", -23.6462, -46.6413, "d", 12.5),
+        SpRegionPreset("cidade_ademar", "Cidade Ademar / Cupecê", "Zona Sul", -23.6716, -46.6568, "d", 12.5),
+        SpRegionPreset("pedreira", "Pedreira / Balneário Mar Paulista", "Zona Sul", -23.6946, -46.6551, "d", 12.0),
+        SpRegionPreset("morumbi", "Morumbi / Real Parque", "Zona Sul", -23.6001, -46.7165, "d", 12.5),
+        SpRegionPreset("vila_andrade", "Vila Andrade / Panamby", "Zona Sul", -23.6275, -46.7318, "c", 13.0),
         SpRegionPreset("santo_amaro", "Santo Amaro / Chác. Sto. Antônio", "Zona Sul", -23.6487, -46.7062, "d", 12.5),
-        SpRegionPreset("interlagos", "Interlagos / Socorro", "Zona Sul", -23.6869, -46.7009, "d", 12.5),
-        SpRegionPreset("capao_redondo", "Capão Redondo / Campo Limpo", "Zona Sul", -23.6615, -46.7689, "d", 12.0),
+        SpRegionPreset("socorro", "Socorro / Largo Treze", "Zona Sul", -23.6665, -46.7067, "c", 13.0),
+        SpRegionPreset("interlagos", "Interlagos / Autódromo", "Zona Sul", -23.6869, -46.7009, "d", 12.5),
+        SpRegionPreset("cidade_dutra", "Cidade Dutra", "Zona Sul", -23.7116, -46.6974, "d", 12.0),
+        SpRegionPreset("grajau", "Grajaú", "Zona Sul", -23.7483, -46.6836, "e", 11.0),
+        SpRegionPreset("parelheiros", "Parelheiros", "Zona Sul", -23.8273, -46.7279, "e", 10.5),
+        SpRegionPreset("campo_limpo", "Campo Limpo", "Zona Sul", -23.6462, -46.7623, "d", 12.5),
+        SpRegionPreset("capao_redondo", "Capão Redondo", "Zona Sul", -23.6694, -46.7745, "d", 12.0),
+        SpRegionPreset("jardim_angela", "Jardim Ângela / M'Boi Mirim", "Zona Sul", -23.6941, -46.7712, "d", 12.0),
         // Zona Oeste
-        SpRegionPreset("pinheiros", "Pinheiros", "Zona Oeste", -23.5673, -46.6939, "c", 13.5),
-        SpRegionPreset("vila_madalena", "Vila Madalena", "Zona Oeste", -23.5533, -46.6915, "c", 13.5),
-        SpRegionPreset("perdizes", "Perdizes / Pompeia", "Zona Oeste", -23.5356, -46.6789, "c", 13.5),
-        SpRegionPreset("barra_funda", "Barra Funda", "Zona Oeste", -23.5256, -46.6673, "c", 13.5),
-        SpRegionPreset("lapa", "Lapa", "Zona Oeste", -23.5218, -46.7024, "c", 13.5),
+        SpRegionPreset("pinheiros", "Pinheiros / Faria Lima", "Zona Oeste", -23.5673, -46.6939, "c", 13.5),
+        SpRegionPreset("vila_madalena", "Vila Madalena / Sumarezinho", "Zona Oeste", -23.5533, -46.6915, "c", 13.5),
+        SpRegionPreset("alto_pinheiros", "Alto de Pinheiros / Villa-Lobos", "Zona Oeste", -23.5508, -46.7138, "c", 13.0),
+        SpRegionPreset("perdizes", "Perdizes / Sumaré", "Zona Oeste", -23.5356, -46.6789, "c", 13.5),
+        SpRegionPreset("pompeia", "Pompeia / Bourbon", "Zona Oeste", -23.5295, -46.6845, "c", 13.5),
+        SpRegionPreset("agua_branca", "Água Branca", "Zona Oeste", -23.5245, -46.6761, "c", 13.5),
+        SpRegionPreset("barra_funda", "Barra Funda / Memorial", "Zona Oeste", -23.5256, -46.6673, "c", 13.5),
+        SpRegionPreset("lapa", "Lapa / Alto da Lapa", "Zona Oeste", -23.5218, -46.7024, "c", 13.5),
+        SpRegionPreset("vila_romana", "Vila Romana / City Lapa", "Zona Oeste", -23.5318, -46.7056, "c", 13.5),
         SpRegionPreset("vila_leopoldina", "Vila Leopoldina", "Zona Oeste", -23.5269, -46.7312, "c", 13.5),
+        SpRegionPreset("vila_anastacio", "Vila Anastácio / Anastácio", "Zona Oeste", -23.5112, -46.7279, "c", 13.0),
         SpRegionPreset("butanta", "Butantã / USP", "Zona Oeste", -23.5718, -46.7192, "d", 12.5),
+        SpRegionPreset("caxingui", "Caxingui / Previdência", "Zona Oeste", -23.5784, -46.7224, "c", 13.0),
+        SpRegionPreset("vila_sonia", "Vila Sônia", "Zona Oeste", -23.5975, -46.7385, "c", 13.0),
+        SpRegionPreset("bonfiglioli", "Jardim Bonfiglioli / Rio Pequeno", "Zona Oeste", -23.5746, -46.7495, "c", 13.0),
+        SpRegionPreset("raposo_tavares", "Raposo Tavares (Km 14–18)", "Zona Oeste", -23.5887, -46.7745, "d", 12.0),
         SpRegionPreset("jaguare", "Jaguaré", "Zona Oeste", -23.5453, -46.7469, "c", 13.0),
-        SpRegionPreset("pirituba", "Pirituba", "Zona Oeste", -23.4882, -46.7279, "d", 12.5),
+        SpRegionPreset("pirituba", "Pirituba / São Domingos", "Zona Oeste", -23.4882, -46.7279, "d", 12.5),
         SpRegionPreset("jaragua", "Jaraguá / Perus", "Zona Oeste", -23.4508, -46.7468, "d", 12.0),
         // Zona Norte
         SpRegionPreset("serra_cantareira", "Serra da Cantareira (Toda)", "Zona Norte", -23.4375, -46.6365, "e", 10.0),
         SpRegionPreset("santana", "Santana", "Zona Norte", -23.5028, -46.6258, "c", 13.0),
-        SpRegionPreset("tucuruvi", "Tucuruvi", "Zona Norte", -23.4796, -46.6031, "c", 13.0),
+        SpRegionPreset("agua_fria", "Água Fria / Jardim França", "Zona Norte", -23.4878, -46.6232, "c", 13.0),
+        SpRegionPreset("parada_inglesa", "Parada Inglesa / Jd. São Paulo", "Zona Norte", -23.4871, -46.6095, "c", 13.0),
+        SpRegionPreset("tucuruvi", "Tucuruvi / Vila Mazzei", "Zona Norte", -23.4796, -46.6031, "c", 13.0),
         SpRegionPreset("mandaqui", "Mandaqui / Horto Florestal", "Zona Norte", -23.4748, -46.6433, "d", 12.5),
+        SpRegionPreset("lauzane", "Lauzane Paulista", "Zona Norte", -23.4792, -46.6524, "c", 13.0),
         SpRegionPreset("tremembe", "Tremembé / Jaçanã", "Zona Norte", -23.4577, -46.5975, "d", 12.5),
+        SpRegionPreset("vila_gustavo", "Vila Gustavo / Vila Medeiros", "Zona Norte", -23.4856, -46.5887, "c", 13.0),
+        SpRegionPreset("edu_chaves", "Parque Edu Chaves", "Zona Norte", -23.4922, -46.5724, "c", 13.0),
+        SpRegionPreset("imirim", "Imirim / Parque Peruche", "Zona Norte", -23.4953, -46.6468, "c", 13.0),
         SpRegionPreset("casa_verde", "Casa Verde", "Zona Norte", -23.5078, -46.6556, "c", 13.0),
+        SpRegionPreset("limao", "Limão", "Zona Norte", -23.5042, -46.6736, "c", 13.0),
         SpRegionPreset("freguesia_o", "Freguesia do Ó", "Zona Norte", -23.4959, -46.6967, "c", 13.0),
-        SpRegionPreset("brasilandia", "Brasilândia / Cachoeirinha", "Zona Norte", -23.4654, -46.6836, "d", 12.5),
+        SpRegionPreset("cachoeirinha", "Cachoeirinha / Vila Nova", "Zona Norte", -23.4694, -46.6689, "c", 13.0),
+        SpRegionPreset("brasilandia", "Brasilândia", "Zona Norte", -23.4614, -46.6916, "d", 12.5),
         SpRegionPreset("vila_guilherme", "Vila Guilherme", "Zona Norte", -23.5131, -46.6079, "c", 13.0),
         SpRegionPreset("vila_maria", "Vila Maria", "Zona Norte", -23.5122, -46.5889, "c", 13.0),
-        SpRegionPreset("tiete_anhembi", "Rod. Tietê / Anhembi", "Zona Norte", -23.5159, -46.6247, "c", 13.5),
+        SpRegionPreset("tiete_anhembi", "Rod. Tietê / Anhembi / Expo Center Norte", "Zona Norte", -23.5159, -46.6247, "c", 13.5),
         // Zona Leste
-        SpRegionPreset("tatuape", "Tatuapé", "Zona Leste", -23.5401, -46.5766, "c", 13.0),
-        SpRegionPreset("analia_franco", "Anália Franco", "Zona Leste", -23.5597, -46.5644, "c", 13.0),
-        SpRegionPreset("mooca", "Mooca", "Zona Leste", -23.5553, -46.5961, "c", 13.5),
+        SpRegionPreset("mooca", "Mooca / Parque da Mooca", "Zona Leste", -23.5553, -46.5961, "c", 13.5),
         SpRegionPreset("belem_bresser", "Belém / Bresser", "Zona Leste", -23.5419, -46.5939, "c", 13.5),
-        SpRegionPreset("vila_prudente", "Vila Prudente", "Zona Leste", -23.5835, -46.5819, "c", 13.0),
-        SpRegionPreset("penha", "Penha", "Zona Leste", -23.5249, -46.5442, "c", 13.0),
-        SpRegionPreset("vila_matilde", "Vila Matilde", "Zona Leste", -23.5336, -46.5245, "c", 13.0),
-        SpRegionPreset("aricanduva", "Aricanduva / Vila Formosa", "Zona Leste", -23.5681, -46.5356, "d", 12.5),
-        SpRegionPreset("itaquera", "Itaquera", "Zona Leste", -23.5425, -46.4562, "d", 12.5),
+        SpRegionPreset("agua_rasa", "Água Rasa", "Zona Leste", -23.5646, -46.5786, "c", 13.0),
+        SpRegionPreset("tatuape", "Tatuapé", "Zona Leste", -23.5401, -46.5766, "c", 13.0),
+        SpRegionPreset("carrao", "Carrão / Vila Carrão", "Zona Leste", -23.5446, -46.5442, "c", 13.0),
+        SpRegionPreset("analia_franco", "Anália Franco", "Zona Leste", -23.5597, -46.5644, "c", 13.0),
+        SpRegionPreset("vila_formosa", "Vila Formosa", "Zona Leste", -23.5681, -46.5484, "c", 13.0),
+        SpRegionPreset("vila_prudente", "Vila Prudente / Alpina", "Zona Leste", -23.5835, -46.5819, "c", 13.0),
+        SpRegionPreset("sao_lucas", "Parque São Lucas / Vila Ema", "Zona Leste", -23.5912, -46.5508, "c", 13.0),
+        SpRegionPreset("sapopemba", "Sapopemba", "Zona Leste", -23.6032, -46.5122, "d", 12.5),
+        SpRegionPreset("penha", "Penha / Cangaíba", "Zona Leste", -23.5249, -46.5442, "c", 13.0),
+        SpRegionPreset("vila_matilde", "Vila Matilde / Patriarca", "Zona Leste", -23.5336, -46.5245, "c", 13.0),
+        SpRegionPreset("guilhermina", "Guilhermina-Esperança / Vila Ré", "Zona Leste", -23.5292, -46.5082, "c", 13.0),
+        SpRegionPreset("artur_alvim", "Artur Alvim", "Zona Leste", -23.5396, -46.4852, "c", 13.0),
+        SpRegionPreset("aricanduva", "Aricanduva", "Zona Leste", -23.5665, -46.5142, "d", 12.5),
+        SpRegionPreset("itaquera", "Itaquera / Arena Corinthians", "Zona Leste", -23.5425, -46.4562, "d", 12.5),
+        SpRegionPreset("parque_carmo", "Parque do Carmo / Cidade Líder", "Zona Leste", -23.5734, -46.4848, "d", 12.5),
+        SpRegionPreset("ermelino", "Ermelino Matarazzo / Ponte Rasa", "Zona Leste", -23.4956, -46.4892, "c", 13.0),
         SpRegionPreset("sao_miguel", "São Miguel Paulista", "Zona Leste", -23.4926, -46.4408, "d", 12.0),
+        SpRegionPreset("itaim_paulista", "Itaim Paulista", "Zona Leste", -23.5015, -46.4018, "d", 12.0),
+        SpRegionPreset("guaianases", "Guaianases", "Zona Leste", -23.5424, -46.4152, "d", 12.0),
         SpRegionPreset("sao_mateus", "São Mateus", "Zona Leste", -23.6096, -46.4731, "d", 12.0),
+        SpRegionPreset("cidade_tiradentes", "Cidade Tiradentes", "Zona Leste", -23.5882, -46.4036, "d", 12.0),
         // Grande SP
         SpRegionPreset("gru_aeroporto", "Aeroporto de Guarulhos (GRU)", "Grande SP", -23.4356, -46.4731, "d", 12.0),
         SpRegionPreset("guarulhos_centro", "Guarulhos (Centro)", "Grande SP", -23.4543, -46.5333, "e", 10.5),
+        SpRegionPreset("guarulhos_vila_galvao", "Guarulhos (Vila Galvão / Maia)", "Grande SP", -23.4568, -46.5542, "d", 12.0),
+        SpRegionPreset("guarulhos_bonsucesso", "Guarulhos (Bonsucesso / Pimentas)", "Grande SP", -23.4184, -46.4012, "e", 11.0),
         SpRegionPreset("mairipora", "Mairiporã", "Grande SP", -23.3189, -46.5869, "e", 10.0),
+        SpRegionPreset("caieiras", "Caieiras", "Grande SP", -23.3645, -46.7408, "e", 11.0),
+        SpRegionPreset("franco_rocha", "Franco da Rocha", "Grande SP", -23.3282, -46.7274, "e", 11.0),
+        SpRegionPreset("aruja", "Arujá", "Grande SP", -23.3965, -46.3214, "e", 11.0),
+        SpRegionPreset("itaquaquecetuba", "Itaquaquecetuba", "Grande SP", -23.4862, -46.3484, "e", 11.0),
+        SpRegionPreset("poa_ferraz", "Poá / Ferraz de Vasconcelos", "Grande SP", -23.5326, -46.3532, "d", 11.5),
+        SpRegionPreset("suzano", "Suzano", "Grande SP", -23.5425, -46.3108, "e", 11.0),
+        SpRegionPreset("mogi_cruzes", "Mogi das Cruzes", "Grande SP", -23.5228, -46.1883, "e", 10.5),
         SpRegionPreset("osasco", "Osasco", "Grande SP", -23.5325, -46.7917, "e", 11.0),
+        SpRegionPreset("carapicuiba", "Carapicuíba", "Grande SP", -23.5228, -46.8358, "d", 12.0),
         SpRegionPreset("barueri_alphaville", "Barueri / Alphaville", "Grande SP", -23.4995, -46.8511, "e", 10.5),
+        SpRegionPreset("santana_parnaiba", "Santana de Parnaíba", "Grande SP", -23.4439, -46.9178, "e", 10.5),
+        SpRegionPreset("cotia_granja", "Cotia / Granja Viana", "Grande SP", -23.6022, -46.9194, "e", 10.5),
         SpRegionPreset("taboao_serra", "Taboão da Serra", "Grande SP", -23.6089, -46.7575, "d", 12.0),
+        SpRegionPreset("embu_artes", "Embu das Artes", "Grande SP", -23.6489, -46.8522, "e", 11.0),
+        SpRegionPreset("itapecerica", "Itapecerica da Serra", "Grande SP", -23.7172, -46.8492, "e", 11.0),
         SpRegionPreset("sao_caetano", "São Caetano do Sul", "Grande SP", -23.6229, -46.5548, "d", 12.0),
         SpRegionPreset("santo_andre", "Santo André", "Grande SP", -23.6639, -46.5383, "e", 11.0),
         SpRegionPreset("sao_bernardo", "São Bernardo do Campo", "Grande SP", -23.6914, -46.5646, "e", 11.0),
-        SpRegionPreset("diadema", "Diadema", "Grande SP", -23.6865, -46.6205, "d", 12.0)
+        SpRegionPreset("diadema", "Diadema", "Grande SP", -23.6865, -46.6205, "d", 12.0),
+        SpRegionPreset("maua", "Mauá", "Grande SP", -23.6678, -46.4614, "e", 11.0)
     )
 
     fun isSpRegionPresetSelected(preset: SpRegionPreset, preferredKeys: Set<String>): Boolean {

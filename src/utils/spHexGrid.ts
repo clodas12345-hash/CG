@@ -121,75 +121,141 @@ export const SP_REGION_PRESETS: SpRegionPreset[] = [
   // Centro
   { id: 'centro_se', name: 'Centro Histórico / Sé', zone: 'Centro', lat: -23.5505, lng: -46.6333, tier: 'c', defaultZoom: 13.0 },
   { id: 'republica', name: 'República / Sta. Cecília', zone: 'Centro', lat: -23.5431, lng: -46.6433, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_buarque', name: 'Vila Buarque / Mackenzie', zone: 'Centro', lat: -23.5469, lng: -46.6508, tier: 'c', defaultZoom: 13.5 },
   { id: 'higienopolis', name: 'Higienópolis / Pacaembu', zone: 'Centro', lat: -23.5453, lng: -46.6606, tier: 'c', defaultZoom: 13.5 },
   { id: 'consolacao', name: 'Consolação / Bela Vista', zone: 'Centro', lat: -23.5569, lng: -46.6531, tier: 'c', defaultZoom: 13.5 },
+  { id: 'bexiga', name: 'Bexiga / Morro dos Ingleses', zone: 'Centro', lat: -23.5594, lng: -46.6464, tier: 'c', defaultZoom: 13.5 },
   { id: 'paulista', name: 'Av. Paulista / Jardins', zone: 'Centro', lat: -23.5614, lng: -46.6559, tier: 'c', defaultZoom: 13.5 },
   { id: 'liberdade', name: 'Liberdade / Aclimação', zone: 'Centro', lat: -23.5665, lng: -46.6345, tier: 'c', defaultZoom: 13.5 },
+  { id: 'glicerio', name: 'Glicério / Lavapés', zone: 'Centro', lat: -23.5586, lng: -46.6257, tier: 'c', defaultZoom: 13.5 },
   { id: 'bras', name: 'Brás / Pari', zone: 'Centro', lat: -23.5427, lng: -46.6152, tier: 'c', defaultZoom: 13.5 },
+  { id: 'caninde', name: 'Canindé', zone: 'Centro', lat: -23.5269, lng: -46.6208, tier: 'c', defaultZoom: 13.5 },
   { id: 'bom_retiro', name: 'Bom Retiro / Luz', zone: 'Centro', lat: -23.5284, lng: -46.6368, tier: 'c', defaultZoom: 13.5 },
+  { id: 'campos_eliseos', name: 'Campos Elíseos / Sta. Ifigênia', zone: 'Centro', lat: -23.5364, lng: -46.6435, tier: 'c', defaultZoom: 13.5 },
   { id: 'cambuci', name: 'Cambuci', zone: 'Centro', lat: -23.5653, lng: -46.6194, tier: 'c', defaultZoom: 13.5 },
   // Zona Sul
-  { id: 'vila_mariana', name: 'Vila Mariana', zone: 'Zona Sul', lat: -23.5892, lng: -46.6347, tier: 'c', defaultZoom: 13.5 },
+  { id: 'jardim_paulista', name: 'Jardim Paulista / Jd. Europa', zone: 'Zona Sul', lat: -23.5718, lng: -46.6669, tier: 'c', defaultZoom: 13.5 },
+  { id: 'ibirapuera', name: 'Parque Ibirapuera / Indianópolis', zone: 'Zona Sul', lat: -23.5882, lng: -46.6579, tier: 'c', defaultZoom: 13.5 },
   { id: 'paraiso', name: 'Paraíso', zone: 'Zona Sul', lat: -23.5754, lng: -46.6416, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_mariana', name: 'Vila Mariana', zone: 'Zona Sul', lat: -23.5892, lng: -46.6347, tier: 'c', defaultZoom: 13.5 },
+  { id: 'chacara_klabin', name: 'Chácara Klabin / Vila Clementino', zone: 'Zona Sul', lat: -23.5931, lng: -46.6285, tier: 'c', defaultZoom: 13.5 },
   { id: 'moema', name: 'Moema', zone: 'Zona Sul', lat: -23.6012, lng: -46.6657, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_nova_conceicao', name: 'Vila Nova Conceição', zone: 'Zona Sul', lat: -23.5919, lng: -46.6725, tier: 'c', defaultZoom: 13.5 },
   { id: 'itaim_bibi', name: 'Itaim Bibi', zone: 'Zona Sul', lat: -23.5844, lng: -46.6786, tier: 'c', defaultZoom: 13.5 },
   { id: 'vila_olimpia', name: 'Vila Olímpia', zone: 'Zona Sul', lat: -23.5955, lng: -46.6852, tier: 'c', defaultZoom: 13.5 },
   { id: 'brooklin', name: 'Brooklin', zone: 'Zona Sul', lat: -23.6105, lng: -46.6897, tier: 'c', defaultZoom: 13.5 },
   { id: 'campo_belo', name: 'Campo Belo', zone: 'Zona Sul', lat: -23.6213, lng: -46.6697, tier: 'c', defaultZoom: 13.5 },
   { id: 'congonhas', name: 'Aeroporto Congonhas', zone: 'Zona Sul', lat: -23.6261, lng: -46.6564, tier: 'c', defaultZoom: 13.5 },
-  { id: 'saude', name: 'Saúde / Pça. da Árvore', zone: 'Zona Sul', lat: -23.6143, lng: -46.6378, tier: 'c', defaultZoom: 13.5 },
+  { id: 'mirandopolis', name: 'Mirandópolis / Pça. da Árvore', zone: 'Zona Sul', lat: -23.6105, lng: -46.6391, tier: 'c', defaultZoom: 13.5 },
+  { id: 'saude', name: 'Saúde / Bosque da Saúde', zone: 'Zona Sul', lat: -23.6184, lng: -46.6335, tier: 'c', defaultZoom: 13.5 },
   { id: 'ipiranga', name: 'Ipiranga', zone: 'Zona Sul', lat: -23.5868, lng: -46.6095, tier: 'c', defaultZoom: 13.5 },
-  { id: 'jabaquara', name: 'Jabaquara', zone: 'Zona Sul', lat: -23.6462, lng: -46.6413, tier: 'd', defaultZoom: 12.5 },
-  { id: 'morumbi', name: 'Morumbi', zone: 'Zona Sul', lat: -23.6001, lng: -46.7165, tier: 'd', defaultZoom: 12.5 },
+  { id: 'cursino', name: 'Cursino / Saúde Sul', zone: 'Zona Sul', lat: -23.6295, lng: -46.6152, tier: 'c', defaultZoom: 13.0 },
+  { id: 'sacoma', name: 'Sacomã / Anchieta', zone: 'Zona Sul', lat: -23.6114, lng: -46.5978, tier: 'c', defaultZoom: 13.0 },
+  { id: 'vila_mascote', name: 'Vila Mascote / Sta. Catarina', zone: 'Zona Sul', lat: -23.6435, lng: -46.6584, tier: 'c', defaultZoom: 13.0 },
+  { id: 'jabaquara', name: 'Jabaquara / Conceição', zone: 'Zona Sul', lat: -23.6462, lng: -46.6413, tier: 'd', defaultZoom: 12.5 },
+  { id: 'cidade_ademar', name: 'Cidade Ademar / Cupecê', zone: 'Zona Sul', lat: -23.6716, lng: -46.6568, tier: 'd', defaultZoom: 12.5 },
+  { id: 'pedreira', name: 'Pedreira / Balneário Mar Paulista', zone: 'Zona Sul', lat: -23.6946, lng: -46.6551, tier: 'd', defaultZoom: 12.0 },
+  { id: 'morumbi', name: 'Morumbi / Real Parque', zone: 'Zona Sul', lat: -23.6001, lng: -46.7165, tier: 'd', defaultZoom: 12.5 },
+  { id: 'vila_andrade', name: 'Vila Andrade / Panamby', zone: 'Zona Sul', lat: -23.6275, lng: -46.7318, tier: 'c', defaultZoom: 13.0 },
   { id: 'santo_amaro', name: 'Santo Amaro / Chác. Sto. Antônio', zone: 'Zona Sul', lat: -23.6487, lng: -46.7062, tier: 'd', defaultZoom: 12.5 },
-  { id: 'interlagos', name: 'Interlagos / Socorro', zone: 'Zona Sul', lat: -23.6869, lng: -46.7009, tier: 'd', defaultZoom: 12.5 },
-  { id: 'capao_redondo', name: 'Capão Redondo / Campo Limpo', zone: 'Zona Sul', lat: -23.6615, lng: -46.7689, tier: 'd', defaultZoom: 12.0 },
+  { id: 'socorro', name: 'Socorro / Largo Treze', zone: 'Zona Sul', lat: -23.6665, lng: -46.7067, tier: 'c', defaultZoom: 13.0 },
+  { id: 'interlagos', name: 'Interlagos / Autódromo', zone: 'Zona Sul', lat: -23.6869, lng: -46.7009, tier: 'd', defaultZoom: 12.5 },
+  { id: 'cidade_dutra', name: 'Cidade Dutra', zone: 'Zona Sul', lat: -23.7116, lng: -46.6974, tier: 'd', defaultZoom: 12.0 },
+  { id: 'grajau', name: 'Grajaú', zone: 'Zona Sul', lat: -23.7483, lng: -46.6836, tier: 'e', defaultZoom: 11.0 },
+  { id: 'parelheiros', name: 'Parelheiros', zone: 'Zona Sul', lat: -23.8273, lng: -46.7279, tier: 'e', defaultZoom: 10.5 },
+  { id: 'campo_limpo', name: 'Campo Limpo', zone: 'Zona Sul', lat: -23.6462, lng: -46.7623, tier: 'd', defaultZoom: 12.5 },
+  { id: 'capao_redondo', name: 'Capão Redondo', zone: 'Zona Sul', lat: -23.6694, lng: -46.7745, tier: 'd', defaultZoom: 12.0 },
+  { id: 'jardim_angela', name: 'Jardim Ângela / M\'Boi Mirim', zone: 'Zona Sul', lat: -23.6941, lng: -46.7712, tier: 'd', defaultZoom: 12.0 },
   // Zona Oeste
-  { id: 'pinheiros', name: 'Pinheiros', zone: 'Zona Oeste', lat: -23.5673, lng: -46.6939, tier: 'c', defaultZoom: 13.5 },
-  { id: 'vila_madalena', name: 'Vila Madalena', zone: 'Zona Oeste', lat: -23.5533, lng: -46.6915, tier: 'c', defaultZoom: 13.5 },
-  { id: 'perdizes', name: 'Perdizes / Pompeia', zone: 'Zona Oeste', lat: -23.5356, lng: -46.6789, tier: 'c', defaultZoom: 13.5 },
-  { id: 'barra_funda', name: 'Barra Funda', zone: 'Zona Oeste', lat: -23.5256, lng: -46.6673, tier: 'c', defaultZoom: 13.5 },
-  { id: 'lapa', name: 'Lapa', zone: 'Zona Oeste', lat: -23.5218, lng: -46.7024, tier: 'c', defaultZoom: 13.5 },
+  { id: 'pinheiros', name: 'Pinheiros / Faria Lima', zone: 'Zona Oeste', lat: -23.5673, lng: -46.6939, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_madalena', name: 'Vila Madalena / Sumarezinho', zone: 'Zona Oeste', lat: -23.5533, lng: -46.6915, tier: 'c', defaultZoom: 13.5 },
+  { id: 'alto_pinheiros', name: 'Alto de Pinheiros / Villa-Lobos', zone: 'Zona Oeste', lat: -23.5508, lng: -46.7138, tier: 'c', defaultZoom: 13.0 },
+  { id: 'perdizes', name: 'Perdizes / Sumaré', zone: 'Zona Oeste', lat: -23.5356, lng: -46.6789, tier: 'c', defaultZoom: 13.5 },
+  { id: 'pompeia', name: 'Pompeia / Bourbon', zone: 'Zona Oeste', lat: -23.5295, lng: -46.6845, tier: 'c', defaultZoom: 13.5 },
+  { id: 'agua_branca', name: 'Água Branca', zone: 'Zona Oeste', lat: -23.5245, lng: -46.6761, tier: 'c', defaultZoom: 13.5 },
+  { id: 'barra_funda', name: 'Barra Funda / Memorial', zone: 'Zona Oeste', lat: -23.5256, lng: -46.6673, tier: 'c', defaultZoom: 13.5 },
+  { id: 'lapa', name: 'Lapa / Alto da Lapa', zone: 'Zona Oeste', lat: -23.5218, lng: -46.7024, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_romana', name: 'Vila Romana / City Lapa', zone: 'Zona Oeste', lat: -23.5318, lng: -46.7056, tier: 'c', defaultZoom: 13.5 },
   { id: 'vila_leopoldina', name: 'Vila Leopoldina', zone: 'Zona Oeste', lat: -23.5269, lng: -46.7312, tier: 'c', defaultZoom: 13.5 },
+  { id: 'vila_anastacio', name: 'Vila Anastácio / Anastácio', zone: 'Zona Oeste', lat: -23.5112, lng: -46.7279, tier: 'c', defaultZoom: 13.0 },
   { id: 'butanta', name: 'Butantã / USP', zone: 'Zona Oeste', lat: -23.5718, lng: -46.7192, tier: 'd', defaultZoom: 12.5 },
+  { id: 'caxingui', name: 'Caxingui / Previdência', zone: 'Zona Oeste', lat: -23.5784, lng: -46.7224, tier: 'c', defaultZoom: 13.0 },
+  { id: 'vila_sonia', name: 'Vila Sônia', zone: 'Zona Oeste', lat: -23.5975, lng: -46.7385, tier: 'c', defaultZoom: 13.0 },
+  { id: 'bonfiglioli', name: 'Jardim Bonfiglioli / Rio Pequeno', zone: 'Zona Oeste', lat: -23.5746, lng: -46.7495, tier: 'c', defaultZoom: 13.0 },
+  { id: 'raposo_tavares', name: 'Raposo Tavares (Km 14–18)', zone: 'Zona Oeste', lat: -23.5887, lng: -46.7745, tier: 'd', defaultZoom: 12.0 },
   { id: 'jaguare', name: 'Jaguaré', zone: 'Zona Oeste', lat: -23.5453, lng: -46.7469, tier: 'c', defaultZoom: 13.0 },
-  { id: 'pirituba', name: 'Pirituba', zone: 'Zona Oeste', lat: -23.4882, lng: -46.7279, tier: 'd', defaultZoom: 12.5 },
+  { id: 'pirituba', name: 'Pirituba / São Domingos', zone: 'Zona Oeste', lat: -23.4882, lng: -46.7279, tier: 'd', defaultZoom: 12.5 },
   { id: 'jaragua', name: 'Jaraguá / Perus', zone: 'Zona Oeste', lat: -23.4508, lng: -46.7468, tier: 'd', defaultZoom: 12.0 },
   // Zona Norte
   { id: 'serra_cantareira', name: 'Serra da Cantareira (Toda)', zone: 'Zona Norte', lat: -23.4375, lng: -46.6365, tier: 'e', defaultZoom: 10.0 },
   { id: 'santana', name: 'Santana', zone: 'Zona Norte', lat: -23.5028, lng: -46.6258, tier: 'c', defaultZoom: 13.0 },
-  { id: 'tucuruvi', name: 'Tucuruvi', zone: 'Zona Norte', lat: -23.4796, lng: -46.6031, tier: 'c', defaultZoom: 13.0 },
+  { id: 'agua_fria', name: 'Água Fria / Jardim França', zone: 'Zona Norte', lat: -23.4878, lng: -46.6232, tier: 'c', defaultZoom: 13.0 },
+  { id: 'parada_inglesa', name: 'Parada Inglesa / Jd. São Paulo', zone: 'Zona Norte', lat: -23.4871, lng: -46.6095, tier: 'c', defaultZoom: 13.0 },
+  { id: 'tucuruvi', name: 'Tucuruvi / Vila Mazzei', zone: 'Zona Norte', lat: -23.4796, lng: -46.6031, tier: 'c', defaultZoom: 13.0 },
   { id: 'mandaqui', name: 'Mandaqui / Horto Florestal', zone: 'Zona Norte', lat: -23.4748, lng: -46.6433, tier: 'd', defaultZoom: 12.5 },
+  { id: 'lauzane', name: 'Lauzane Paulista', zone: 'Zona Norte', lat: -23.4792, lng: -46.6524, tier: 'c', defaultZoom: 13.0 },
   { id: 'tremembe', name: 'Tremembé / Jaçanã', zone: 'Zona Norte', lat: -23.4577, lng: -46.5975, tier: 'd', defaultZoom: 12.5 },
+  { id: 'vila_gustavo', name: 'Vila Gustavo / Vila Medeiros', zone: 'Zona Norte', lat: -23.4856, lng: -46.5887, tier: 'c', defaultZoom: 13.0 },
+  { id: 'edu_chaves', name: 'Parque Edu Chaves', zone: 'Zona Norte', lat: -23.4922, lng: -46.5724, tier: 'c', defaultZoom: 13.0 },
+  { id: 'imirim', name: 'Imirim / Parque Peruche', zone: 'Zona Norte', lat: -23.4953, lng: -46.6468, tier: 'c', defaultZoom: 13.0 },
   { id: 'casa_verde', name: 'Casa Verde', zone: 'Zona Norte', lat: -23.5078, lng: -46.6556, tier: 'c', defaultZoom: 13.0 },
+  { id: 'limao', name: 'Limão', zone: 'Zona Norte', lat: -23.5042, lng: -46.6736, tier: 'c', defaultZoom: 13.0 },
   { id: 'freguesia_o', name: 'Freguesia do Ó', zone: 'Zona Norte', lat: -23.4959, lng: -46.6967, tier: 'c', defaultZoom: 13.0 },
-  { id: 'brasilandia', name: 'Brasilândia / Cachoeirinha', zone: 'Zona Norte', lat: -23.4654, lng: -46.6836, tier: 'd', defaultZoom: 12.5 },
+  { id: 'cachoeirinha', name: 'Cachoeirinha / Vila Nova', zone: 'Zona Norte', lat: -23.4694, lng: -46.6689, tier: 'c', defaultZoom: 13.0 },
+  { id: 'brasilandia', name: 'Brasilândia', zone: 'Zona Norte', lat: -23.4614, lng: -46.6916, tier: 'd', defaultZoom: 12.5 },
   { id: 'vila_guilherme', name: 'Vila Guilherme', zone: 'Zona Norte', lat: -23.5131, lng: -46.6079, tier: 'c', defaultZoom: 13.0 },
   { id: 'vila_maria', name: 'Vila Maria', zone: 'Zona Norte', lat: -23.5122, lng: -46.5889, tier: 'c', defaultZoom: 13.0 },
-  { id: 'tiete_anhembi', name: 'Rod. Tietê / Anhembi', zone: 'Zona Norte', lat: -23.5159, lng: -46.6247, tier: 'c', defaultZoom: 13.5 },
+  { id: 'tiete_anhembi', name: 'Rod. Tietê / Anhembi / Expo Center Norte', zone: 'Zona Norte', lat: -23.5159, lng: -46.6247, tier: 'c', defaultZoom: 13.5 },
   // Zona Leste
-  { id: 'tatuape', name: 'Tatuapé', zone: 'Zona Leste', lat: -23.5401, lng: -46.5766, tier: 'c', defaultZoom: 13.0 },
-  { id: 'analia_franco', name: 'Anália Franco', zone: 'Zona Leste', lat: -23.5597, lng: -46.5644, tier: 'c', defaultZoom: 13.0 },
-  { id: 'mooca', name: 'Mooca', zone: 'Zona Leste', lat: -23.5553, lng: -46.5961, tier: 'c', defaultZoom: 13.5 },
+  { id: 'mooca', name: 'Mooca / Parque da Mooca', zone: 'Zona Leste', lat: -23.5553, lng: -46.5961, tier: 'c', defaultZoom: 13.5 },
   { id: 'belem_bresser', name: 'Belém / Bresser', zone: 'Zona Leste', lat: -23.5419, lng: -46.5939, tier: 'c', defaultZoom: 13.5 },
-  { id: 'vila_prudente', name: 'Vila Prudente', zone: 'Zona Leste', lat: -23.5835, lng: -46.5819, tier: 'c', defaultZoom: 13.0 },
-  { id: 'penha', name: 'Penha', zone: 'Zona Leste', lat: -23.5249, lng: -46.5442, tier: 'c', defaultZoom: 13.0 },
-  { id: 'vila_matilde', name: 'Vila Matilde', zone: 'Zona Leste', lat: -23.5336, lng: -46.5245, tier: 'c', defaultZoom: 13.0 },
-  { id: 'aricanduva', name: 'Aricanduva / Vila Formosa', zone: 'Zona Leste', lat: -23.5681, lng: -46.5356, tier: 'd', defaultZoom: 12.5 },
-  { id: 'itaquera', name: 'Itaquera', zone: 'Zona Leste', lat: -23.5425, lng: -46.4562, tier: 'd', defaultZoom: 12.5 },
+  { id: 'agua_rasa', name: 'Água Rasa', zone: 'Zona Leste', lat: -23.5646, lng: -46.5786, tier: 'c', defaultZoom: 13.0 },
+  { id: 'tatuape', name: 'Tatuapé', zone: 'Zona Leste', lat: -23.5401, lng: -46.5766, tier: 'c', defaultZoom: 13.0 },
+  { id: 'carrao', name: 'Carrão / Vila Carrão', zone: 'Zona Leste', lat: -23.5446, lng: -46.5442, tier: 'c', defaultZoom: 13.0 },
+  { id: 'analia_franco', name: 'Anália Franco', zone: 'Zona Leste', lat: -23.5597, lng: -46.5644, tier: 'c', defaultZoom: 13.0 },
+  { id: 'vila_formosa', name: 'Vila Formosa', zone: 'Zona Leste', lat: -23.5681, lng: -46.5484, tier: 'c', defaultZoom: 13.0 },
+  { id: 'vila_prudente', name: 'Vila Prudente / Alpina', zone: 'Zona Leste', lat: -23.5835, lng: -46.5819, tier: 'c', defaultZoom: 13.0 },
+  { id: 'sao_lucas', name: 'Parque São Lucas / Vila Ema', zone: 'Zona Leste', lat: -23.5912, lng: -46.5508, tier: 'c', defaultZoom: 13.0 },
+  { id: 'sapopemba', name: 'Sapopemba', zone: 'Zona Leste', lat: -23.6032, lng: -46.5122, tier: 'd', defaultZoom: 12.5 },
+  { id: 'penha', name: 'Penha / Cangaíba', zone: 'Zona Leste', lat: -23.5249, lng: -46.5442, tier: 'c', defaultZoom: 13.0 },
+  { id: 'vila_matilde', name: 'Vila Matilde / Patriarca', zone: 'Zona Leste', lat: -23.5336, lng: -46.5245, tier: 'c', defaultZoom: 13.0 },
+  { id: 'guilhermina', name: 'Guilhermina-Esperança / Vila Ré', zone: 'Zona Leste', lat: -23.5292, lng: -46.5082, tier: 'c', defaultZoom: 13.0 },
+  { id: 'artur_alvim', name: 'Artur Alvim', zone: 'Zona Leste', lat: -23.5396, lng: -46.4852, tier: 'c', defaultZoom: 13.0 },
+  { id: 'aricanduva', name: 'Aricanduva', zone: 'Zona Leste', lat: -23.5665, lng: -46.5142, tier: 'd', defaultZoom: 12.5 },
+  { id: 'itaquera', name: 'Itaquera / Arena Corinthians', zone: 'Zona Leste', lat: -23.5425, lng: -46.4562, tier: 'd', defaultZoom: 12.5 },
+  { id: 'parque_carmo', name: 'Parque do Carmo / Cidade Líder', zone: 'Zona Leste', lat: -23.5734, lng: -46.4848, tier: 'd', defaultZoom: 12.5 },
+  { id: 'ermelino', name: 'Ermelino Matarazzo / Ponte Rasa', zone: 'Zona Leste', lat: -23.4956, lng: -46.4892, tier: 'c', defaultZoom: 13.0 },
   { id: 'sao_miguel', name: 'São Miguel Paulista', zone: 'Zona Leste', lat: -23.4926, lng: -46.4408, tier: 'd', defaultZoom: 12.0 },
+  { id: 'itaim_paulista', name: 'Itaim Paulista', zone: 'Zona Leste', lat: -23.5015, lng: -46.4018, tier: 'd', defaultZoom: 12.0 },
+  { id: 'guaianases', name: 'Guaianases', zone: 'Zona Leste', lat: -23.5424, lng: -46.4152, tier: 'd', defaultZoom: 12.0 },
   { id: 'sao_mateus', name: 'São Mateus', zone: 'Zona Leste', lat: -23.6096, lng: -46.4731, tier: 'd', defaultZoom: 12.0 },
+  { id: 'cidade_tiradentes', name: 'Cidade Tiradentes', zone: 'Zona Leste', lat: -23.5882, lng: -46.4036, tier: 'd', defaultZoom: 12.0 },
   // Grande SP
   { id: 'gru_aeroporto', name: 'Aeroporto de Guarulhos (GRU)', zone: 'Grande SP', lat: -23.4356, lng: -46.4731, tier: 'd', defaultZoom: 12.0 },
   { id: 'guarulhos_centro', name: 'Guarulhos (Centro)', zone: 'Grande SP', lat: -23.4543, lng: -46.5333, tier: 'e', defaultZoom: 10.5 },
+  { id: 'guarulhos_vila_galvao', name: 'Guarulhos (Vila Galvão / Maia)', zone: 'Grande SP', lat: -23.4568, lng: -46.5542, tier: 'd', defaultZoom: 12.0 },
+  { id: 'guarulhos_bonsucesso', name: 'Guarulhos (Bonsucesso / Pimentas)', zone: 'Grande SP', lat: -23.4184, lng: -46.4012, tier: 'e', defaultZoom: 11.0 },
   { id: 'mairipora', name: 'Mairiporã', zone: 'Grande SP', lat: -23.3189, lng: -46.5869, tier: 'e', defaultZoom: 10.0 },
+  { id: 'caieiras', name: 'Caieiras', zone: 'Grande SP', lat: -23.3645, lng: -46.7408, tier: 'e', defaultZoom: 11.0 },
+  { id: 'franco_rocha', name: 'Franco da Rocha', zone: 'Grande SP', lat: -23.3282, lng: -46.7274, tier: 'e', defaultZoom: 11.0 },
+  { id: 'aruja', name: 'Arujá', zone: 'Grande SP', lat: -23.3965, lng: -46.3214, tier: 'e', defaultZoom: 11.0 },
+  { id: 'itaquaquecetuba', name: 'Itaquaquecetuba', zone: 'Grande SP', lat: -23.4862, lng: -46.3484, tier: 'e', defaultZoom: 11.0 },
+  { id: 'poa_ferraz', name: 'Poá / Ferraz de Vasconcelos', zone: 'Grande SP', lat: -23.5326, lng: -46.3532, tier: 'd', defaultZoom: 11.5 },
+  { id: 'suzano', name: 'Suzano', zone: 'Grande SP', lat: -23.5425, lng: -46.3108, tier: 'e', defaultZoom: 11.0 },
+  { id: 'mogi_cruzes', name: 'Mogi das Cruzes', zone: 'Grande SP', lat: -23.5228, lng: -46.1883, tier: 'e', defaultZoom: 10.5 },
   { id: 'osasco', name: 'Osasco', zone: 'Grande SP', lat: -23.5325, lng: -46.7917, tier: 'e', defaultZoom: 11.0 },
+  { id: 'carapicuiba', name: 'Carapicuíba', zone: 'Grande SP', lat: -23.5228, lng: -46.8358, tier: 'd', defaultZoom: 12.0 },
   { id: 'barueri_alphaville', name: 'Barueri / Alphaville', zone: 'Grande SP', lat: -23.4995, lng: -46.8511, tier: 'e', defaultZoom: 10.5 },
+  { id: 'santana_parnaiba', name: 'Santana de Parnaíba', zone: 'Grande SP', lat: -23.4439, lng: -46.9178, tier: 'e', defaultZoom: 10.5 },
+  { id: 'cotia_granja', name: 'Cotia / Granja Viana', zone: 'Grande SP', lat: -23.6022, lng: -46.9194, tier: 'e', defaultZoom: 10.5 },
   { id: 'taboao_serra', name: 'Taboão da Serra', zone: 'Grande SP', lat: -23.6089, lng: -46.7575, tier: 'd', defaultZoom: 12.0 },
+  { id: 'embu_artes', name: 'Embu das Artes', zone: 'Grande SP', lat: -23.6489, lng: -46.8522, tier: 'e', defaultZoom: 11.0 },
+  { id: 'itapecerica', name: 'Itapecerica da Serra', zone: 'Grande SP', lat: -23.7172, lng: -46.8492, tier: 'e', defaultZoom: 11.0 },
   { id: 'sao_caetano', name: 'São Caetano do Sul', zone: 'Grande SP', lat: -23.6229, lng: -46.5548, tier: 'd', defaultZoom: 12.0 },
   { id: 'santo_andre', name: 'Santo André', zone: 'Grande SP', lat: -23.6639, lng: -46.5383, tier: 'e', defaultZoom: 11.0 },
   { id: 'sao_bernardo', name: 'São Bernardo do Campo', zone: 'Grande SP', lat: -23.6914, lng: -46.5646, tier: 'e', defaultZoom: 11.0 },
   { id: 'diadema', name: 'Diadema', zone: 'Grande SP', lat: -23.6865, lng: -46.6205, tier: 'd', defaultZoom: 12.0 },
+  { id: 'maua', name: 'Mauá', zone: 'Grande SP', lat: -23.6678, lng: -46.4614, tier: 'e', defaultZoom: 11.0 },
 ];
 
 export function isValidHexTier(value: string): value is HexTierId {
@@ -767,6 +833,124 @@ export function applyBrushToPreferredKeys(
     }
     return Array.from(nextSet);
   }
+}
+
+function isPointInPolygonLatLng(
+  lat: number,
+  lng: number,
+  polygon: Array<[number, number]>
+): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [yi, xi] = polygon[i];
+    const [yj, xj] = polygon[j];
+    const denom = Math.abs(yj - yi) < 1e-12 ? 1e-12 : yj - yi;
+    const intersects =
+      yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / denom + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+export function fillPolygonPreferredHexKeys(
+  currentKeys: string[],
+  requestedTier: HexTierId,
+  polygon: Array<[number, number]>,
+  maxTotalKeys = 4000
+): string[] {
+  const nextSet = new Set(sanitizePreferredHexKeys(currentKeys));
+  if (polygon.length < 3) return Array.from(nextSet);
+
+  let minLat = polygon[0][0];
+  let maxLat = polygon[0][0];
+  let minLng = polygon[0][1];
+  let maxLng = polygon[0][1];
+  for (const [lat, lng] of polygon) {
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+  }
+
+  let effectiveTier: HexTierId = requestedTier;
+  const startIdx = Math.max(0, tierIndexFineToCoarse(requestedTier));
+  let spacing = spacingForMode(effectiveTier);
+  let minQ = 0;
+  let maxQ = 0;
+  let minR = 0;
+  let maxR = 0;
+
+  for (let tIdx = startIdx; tIdx < HEX_TIERS_FINE_TO_COARSE.length; tIdx++) {
+    effectiveTier = HEX_TIERS_FINE_TO_COARSE[tIdx].id;
+    spacing = spacingForMode(effectiveTier);
+    const nw = latLngToAxial(maxLat, minLng, effectiveTier);
+    const se = latLngToAxial(minLat, maxLng, effectiveTier);
+    const ne = latLngToAxial(maxLat, maxLng, effectiveTier);
+    const sw = latLngToAxial(minLat, minLng, effectiveTier);
+    minQ = Math.min(nw.q, se.q, ne.q, sw.q) - 1;
+    maxQ = Math.max(nw.q, se.q, ne.q, sw.q) + 1;
+    minR = Math.min(nw.r, se.r, ne.r, sw.r) - 1;
+    maxR = Math.max(nw.r, se.r, ne.r, sw.r) + 1;
+    const count = (maxQ - minQ + 1) * (maxR - minR + 1);
+    if (count <= 2600 || tIdx === HEX_TIERS_FINE_TO_COARSE.length - 1) {
+      break;
+    }
+  }
+
+  const polyCells = new Map<string, [number, number]>();
+  const metersPerDegLat = 111320.0;
+  const metersPerDegLng =
+    111320.0 * Math.max(0.1, Math.cos((SP_CENTER_LAT * Math.PI) / 180));
+
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    const dy = (b[0] - a[0]) * metersPerDegLat;
+    const dx = (b[1] - a[1]) * metersPerDegLng;
+    const distMeters = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.min(320, Math.ceil(distMeters / (spacing * 0.35))));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const pLat = a[0] + (b[0] - a[0]) * t;
+      const pLng = a[1] + (b[1] - a[1]) * t;
+      const { q, r } = latLngToAxial(pLat, pLng, effectiveTier);
+      polyCells.set(`${q},${r}`, [q, r]);
+    }
+  }
+
+  const padLat = (spacing * 0.6) / metersPerDegLat;
+  const padLng = (spacing * 0.6) / metersPerDegLng;
+  let checked = 0;
+  for (let r = minR; r <= maxR && checked < 3600; r++) {
+    for (let q = minQ; q <= maxQ && checked < 3600; q++) {
+      checked++;
+      const cellKey = `${q},${r}`;
+      if (polyCells.has(cellKey)) continue;
+      const [cLat, cLng] = axialToLatLng(q, r, effectiveTier);
+      if (
+        cLat < minLat - padLat ||
+        cLat > maxLat + padLat ||
+        cLng < minLng - padLng ||
+        cLng > maxLng + padLng
+      ) {
+        continue;
+      }
+      if (isPointInPolygonLatLng(cLat, cLng, polygon)) {
+        polyCells.set(cellKey, [q, r]);
+      }
+    }
+  }
+
+  for (const [q, r] of polyCells.values()) {
+    if (nextSet.size >= maxTotalKeys) break;
+    const [hcLat, hcLng] = axialToLatLng(q, r, effectiveTier);
+    if (!isPointInPreferredHexes(hcLat, hcLng, nextSet, effectiveTier)) {
+      nextSet.add(makeHexKey(effectiveTier, q, r));
+    }
+  }
+
+  return healAndJoinPreferredHexKeys(Array.from(nextSet), maxTotalKeys);
 }
 
 export function isSpRegionSelected(preset: SpRegionPreset, preferredKeys: string[]): boolean {

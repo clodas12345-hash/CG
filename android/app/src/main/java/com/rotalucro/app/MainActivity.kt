@@ -3,6 +3,7 @@ package com.rotalucro.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -40,6 +41,7 @@ import androidx.core.widget.ImageViewCompat
 import com.rotalucro.app.databinding.ActivityMainBinding
 import java.text.Normalizer
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -69,7 +71,13 @@ class MainActivity : AppCompatActivity() {
     private var selectedHexGridMode: String = "auto" // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     private var selectedHexBrush: Int = 0
     private var selectedHexPaintAdd: Boolean = true
+    private var selectedHexPencilMode: Boolean = false
     private var selectedPreferredHexKeys: Set<String> = emptySet()
+    private val spHexUndoStack = java.util.ArrayDeque<Set<String>>()
+    private var selectedAutoAcceptStartHour: Int = 18
+    private var selectedAutoAcceptStartMinute: Int = 0
+    private var selectedAutoAcceptEndHour: Int = 22
+    private var selectedAutoAcceptEndMinute: Int = 0
     private var suppressAutoAcceptDialog: Boolean = false
     private var selectedSpZoneFilter: String = "Todas"
     private var spRegionSearchQuery: String = ""
@@ -1104,13 +1112,21 @@ class MainActivity : AppCompatActivity() {
         binding.btnHexPaintMode.setOnClickListener {
             selectedHexPaintAdd = !selectedHexPaintAdd
             if (selectedHexPaintAdd && selectedPreferredHexKeys.isNotEmpty()) {
-                selectedPreferredHexKeys = RideStorage.healAndJoinSpHexKeys(selectedPreferredHexKeys)
-                RideStorage.saveSettings(this, collectSettingsFromUi())
+                val healed = RideStorage.healAndJoinSpHexKeys(selectedPreferredHexKeys)
+                if (healed != selectedPreferredHexKeys) {
+                    pushSpHexUndoSnapshot()
+                    selectedPreferredHexKeys = healed
+                    RideStorage.saveSettings(this, collectSettingsFromUi())
+                }
             }
             updateHexToolbarUi()
             binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
         }
         binding.btnHexClearAll.setOnClickListener {
+            if (selectedPreferredHexKeys.isNotEmpty()) {
+                pushSpHexUndoSnapshot()
+            }
+            binding.spHexPickerMapView.clearPendingDrawing()
             selectedPreferredHexKeys = emptySet()
             updateHexToolbarUi()
             binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
@@ -1118,11 +1134,34 @@ class MainActivity : AppCompatActivity() {
             RideStorage.saveSettings(this, updated)
             Toast.makeText(this, "Regiões limpas", Toast.LENGTH_SHORT).show()
         }
+        binding.btnHexPencil.setOnClickListener {
+            selectedHexPencilMode = !selectedHexPencilMode
+            binding.spHexPickerMapView.ensureInitialized()
+            binding.spHexPickerMapView.setPencilMode(selectedHexPencilMode)
+            updateHexToolbarUi()
+        }
+        binding.btnHexUndo.setOnClickListener {
+            performSpHexUndo(binding.spHexPickerMapView)
+        }
 
         binding.spHexPickerMapView.onPreferredKeysChanged = { keys ->
-            selectedPreferredHexKeys = keys
+            if (keys != selectedPreferredHexKeys) {
+                pushSpHexUndoSnapshot()
+                selectedPreferredHexKeys = keys
+                updateHexToolbarUi()
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+        }
+        binding.spHexPickerMapView.onPolygonDrawn = { tier, polygon ->
+            pushSpHexUndoSnapshot()
+            selectedPreferredHexKeys = RideStorage.fillPolygonSpHexKeys(selectedPreferredHexKeys, tier, polygon)
             updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
             RideStorage.saveSettings(this, collectSettingsFromUi())
+            Toast.makeText(this, "Área desenhada salva em verde!", Toast.LENGTH_SHORT).show()
+        }
+        binding.spHexPickerMapView.onPendingStrokesChanged = {
+            updateHexToolbarUi()
         }
 
         binding.btnExpandSpHexMap.setOnClickListener {
@@ -1231,6 +1270,55 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnAutoAcceptStartTime.setOnClickListener {
+            TimePickerDialog(
+                this,
+                { _, h, m ->
+                    selectedAutoAcceptStartHour = h.coerceIn(0, 23)
+                    selectedAutoAcceptStartMinute = m.coerceIn(0, 59)
+                    updateAutoAcceptScheduleButtons()
+                    updateAutoAcceptAppsStatus()
+                    RideStorage.saveSettings(this, collectSettingsFromUi())
+                },
+                selectedAutoAcceptStartHour,
+                selectedAutoAcceptStartMinute,
+                true
+            ).show()
+        }
+        binding.btnAutoAcceptEndTime.setOnClickListener {
+            TimePickerDialog(
+                this,
+                { _, h, m ->
+                    selectedAutoAcceptEndHour = h.coerceIn(0, 23)
+                    selectedAutoAcceptEndMinute = m.coerceIn(0, 59)
+                    updateAutoAcceptScheduleButtons()
+                    updateAutoAcceptAppsStatus()
+                    RideStorage.saveSettings(this, collectSettingsFromUi())
+                },
+                selectedAutoAcceptEndHour,
+                selectedAutoAcceptEndMinute,
+                true
+            ).show()
+        }
+        binding.cbAutoAcceptScheduleEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
+            updateAutoAcceptAppsStatus()
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            val window = RideStorage.formatAutoAcceptScheduleWindow(updated)
+            val msg = when {
+                !isChecked -> "Aceite por horário desativado"
+                updated.preferredHexKeys.none { !RideStorage.isSpHexExclusion(it) } ->
+                    "Aceite por horário ($window) salvo! Marque uma região no mapa."
+                else -> "Aceite por horário ativo ($window)"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        binding.cbAutoAcceptScheduleRegionOnly.setOnCheckedChangeListener { _, _ ->
+            if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+
         binding.btnClicadorOpenAutoAccept.setOnClickListener {
             calorSubTab = "auto"
             binding.navCalor.performClick()
@@ -1245,11 +1333,16 @@ class MainActivity : AppCompatActivity() {
                 if (updated.autoAccept99) add("99")
                 if (updated.autoAcceptInDrive) add("InDrive")
             }
+            val window = RideStorage.formatAutoAcceptScheduleWindow(updated)
             val msg = when {
-                updated.autoAcceptEnabled && chosen.isEmpty() ->
+                (updated.autoAcceptEnabled || updated.autoAcceptScheduleEnabled) && chosen.isEmpty() ->
                     "Salvo! Selecione Uber, 99 ou InDrive para ativar o aceite."
-                updated.autoAcceptEnabled && updated.autoAcceptRequireRegion && updated.preferredHexKeys.none { !RideStorage.isSpHexExclusion(it) } ->
+                (updated.autoAcceptEnabled || updated.autoAcceptScheduleEnabled) &&
+                    (updated.autoAcceptRequireRegion || updated.autoAcceptScheduleRegionOnly) &&
+                    updated.preferredHexKeys.none { !RideStorage.isSpHexExclusion(it) } ->
                     "Salvo! Marque ao menos 1 região no mapa para ativar o aceite."
+                updated.autoAcceptScheduleEnabled ->
+                    "Aceite por horário salvo ($window · ${chosen.joinToString(", ")})"
                 updated.autoAcceptEnabled ->
                     "Aceite automático ATIVO (${chosen.joinToString(", ")})"
                 else ->
@@ -1322,6 +1415,43 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun pushSpHexUndoSnapshot(snapshot: Set<String> = selectedPreferredHexKeys) {
+        val copy = LinkedHashSet(snapshot)
+        if (spHexUndoStack.peekLast() == copy) return
+        spHexUndoStack.addLast(copy)
+        while (spHexUndoStack.size > 30) {
+            spHexUndoStack.removeFirst()
+        }
+    }
+
+    private fun performSpHexUndo(activeMap: SpHexPickerMapView): Boolean {
+        if (activeMap.undoLastPendingStroke()) {
+            updateHexToolbarUi()
+            Toast.makeText(this, "Traço anterior desfeito", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        if (spHexUndoStack.isEmpty()) {
+            Toast.makeText(this, "Nenhum desenho anterior para desfazer", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        selectedPreferredHexKeys = spHexUndoStack.removeLast()
+        binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        if (activeMap !== binding.spHexPickerMapView) {
+            activeMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        updateHexToolbarUi()
+        RideStorage.saveSettings(this, collectSettingsFromUi())
+        Toast.makeText(this, "Desenho anterior desfeito", Toast.LENGTH_SHORT).show()
+        return true
+    }
+
+    private fun updateAutoAcceptScheduleButtons() {
+        binding.btnAutoAcceptStartTime.text =
+            "Das: ${RideStorage.formatTimeHHMM(selectedAutoAcceptStartHour, selectedAutoAcceptStartMinute)}"
+        binding.btnAutoAcceptEndTime.text =
+            "Até: ${RideStorage.formatTimeHHMM(selectedAutoAcceptEndHour, selectedAutoAcceptEndMinute)}"
+    }
+
     private fun updateAutoAcceptAppsStatus() {
         val chosen = buildList {
             if (binding.cbAutoAcceptUber.isChecked) add("Uber")
@@ -1329,14 +1459,29 @@ class MainActivity : AppCompatActivity() {
             if (binding.cbAutoAcceptInDrive.isChecked) add("InDrive")
         }
         val enabled = binding.switchAutoAcceptEnabled.isChecked
+        val scheduleEnabled = binding.cbAutoAcceptScheduleEnabled.isChecked
+        val schedPreview = DriverSettings(
+            autoAcceptScheduleEnabled = scheduleEnabled,
+            autoAcceptStartHour = selectedAutoAcceptStartHour,
+            autoAcceptStartMinute = selectedAutoAcceptStartMinute,
+            autoAcceptEndHour = selectedAutoAcceptEndHour,
+            autoAcceptEndMinute = selectedAutoAcceptEndMinute
+        )
+        val inWindowNow = scheduleEnabled && RideStorage.isWithinAutoAcceptSchedule(schedPreview)
+        val windowLabel = "${RideStorage.formatTimeHHMM(selectedAutoAcceptStartHour, selectedAutoAcceptStartMinute)}–${RideStorage.formatTimeHHMM(selectedAutoAcceptEndHour, selectedAutoAcceptEndMinute)}"
+
         val statusTxt = when {
             chosen.isEmpty() -> "Nenhum app"
+            scheduleEnabled && inWindowNow -> "Horário ATIVO $windowLabel: ${chosen.joinToString(", ")}"
+            scheduleEnabled -> "Agendado $windowLabel (Aguardando)"
             enabled -> "Ativo: ${chosen.joinToString(", ")}"
             else -> "Pronto: ${chosen.joinToString(", ")}"
         }
         val statusColor = Color.parseColor(
             when {
                 chosen.isEmpty() -> "#FBBF24"
+                scheduleEnabled && inWindowNow -> "#34D399"
+                scheduleEnabled -> "#FBBF24"
                 enabled -> "#34D399"
                 else -> "#94A3B8"
             }
@@ -1361,6 +1506,18 @@ class MainActivity : AppCompatActivity() {
         binding.btnHexPaintMode.backgroundTintList = ColorStateList.valueOf(
             Color.parseColor(if (selectedHexPaintAdd) "#047857" else "#9F1239")
         )
+        binding.btnHexPencil.backgroundTintList = if (selectedHexPencilMode) active else inactive
+        binding.btnHexPencil.text = if (selectedHexPencilMode) "✏️ Lápis ATIVO" else "✏️ Lápis (Desenhar área)"
+        binding.btnHexPencil.setTextColor(Color.parseColor(if (selectedHexPencilMode) "#FFFFFF" else "#E2E8F0"))
+        binding.tvHexPencilHint.visibility = if (selectedHexPencilMode) View.VISIBLE else View.GONE
+
+        val canUndo = spHexUndoStack.isNotEmpty() || binding.spHexPickerMapView.hasPendingDrawing()
+        binding.btnHexUndo.isEnabled = canUndo
+        binding.btnHexUndo.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (canUndo) "#334155" else "#1E293B")
+        )
+        binding.btnHexUndo.setTextColor(Color.parseColor(if (canUndo) "#FFFFFF" else "#64748B"))
+
         var macro = 0
         var bairro = 0
         var micro = 0
@@ -1449,11 +1606,13 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val btnPencil = makeCompactBtn("✏️ Lápis")
+        val btnUndo = makeCompactBtn("↩ Voltar")
         val btnBrush0 = makeCompactBtn("1 hex")
         val btnBrush1 = makeCompactBtn("7 hex")
         val btnBrush2 = makeCompactBtn("19 hex")
         val btnMode = makeCompactBtn("+ Marcar")
-        for (b in listOf(btnBrush0, btnBrush1, btnBrush2, btnMode)) {
+        for (b in listOf(btnPencil, btnUndo, btnBrush0, btnBrush1, btnBrush2, btnMode)) {
             toolsRow.addView(
                 b,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)).apply {
@@ -1499,6 +1658,19 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
 
+        val tvFsPencilBanner = TextView(this).apply {
+            text = "Modo Lápis ativo: desenhe até as linhas se encontrarem para salvar toda a área (toque em Lápis p/ mover o mapa)."
+            textSize = 11f
+            setTextColor(Color.parseColor("#6EE7B7"))
+            setBackgroundColor(Color.parseColor("#0D2E25"))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            visibility = if (selectedHexPencilMode) View.VISIBLE else View.GONE
+        }
+        root.addView(
+            tvFsPencilBanner,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
         val fsMap = SpHexPickerMapView(this)
         root.addView(
             fsMap,
@@ -1508,6 +1680,17 @@ class MainActivity : AppCompatActivity() {
         fun updateFsControls() {
             val activeTint = ColorStateList.valueOf(Color.parseColor("#059669"))
             val inactiveTint = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            btnPencil.backgroundTintList = if (selectedHexPencilMode) activeTint else inactiveTint
+            btnPencil.text = if (selectedHexPencilMode) "✏️ Lápis ATIVO" else "✏️ Lápis"
+            tvFsPencilBanner.visibility = if (selectedHexPencilMode) View.VISIBLE else View.GONE
+
+            val canUndo = spHexUndoStack.isNotEmpty() || fsMap.hasPendingDrawing()
+            btnUndo.isEnabled = canUndo
+            btnUndo.backgroundTintList = ColorStateList.valueOf(
+                Color.parseColor(if (canUndo) "#334155" else "#1E293B")
+            )
+            btnUndo.setTextColor(Color.parseColor(if (canUndo) "#FFFFFF" else "#64748B"))
+
             btnBrush0.backgroundTintList = if (selectedHexBrush == 0) activeTint else inactiveTint
             btnBrush1.backgroundTintList = if (selectedHexBrush == 1) activeTint else inactiveTint
             btnBrush2.backgroundTintList = if (selectedHexBrush == 2) activeTint else inactiveTint
@@ -1522,6 +1705,16 @@ class MainActivity : AppCompatActivity() {
             tvCount.text = if (posCount == 1) "1 região marcada" else "$posCount regiões marcadas"
         }
 
+        btnPencil.setOnClickListener {
+            selectedHexPencilMode = !selectedHexPencilMode
+            fsMap.setPencilMode(selectedHexPencilMode)
+            updateFsControls()
+            updateHexToolbarUi()
+        }
+        btnUndo.setOnClickListener {
+            performSpHexUndo(fsMap)
+            updateFsControls()
+        }
         btnBrush0.setOnClickListener {
             selectedHexBrush = 0
             updateFsControls()
@@ -1543,8 +1736,12 @@ class MainActivity : AppCompatActivity() {
         btnMode.setOnClickListener {
             selectedHexPaintAdd = !selectedHexPaintAdd
             if (selectedHexPaintAdd && selectedPreferredHexKeys.isNotEmpty()) {
-                selectedPreferredHexKeys = RideStorage.healAndJoinSpHexKeys(selectedPreferredHexKeys)
-                RideStorage.saveSettings(this, collectSettingsFromUi())
+                val healed = RideStorage.healAndJoinSpHexKeys(selectedPreferredHexKeys)
+                if (healed != selectedPreferredHexKeys) {
+                    pushSpHexUndoSnapshot()
+                    selectedPreferredHexKeys = healed
+                    RideStorage.saveSettings(this, collectSettingsFromUi())
+                }
             }
             updateFsControls()
             updateHexToolbarUi()
@@ -1561,11 +1758,27 @@ class MainActivity : AppCompatActivity() {
         }
 
         fsMap.onPreferredKeysChanged = { keys ->
-            selectedPreferredHexKeys = keys
+            if (keys != selectedPreferredHexKeys) {
+                pushSpHexUndoSnapshot()
+                selectedPreferredHexKeys = keys
+                updateFsControls()
+                updateHexToolbarUi()
+                binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+        }
+        fsMap.onPolygonDrawn = { tier, polygon ->
+            pushSpHexUndoSnapshot()
+            selectedPreferredHexKeys = RideStorage.fillPolygonSpHexKeys(selectedPreferredHexKeys, tier, polygon)
             updateFsControls()
             updateHexToolbarUi()
+            fsMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
             binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
             RideStorage.saveSettings(this, collectSettingsFromUi())
+            Toast.makeText(this, "Área desenhada salva em verde!", Toast.LENGTH_SHORT).show()
+        }
+        fsMap.onPendingStrokesChanged = {
+            updateFsControls()
         }
 
         updateFsControls()
@@ -1577,6 +1790,7 @@ class MainActivity : AppCompatActivity() {
 
         fsMap.ensureInitialized()
         fsMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        fsMap.setPencilMode(selectedHexPencilMode)
         fsMap.jumpTo(startLat, startLng, startZoom)
         fsMap.onResume()
 
@@ -1584,6 +1798,7 @@ class MainActivity : AppCompatActivity() {
             val (endLat, endLng, endZoom) = fsMap.getViewport()
             fsMap.onPause()
             binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+            binding.spHexPickerMapView.setPencilMode(selectedHexPencilMode)
             binding.spHexPickerMapView.jumpTo(endLat, endLng, endZoom)
             updateHexToolbarUi()
             RideStorage.saveSettings(this, collectSettingsFromUi())
@@ -1760,7 +1975,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderSpRegionChecklist() {
-        val prevScrollY = binding.svSpRegionChecklist.scrollY
+        val prevScrollY = binding.scrollTabCalor.scrollY
         val totalPresets = RideStorage.SP_REGION_PRESETS.size
         val activeNames = RideStorage.SP_REGION_PRESETS
             .filter { RideStorage.isSpRegionPresetSelected(it, selectedPreferredHexKeys) }
@@ -1769,6 +1984,8 @@ class MainActivity : AppCompatActivity() {
 
         val container = binding.llSpRegionChecklistContainer
         container.removeAllViews()
+        if (!isSpRegionsExpanded) return
+
         val filtered = filteredSpRegionPresets()
         val density = resources.displayMetrics.density
 
@@ -1803,6 +2020,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 isChecked = isCheckedNow
                 setOnCheckedChangeListener { _, checked ->
+                    pushSpHexUndoSnapshot()
                     selectedPreferredHexKeys = RideStorage.toggleSpRegionPreset(
                         selectedPreferredHexKeys,
                         preset,
@@ -1855,8 +2073,8 @@ class MainActivity : AppCompatActivity() {
                 ).apply { bottomMargin = (4 * density).toInt() }
             )
         }
-        binding.svSpRegionChecklist.post {
-            binding.svSpRegionChecklist.scrollTo(0, prevScrollY)
+        binding.scrollTabCalor.post {
+            binding.scrollTabCalor.scrollTo(0, prevScrollY)
         }
     }
 
@@ -1867,18 +2085,12 @@ class MainActivity : AppCompatActivity() {
         binding.layoutSpRegionToggleHeader.setOnClickListener {
             isSpRegionsExpanded = !isSpRegionsExpanded
             renderSpRegionChecklist()
-        }
-
-        binding.svSpRegionChecklist.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.parent?.requestDisallowInterceptTouchEvent(false)
+            if (isSpRegionsExpanded) {
+                val density = resources.displayMetrics.density
+                binding.scrollTabCalor.post {
+                    binding.scrollTabCalor.smoothScrollBy(0, (240 * density).toInt())
                 }
             }
-            false
         }
 
         binding.etSpRegionSearch.addTextChangedListener(object : TextWatcher {
@@ -1893,6 +2105,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnSpRegionsSelectFiltered.setOnClickListener {
             val filtered = filteredSpRegionPresets()
             if (filtered.isEmpty()) return@setOnClickListener
+            pushSpHexUndoSnapshot()
             selectedPreferredHexKeys = RideStorage.applySpRegionPresetsBatch(
                 selectedPreferredHexKeys,
                 filtered,
@@ -1912,6 +2125,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnSpRegionsClearFiltered.setOnClickListener {
             val filtered = filteredSpRegionPresets()
             if (filtered.isEmpty()) return@setOnClickListener
+            pushSpHexUndoSnapshot()
             selectedPreferredHexKeys = RideStorage.applySpRegionPresetsBatch(
                 selectedPreferredHexKeys,
                 filtered,
@@ -2047,6 +2261,13 @@ class MainActivity : AppCompatActivity() {
         binding.cbClicadorAutoAcceptUber.isChecked = s.autoAcceptUber
         binding.cbClicadorAutoAccept99.isChecked = s.autoAccept99
         binding.cbClicadorAutoAcceptInDrive.isChecked = s.autoAcceptInDrive
+        binding.cbAutoAcceptScheduleEnabled.isChecked = s.autoAcceptScheduleEnabled
+        binding.cbAutoAcceptScheduleRegionOnly.isChecked = s.autoAcceptScheduleRegionOnly
+        selectedAutoAcceptStartHour = s.autoAcceptStartHour.coerceIn(0, 23)
+        selectedAutoAcceptStartMinute = s.autoAcceptStartMinute.coerceIn(0, 59)
+        selectedAutoAcceptEndHour = s.autoAcceptEndHour.coerceIn(0, 23)
+        selectedAutoAcceptEndMinute = s.autoAcceptEndMinute.coerceIn(0, 59)
+        updateAutoAcceptScheduleButtons()
         suppressAutoAcceptDialog = false
         updateAutoAcceptAppsStatus()
         val regionModeIdx = when (s.autoAcceptRegionMode) {
@@ -2124,6 +2345,12 @@ class MainActivity : AppCompatActivity() {
             autoAcceptUber = binding.cbAutoAcceptUber.isChecked,
             autoAccept99 = binding.cbAutoAccept99.isChecked,
             autoAcceptInDrive = binding.cbAutoAcceptInDrive.isChecked,
+            autoAcceptScheduleEnabled = binding.cbAutoAcceptScheduleEnabled.isChecked,
+            autoAcceptStartHour = selectedAutoAcceptStartHour.coerceIn(0, 23),
+            autoAcceptStartMinute = selectedAutoAcceptStartMinute.coerceIn(0, 59),
+            autoAcceptEndHour = selectedAutoAcceptEndHour.coerceIn(0, 23),
+            autoAcceptEndMinute = selectedAutoAcceptEndMinute.coerceIn(0, 59),
+            autoAcceptScheduleRegionOnly = binding.cbAutoAcceptScheduleRegionOnly.isChecked,
             preferredHexGridMode = selectedHexGridMode,
             preferredHexKeys = selectedPreferredHexKeys
         )

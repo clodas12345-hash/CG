@@ -2,12 +2,18 @@ package com.rotalucro.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.CornerPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Point
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -27,6 +33,7 @@ import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -37,9 +44,12 @@ class SpHexPickerMapView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     var onPreferredKeysChanged: ((Set<String>) -> Unit)? = null
+    var onPolygonDrawn: ((tier: String, polygon: List<Pair<Double, Double>>) -> Unit)? = null
+    var onPendingStrokesChanged: ((Boolean) -> Unit)? = null
 
     private val density = context.resources.displayMetrics.density
     private var mapView: MapView? = null
+    private var drawOverlay: FreehandDrawOverlayView? = null
     private var badgeView: TextView? = null
     private var zoomPromptBtn: Button? = null
     private var placeholderView: TextView? = null
@@ -50,6 +60,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
     private var gridMode: String = "auto" // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     private var brushRadius: Int = 0
     private var paintAddMode: Boolean = true
+    private var pencilMode: Boolean = false
     private var preferredKeys: MutableSet<String> = linkedSetOf()
 
     private val spCenter = GeoPoint(RideStorage.SP_CENTER_LAT, RideStorage.SP_CENTER_LNG)
@@ -167,11 +178,13 @@ class SpHexPickerMapView @JvmOverloads constructor(
                     object : MapListener {
                         override fun onScroll(event: ScrollEvent?): Boolean {
                             redraw()
+                            drawOverlay?.invalidate()
                             return false
                         }
 
                         override fun onZoom(event: ZoomEvent?): Boolean {
                             redraw()
+                            drawOverlay?.invalidate()
                             return false
                         }
                     },
@@ -183,6 +196,12 @@ class SpHexPickerMapView @JvmOverloads constructor(
             placeholderView = null
             mapView = mv
             addView(mv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+            val overlay = FreehandDrawOverlayView(context).apply {
+                visibility = if (pencilMode) VISIBLE else GONE
+            }
+            drawOverlay = overlay
+            addView(overlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
             badgeView = TextView(context).apply {
                 textSize = 10.5f
@@ -281,6 +300,32 @@ class SpHexPickerMapView @JvmOverloads constructor(
             }
         } else {
             desiredZoom = if (safeMode == "auto") 11.0 else RideStorage.idealZoomForHexTier(safeMode)
+        }
+    }
+
+    fun setPencilMode(enabled: Boolean) {
+        pencilMode = enabled
+        drawOverlay?.visibility = if (enabled || (drawOverlay?.hasPending() == true)) VISIBLE else GONE
+        drawOverlay?.invalidate()
+    }
+
+    fun isPencilMode(): Boolean = pencilMode
+
+    fun hasPendingDrawing(): Boolean = drawOverlay?.hasPending() == true
+
+    fun undoLastPendingStroke(): Boolean {
+        val ov = drawOverlay ?: return false
+        val undone = ov.undoLastStroke()
+        if (undone && !pencilMode && !ov.hasPending()) {
+            ov.visibility = GONE
+        }
+        return undone
+    }
+
+    fun clearPendingDrawing() {
+        drawOverlay?.clearAllStrokes()
+        if (!pencilMode) {
+            drawOverlay?.visibility = GONE
         }
     }
 
@@ -528,5 +573,509 @@ class SpHexPickerMapView @JvmOverloads constructor(
             mapView?.onPause()
         } catch (_: Throwable) {
         }
+    }
+
+    private data class DrawPt(
+        val x: Float,
+        val y: Float,
+        val lat: Double,
+        val lng: Double
+    )
+
+    private data class SegInter(
+        val x: Float,
+        val y: Float,
+        val lat: Double,
+        val lng: Double,
+        val tA: Float,
+        val tB: Float
+    )
+
+    private data class JunctionStop(
+        val pos: Double,
+        val nodeId: Int,
+        val pt: DrawPt
+    )
+
+    private data class PolyEdge(
+        val id: Int,
+        val u: Int,
+        val v: Int,
+        val pts: List<DrawPt>
+    )
+
+    private inner class FreehandDrawOverlayView(context: Context) : View(context) {
+        private val pendingStrokes = mutableListOf<MutableList<GeoPoint>>()
+        private val activeStroke = mutableListOf<GeoPoint>()
+        private var previewClosedPts: List<DrawPt>? = null
+        private var lastTouchX = 0f
+        private var lastTouchY = 0f
+        private var isDrawingNow = false
+        private val tmpPoint = Point()
+        private val drawPath = Path()
+        private val previewPath = Path()
+
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#059669")
+            style = Paint.Style.STROKE
+            strokeWidth = 3.8f * density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            pathEffect = CornerPathEffect(6f * density)
+        }
+
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4D34D399")
+            style = Paint.Style.STROKE
+            strokeWidth = 9.5f * density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            pathEffect = CornerPathEffect(6f * density)
+        }
+
+        private val previewFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4A10B981")
+            style = Paint.Style.FILL
+        }
+
+        private val endpointFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#10B981")
+            style = Paint.Style.FILL
+        }
+
+        private val endpointRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 2f * density
+        }
+
+        fun hasPending(): Boolean = pendingStrokes.isNotEmpty() || activeStroke.isNotEmpty()
+
+        fun undoLastStroke(): Boolean {
+            if (activeStroke.isNotEmpty()) {
+                activeStroke.clear()
+                isDrawingNow = false
+                previewClosedPts = null
+                invalidate()
+                onPendingStrokesChanged?.invoke(hasPending())
+                return true
+            }
+            if (pendingStrokes.isNotEmpty()) {
+                pendingStrokes.removeAt(pendingStrokes.lastIndex)
+                previewClosedPts = null
+                invalidate()
+                onPendingStrokesChanged?.invoke(hasPending())
+                return true
+            }
+            return false
+        }
+
+        fun clearAllStrokes() {
+            pendingStrokes.clear()
+            activeStroke.clear()
+            previewClosedPts = null
+            isDrawingNow = false
+            invalidate()
+            onPendingStrokesChanged?.invoke(false)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!pencilMode) return false
+            val mv = mapView ?: return false
+
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    isDrawingNow = true
+                    activeStroke.clear()
+                    val gp = mv.projection.fromPixels(event.x.toInt(), event.y.toInt())
+                    activeStroke.add(GeoPoint(gp.latitude, gp.longitude))
+                    lastTouchX = event.x
+                    lastTouchY = event.y
+                    previewClosedPts = null
+                    invalidate()
+                    return true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (!isDrawingNow) return true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val distPx = hypot(event.x - lastTouchX, event.y - lastTouchY)
+                    if (distPx >= 7f * density) {
+                        val gp = mv.projection.fromPixels(event.x.toInt(), event.y.toInt())
+                        activeStroke.add(GeoPoint(gp.latitude, gp.longitude))
+                        lastTouchX = event.x
+                        lastTouchY = event.y
+                        val allStrokes = buildList {
+                            addAll(pendingStrokes)
+                            if (activeStroke.size >= 2) add(activeStroke)
+                        }
+                        previewClosedPts = detectClosedPolygonPts(allStrokes, mv, allowWideSnap = false)
+                        invalidate()
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (!isDrawingNow) return true
+                    isDrawingNow = false
+
+                    val gp = mv.projection.fromPixels(event.x.toInt(), event.y.toInt())
+                    if (activeStroke.isEmpty() || hypot(event.x - lastTouchX, event.y - lastTouchY) >= 2f * density) {
+                        activeStroke.add(GeoPoint(gp.latitude, gp.longitude))
+                    }
+
+                    if (activeStroke.size >= 2) {
+                        pendingStrokes.add(ArrayList(activeStroke))
+                    }
+                    activeStroke.clear()
+
+                    val closed = detectClosedPolygonPts(pendingStrokes, mv, allowWideSnap = true)
+                    if (closed != null && closed.size >= 3) {
+                        val activeTier = RideStorage.resolveActiveHexTier(gridMode, mv.zoomLevelDouble)
+                        val latLngPoly = closed.map { it.lat to it.lng }
+                        pendingStrokes.clear()
+                        previewClosedPts = null
+                        onPendingStrokesChanged?.invoke(false)
+                        invalidate()
+                        onPolygonDrawn?.invoke(activeTier, latLngPoly)
+                    } else {
+                        previewClosedPts = null
+                        onPendingStrokesChanged?.invoke(hasPending())
+                        invalidate()
+                    }
+                    return true
+                }
+            }
+            return true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val mv = mapView ?: return
+
+            val preview = previewClosedPts
+            if (preview != null && preview.size >= 3) {
+                previewPath.reset()
+                previewPath.moveTo(preview[0].x, preview[0].y)
+                for (i in 1 until preview.size) {
+                    previewPath.lineTo(preview[i].x, preview[i].y)
+                }
+                previewPath.close()
+                canvas.drawPath(previewPath, previewFillPaint)
+            }
+
+            fun drawGeoStroke(stroke: List<GeoPoint>) {
+                if (stroke.isEmpty()) return
+                val screenPts = ArrayList<Point>(stroke.size)
+                for (gp in stroke) {
+                    mv.projection.toPixels(gp, tmpPoint)
+                    screenPts.add(Point(tmpPoint.x, tmpPoint.y))
+                }
+                if (screenPts.size >= 2) {
+                    drawPath.reset()
+                    drawPath.moveTo(screenPts[0].x.toFloat(), screenPts[0].y.toFloat())
+                    for (i in 1 until screenPts.size) {
+                        drawPath.lineTo(screenPts[i].x.toFloat(), screenPts[i].y.toFloat())
+                    }
+                    canvas.drawPath(drawPath, glowPaint)
+                    canvas.drawPath(drawPath, strokePaint)
+                }
+                val start = screenPts.first()
+                val end = screenPts.last()
+                canvas.drawCircle(start.x.toFloat(), start.y.toFloat(), 5.5f * density, endpointFillPaint)
+                canvas.drawCircle(start.x.toFloat(), start.y.toFloat(), 5.5f * density, endpointRingPaint)
+                if (screenPts.size >= 2) {
+                    canvas.drawCircle(end.x.toFloat(), end.y.toFloat(), 5.5f * density, endpointFillPaint)
+                    canvas.drawCircle(end.x.toFloat(), end.y.toFloat(), 5.5f * density, endpointRingPaint)
+                }
+            }
+
+            for (s in pendingStrokes) drawGeoStroke(s)
+            if (activeStroke.isNotEmpty()) drawGeoStroke(activeStroke)
+        }
+    }
+
+    private fun segmentIntersect(a1: DrawPt, a2: DrawPt, b1: DrawPt, b2: DrawPt): SegInter? {
+        val dax = a2.x - a1.x
+        val day = a2.y - a1.y
+        val dbx = b2.x - b1.x
+        val dby = b2.y - b1.y
+        val den = dax * dby - day * dbx
+        if (abs(den) < 1e-4f) return null
+        val dx = b1.x - a1.x
+        val dy = b1.y - a1.y
+        val tA = (dx * dby - dy * dbx) / den
+        val tB = (dx * day - dy * dax) / den
+        if (tA in 0f..1f && tB in 0f..1f) {
+            return SegInter(
+                x = a1.x + dax * tA,
+                y = a1.y + day * tA,
+                lat = a1.lat + (a2.lat - a1.lat) * tA,
+                lng = a1.lng + (a2.lng - a1.lng) * tA,
+                tA = tA,
+                tB = tB
+            )
+        }
+        return null
+    }
+
+    private fun projectPointOnSeg(p: DrawPt, a: DrawPt, b: DrawPt): Pair<Float, DrawPt> {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val lenSq = dx * dx + dy * dy
+        val t = if (lenSq < 1e-4f) 0f else (((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq).coerceIn(0f, 1f)
+        return t to DrawPt(
+            x = a.x + dx * t,
+            y = a.y + dy * t,
+            lat = a.lat + (b.lat - a.lat) * t,
+            lng = a.lng + (b.lng - a.lng) * t
+        )
+    }
+
+    private fun polygonAreaPx(pts: List<DrawPt>): Float {
+        if (pts.size < 3) return 0f
+        var sum = 0f
+        var j = pts.size - 1
+        for (i in pts.indices) {
+            sum += (pts[j].x + pts[i].x) * (pts[j].y - pts[i].y)
+            j = i
+        }
+        return abs(sum) * 0.5f
+    }
+
+    private fun detectClosedPolygonPts(
+        rawStrokes: List<List<GeoPoint>>,
+        mv: MapView,
+        allowWideSnap: Boolean
+    ): List<DrawPt>? {
+        if (rawStrokes.isEmpty()) return null
+        val minAreaPx = 210f * density * density
+        val tmp = Point()
+        val strokes = ArrayList<List<DrawPt>>(rawStrokes.size)
+
+        for (rs in rawStrokes) {
+            val pts = ArrayList<DrawPt>(rs.size)
+            for (gp in rs) {
+                mv.projection.toPixels(gp, tmp)
+                val x = tmp.x.toFloat()
+                val y = tmp.y.toFloat()
+                if (pts.isEmpty() || hypot(x - pts.last().x, y - pts.last().y) >= 2.5f) {
+                    pts.add(DrawPt(x, y, gp.latitude, gp.longitude))
+                }
+            }
+            if (pts.size >= 2) strokes.add(pts)
+        }
+        if (strokes.isEmpty()) return null
+
+        // 1) Verifica fechamento em um único traço (auto-interseção ou encontro início↔fim)
+        for (sIdx in strokes.indices.reversed()) {
+            val pts = strokes[sIdx]
+            if (pts.size < 4) continue
+            for (i in 0 until pts.size - 3) {
+                for (j in (i + 2) until pts.size - 1) {
+                    val inter = segmentIntersect(pts[i], pts[i + 1], pts[j], pts[j + 1]) ?: continue
+                    val hitPt = DrawPt(inter.x, inter.y, inter.lat, inter.lng)
+                    val loop = ArrayList<DrawPt>(j - i + 2)
+                    loop.add(hitPt)
+                    for (k in (i + 1)..j) loop.add(pts[k])
+                    if (loop.size >= 4 && polygonAreaPx(loop) >= minAreaPx) {
+                        return loop
+                    }
+                }
+            }
+            var totalLen = 0f
+            for (i in 0 until pts.size - 1) {
+                totalLen += hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
+            }
+            val snapCloseDist = (if (allowWideSnap) 40f else 22f) * density
+            if (pts.size >= 5 && totalLen >= 58f * density) {
+                val endDist = hypot(pts.last().x - pts.first().x, pts.last().y - pts.first().y)
+                if (endDist <= snapCloseDist && polygonAreaPx(pts) >= minAreaPx) {
+                    return pts
+                }
+            }
+        }
+
+        // 2) Encontro entre múltiplos traços (cruzamentos e/ou junções de pontas formando polígono fechado)
+        if (strokes.size < 2) return null
+
+        val stopsPerStroke = Array(strokes.size) { mutableListOf<JunctionStop>() }
+        var nextNodeId = 0
+
+        fun findNearbyStopNode(sIdx: Int, x: Float, y: Float, maxDist: Float): Int? {
+            for (st in stopsPerStroke[sIdx]) {
+                if (hypot(st.pt.x - x, st.pt.y - y) <= maxDist) return st.nodeId
+            }
+            return null
+        }
+
+        // A) Cruzamentos geométricos entre traços diferentes
+        val clusterDist = 14f * density
+        for (a in 0 until strokes.size - 1) {
+            val pa = strokes[a]
+            for (b in (a + 1) until strokes.size) {
+                val pb = strokes[b]
+                for (i in 0 until pa.size - 1) {
+                    for (j in 0 until pb.size - 1) {
+                        val inter = segmentIntersect(pa[i], pa[i + 1], pb[j], pb[j + 1]) ?: continue
+                        val existing = findNearbyStopNode(a, inter.x, inter.y, clusterDist)
+                            ?: findNearbyStopNode(b, inter.x, inter.y, clusterDist)
+                        val nid = existing ?: nextNodeId++
+                        val hitPt = DrawPt(inter.x, inter.y, inter.lat, inter.lng)
+                        stopsPerStroke[a].add(JunctionStop(i + inter.tA.toDouble(), nid, hitPt))
+                        stopsPerStroke[b].add(JunctionStop(j + inter.tB.toDouble(), nid, hitPt))
+                    }
+                }
+            }
+        }
+
+        // B) Encaixe de pontas (endpoint ↔ endpoint ou endpoint ↔ meio de outro traço)
+        val snapEndDist = (if (allowWideSnap) 38f else 22f) * density
+        val snapSegDist = (if (allowWideSnap) 30f else 18f) * density
+        for (s in strokes.indices) {
+            val ps = strokes[s]
+            val ends = listOf(0.0 to ps.first(), (ps.size - 1).toDouble() to ps.last())
+            for ((endPos, endPt) in ends) {
+                var bestOther = -1
+                var bestPos = 0.0
+                var bestDist = Float.MAX_VALUE
+                var bestSnapPt = endPt
+
+                for (o in strokes.indices) {
+                    if (o == s) continue
+                    val po = strokes[o]
+                    val dStart = hypot(endPt.x - po.first().x, endPt.y - po.first().y)
+                    if (dStart <= snapEndDist && dStart < bestDist) {
+                        bestDist = dStart
+                        bestOther = o
+                        bestPos = 0.0
+                        bestSnapPt = po.first()
+                    }
+                    val dEnd = hypot(endPt.x - po.last().x, endPt.y - po.last().y)
+                    if (dEnd <= snapEndDist && dEnd < bestDist) {
+                        bestDist = dEnd
+                        bestOther = o
+                        bestPos = (po.size - 1).toDouble()
+                        bestSnapPt = po.last()
+                    }
+                    for (k in 0 until po.size - 1) {
+                        val (t, proj) = projectPointOnSeg(endPt, po[k], po[k + 1])
+                        val dSeg = hypot(endPt.x - proj.x, endPt.y - proj.y)
+                        if (dSeg <= snapSegDist && dSeg < bestDist) {
+                            bestDist = dSeg
+                            bestOther = o
+                            bestPos = k + t.toDouble()
+                            bestSnapPt = proj
+                        }
+                    }
+                }
+
+                if (bestOther >= 0) {
+                    val existingNode = findNearbyStopNode(s, endPt.x, endPt.y, 16f * density)
+                        ?: findNearbyStopNode(bestOther, bestSnapPt.x, bestSnapPt.y, 16f * density)
+                    val nid = existingNode ?: nextNodeId++
+                    stopsPerStroke[s].add(JunctionStop(endPos, nid, bestSnapPt))
+                    stopsPerStroke[bestOther].add(JunctionStop(bestPos, nid, bestSnapPt))
+                }
+            }
+        }
+
+        // C) Constroi arestas entre paradas ordenadas de cada traço e procura menor ciclo simples
+        val edges = mutableListOf<PolyEdge>()
+        var nextEdgeId = 0
+        for (s in strokes.indices) {
+            val stops = stopsPerStroke[s].sortedBy { it.pos }
+            if (stops.size < 2) continue
+            val ps = strokes[s]
+            for (k in 0 until stops.size - 1) {
+                val a = stops[k]
+                val b = stops[k + 1]
+                if (b.pos - a.pos < 0.05) continue
+                val segPts = mutableListOf<DrawPt>()
+                segPts.add(a.pt)
+                val firstIdx = kotlin.math.floor(a.pos).toInt() + 1
+                val lastIdx = kotlin.math.ceil(b.pos).toInt() - 1
+                for (idx in firstIdx..lastIdx) {
+                    if (idx in ps.indices) segPts.add(ps[idx])
+                }
+                segPts.add(b.pt)
+
+                if (a.nodeId == b.nodeId) {
+                    if (segPts.size >= 4 && polygonAreaPx(segPts) >= minAreaPx) {
+                        return segPts
+                    }
+                    continue
+                }
+                edges.add(PolyEdge(nextEdgeId++, a.nodeId, b.nodeId, segPts))
+            }
+        }
+
+        if (edges.size < 2) return null
+
+        val adj = HashMap<Int, MutableList<PolyEdge>>()
+        for (e in edges) {
+            adj.getOrPut(e.u) { mutableListOf() }.add(e)
+            adj.getOrPut(e.v) { mutableListOf() }.add(e)
+        }
+
+        for (startEdge in edges.reversed()) {
+            val queue = java.util.ArrayDeque<Int>()
+            val parentNode = HashMap<Int, Int>()
+            val parentEdge = HashMap<Int, PolyEdge>()
+            val visited = HashSet<Int>()
+            visited.add(startEdge.v)
+            queue.add(startEdge.v)
+
+            var reachedU = false
+            while (queue.isNotEmpty() && !reachedU) {
+                val cur = queue.removeFirst()
+                for (nbEdge in adj[cur].orEmpty()) {
+                    if (nbEdge.id == startEdge.id) continue
+                    val nextNode = if (nbEdge.u == cur) nbEdge.v else nbEdge.u
+                    if (visited.add(nextNode)) {
+                        parentNode[nextNode] = cur
+                        parentEdge[nextNode] = nbEdge
+                        if (nextNode == startEdge.u) {
+                            reachedU = true
+                            break
+                        }
+                        queue.add(nextNode)
+                    }
+                }
+            }
+
+            if (reachedU) {
+                // Reconstrói u -> ... -> v -> u
+                val chainNodes = mutableListOf<Int>()
+                val chainEdges = mutableListOf<PolyEdge>()
+                var walk = startEdge.u
+                while (walk != startEdge.v) {
+                    val pEdge = parentEdge[walk] ?: break
+                    val pNode = parentNode[walk] ?: break
+                    chainNodes.add(walk)
+                    chainEdges.add(pEdge)
+                    walk = pNode
+                }
+                // Caminho atual vai de startEdge.u back-wards até startEdge.v; inverte para ir v -> u
+                val polygon = mutableListOf<DrawPt>()
+                polygon.addAll(startEdge.pts) // u -> v
+                for (i in chainEdges.indices.reversed()) {
+                    val ce = chainEdges[i]
+                    val targetNode = chainNodes[i]
+                    val forward = (ce.v == targetNode)
+                    val directed = if (forward) ce.pts else ce.pts.asReversed()
+                    for (pIdx in 1 until directed.size) {
+                        polygon.add(directed[pIdx])
+                    }
+                }
+                if (polygon.size >= 4 && polygonAreaPx(polygon) >= minAreaPx) {
+                    return polygon
+                }
+            }
+        }
+        return null
     }
 }

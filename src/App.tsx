@@ -105,9 +105,20 @@ export default function App() {
       const raw = localStorage.getItem(STORAGE_AUTO_ACCEPT_KEY);
       if (!raw) return DEFAULT_AUTO_ACCEPT_CONFIG;
       const parsed = JSON.parse(raw);
+      const timeRe = /^\d{2}:\d{2}$/;
       return {
         ...DEFAULT_AUTO_ACCEPT_CONFIG,
         ...parsed,
+        scheduleEnabled: Boolean(parsed?.scheduleEnabled),
+        scheduleStart:
+          typeof parsed?.scheduleStart === 'string' && timeRe.test(parsed.scheduleStart)
+            ? parsed.scheduleStart
+            : DEFAULT_AUTO_ACCEPT_CONFIG.scheduleStart,
+        scheduleEnd:
+          typeof parsed?.scheduleEnd === 'string' && timeRe.test(parsed.scheduleEnd)
+            ? parsed.scheduleEnd
+            : DEFAULT_AUTO_ACCEPT_CONFIG.scheduleEnd,
+        scheduleRegionOnly: Boolean(parsed?.scheduleRegionOnly),
         apps: { ...DEFAULT_AUTO_ACCEPT_CONFIG.apps, ...(parsed?.apps ?? {}) },
         preferredHexKeys: Array.isArray(parsed?.preferredHexKeys)
           ? sanitizePreferredHexKeys(parsed.preferredHexKeys)

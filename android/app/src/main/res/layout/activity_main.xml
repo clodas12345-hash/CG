@@ -2306,6 +2306,78 @@
                             android:layout_marginTop="4dp"
                             android:background="@drawable/bg_dark_input" />
 
+                        <!-- Aceite Automático por Horário (ex.: Voltar p/ Casa às 18:00) -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:background="@drawable/bg_dark_input"
+                            android:orientation="vertical"
+                            android:padding="10dp">
+
+                            <CheckBox
+                                android:id="@+id/cbAutoAcceptScheduleEnabled"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:checked="false"
+                                android:text="Ativar aceite automático por horário (ex.: ir p/ casa)"
+                                android:textColor="#E2E8F0"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Quando chegar no horário, aceita automaticamente corridas para a região cadastrada no mapa."
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal">
+
+                                <Button
+                                    android:id="@+id/btnAutoAcceptStartTime"
+                                    android:layout_width="0dp"
+                                    android:layout_height="38dp"
+                                    android:layout_weight="1"
+                                    android:backgroundTint="#1E293B"
+                                    android:minWidth="0dp"
+                                    android:text="Das: 18:00"
+                                    android:textAllCaps="false"
+                                    android:textColor="#6EE7B7"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+
+                                <Button
+                                    android:id="@+id/btnAutoAcceptEndTime"
+                                    android:layout_width="0dp"
+                                    android:layout_height="38dp"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:backgroundTint="#1E293B"
+                                    android:minWidth="0dp"
+                                    android:text="Até: 22:00"
+                                    android:textAllCaps="false"
+                                    android:textColor="#6EE7B7"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <CheckBox
+                                android:id="@+id/cbAutoAcceptScheduleRegionOnly"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:checked="false"
+                                android:text="No horário, aceitar qualquer valor indo p/ região cadastrada"
+                                android:textColor="#CBD5E1"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
+
                         <Button
                             android:id="@+id/btnSaveAutoAccept"
                             android:layout_width="match_parent"
@@ -2352,7 +2424,7 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Toque em um hexágono verde para marcar e toque de novo para desmarcar. Use Tela cheia para ampliar ainda mais."
+                                    android:text="Toque para marcar hexágonos ou use o Lápis para desenhar e fechar uma área inteira."
                                     android:textColor="#94A3B8"
                                     android:textSize="11.5sp" />
                             </LinearLayout>
@@ -2517,6 +2589,57 @@
                                 android:textSize="10.5sp" />
                         </LinearLayout>
 
+                        <!-- Freehand Pencil + Undo Drawing Row -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnHexPencil"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1.35"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="✏️ Lápis (Desenhar área)"
+                                android:textAllCaps="false"
+                                android:textColor="#E2E8F0"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnHexUndo"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="0.85"
+                                android:backgroundTint="#1E293B"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="↩ Voltar"
+                                android:textAllCaps="false"
+                                android:textColor="#94A3B8"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvHexPencilHint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_dark_input"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="6dp"
+                            android:text="Modo Lápis ativo: desenhe na tela até as pontas ou linhas se encontrarem para salvar toda a área."
+                            android:textColor="#6EE7B7"
+                            android:textSize="11sp"
+                            android:visibility="gone" />
+
                         <!-- Quick Neighborhood Jump Chips -->
                         <HorizontalScrollView
                             android:layout_width="match_parent"
@@ -2601,7 +2724,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="8dp"
                                 android:fontFamily="monospace"
-                                android:text="0 / 66"
+                                android:text="0 / 128"
                                 android:textColor="#34D399"
                                 android:textSize="11sp"
                                 android:textStyle="bold" />
@@ -2692,21 +2815,14 @@
                                     android:textStyle="bold" />
                             </LinearLayout>
 
-                            <ScrollView
-                                android:id="@+id/svSpRegionChecklist"
+                            <LinearLayout
+                                android:id="@+id/llSpRegionChecklistContainer"
                                 android:layout_width="match_parent"
-                                android:layout_height="240dp"
+                                android:layout_height="wrap_content"
                                 android:layout_marginTop="8dp"
                                 android:background="#0B1220"
-                                android:fadeScrollbars="false"
-                                android:padding="6dp">
-
-                                <LinearLayout
-                                    android:id="@+id/llSpRegionChecklistContainer"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:orientation="vertical" />
-                            </ScrollView>
+                                android:orientation="vertical"
+                                android:padding="6dp" />
 
                             <Button
                                 android:id="@+id/btnSaveSpRegions"

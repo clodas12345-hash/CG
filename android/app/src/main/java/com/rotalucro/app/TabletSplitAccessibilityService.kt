@@ -249,7 +249,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 return
             }
             scheduleBackgroundScan(force = false)
-            handler.postDelayed(this, 350L)
+            handler.postDelayed(this, 200L)
         }
     }
 
@@ -261,7 +261,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (!foregroundWatchActive) {
             foregroundWatchActive = true
             handler.removeCallbacks(foregroundWatchRunnable)
-            handler.postDelayed(foregroundWatchRunnable, 350L)
+            handler.postDelayed(foregroundWatchRunnable, 200L)
         }
     }
 
@@ -582,10 +582,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
             offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
             if (offer == null) {
-                // Só força root.refresh() quando forceRefreshNode == true, ou respeitando intervalo curto por janela
+                // Só força root.refresh() em mudança real de janela ou quando já há indício de cartaz (evita travar em mapa parado)
                 val nowRefresh = SystemClock.elapsedRealtime()
                 val lastRefresh = lastRefreshByPackageMs[refreshKey] ?: 0L
-                val minRefreshInterval = if (cardLines.isNotEmpty()) 350L else 550L
+                val minRefreshInterval = if (cardLines.isNotEmpty()) 250L else 1_200L
                 if (forceRefreshNode || (nowRefresh - lastRefresh) >= minRefreshInterval) {
                     lastRefreshByPackageMs[refreshKey] = nowRefresh
                     val refreshed = try { root.refresh() } catch (_: Exception) { false }
@@ -606,9 +606,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val lastDiag = lastDiagByAppMs[appName] ?: 0L
             if ((nowMono - lastDiag) >= 2_500L) {
                 lastDiagByAppMs[appName] = nowMono
-                val sample = ArrayList<String>(48)
-                try { RideParser.collectNodes(root, sample, windowBounds = bounds, maxNodes = 48, reverseTopLevel = true) } catch (_: Throwable) {}
-                perAppDiagStatus[appName] = "$appName: aguardando (${sample.size} txt)"
+                perAppDiagStatus[appName] = "$appName: monitorando"
                 updateCombinedDiagStatus()
             }
             return false
@@ -623,13 +621,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val now = System.currentTimeMillis()
-        val sameOfferCooldownMs = 3_000L
+        val sameOfferCooldownMs = 1_800L
+        val normalizedOrigin = offer.originAddress
+            .trim()
+            .lowercase(java.util.Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
         val normalizedDest = offer.destinationAddress
             .trim()
             .lowercase(java.util.Locale.ROOT)
             .replace(Regex("\\s+"), " ")
         val fareFormatted = String.format(java.util.Locale.US, "%.2f", offer.fareBRL)
-        val signature = "${fareFormatted}_$normalizedDest"
+        val totalKmKey = String.format(java.util.Locale.US, "%.1f", offer.pickupDistanceKm + offer.tripDistanceKm)
+        val totalMinKey = offer.pickupTimeMin + offer.tripTimeMin
+        val signature = "${fareFormatted}_${totalKmKey}_${totalMinKey}_${normalizedOrigin}_$normalizedDest"
         val offerKey = "$appKey|$signature"
 
         // Limpa registros antigos para manter o mapa enxuto
@@ -645,13 +649,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val dismissedAt = dismissedOfferTimestamps[appKey] ?: 0L
         val recentlyDismissedSame = dismissedSig == signature && (now - dismissedAt) < sameOfferCooldownMs
         val lastSig = lastOfferSignatures[appKey]
-        val lastFare = lastSig?.substringBefore("_")
         val isOverlayCurrentlyOpen = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
-        val isSameOfferStillVisible = signature == lastSig && (now - (lastOfferTimestamps[appKey] ?: 0L)) < 35_000L
-        val isSameFareRecent = isOverlayCurrentlyOpen && lastFare == fareFormatted && (now - (lastOfferTimestamps[appKey] ?: 0L)) < 4_000L
-        val isBounceRecent = (now - lastShownSame) < (if (isOverlayCurrentlyOpen) sameOfferCooldownMs else 1_200L)
+        val isSameOfferStillVisible = signature == lastSig && (now - (lastOfferTimestamps[appKey] ?: 0L)) < 18_000L
+        val isBounceRecent = (now - lastShownSame) < (if (isOverlayCurrentlyOpen) sameOfferCooldownMs else 800L)
         val nowMono = SystemClock.elapsedRealtime()
-        if (isSameOfferStillVisible || isSameFareRecent || isBounceRecent || recentlyDismissedSame) {
+        if (isSameOfferStillVisible || isBounceRecent || recentlyDismissedSame) {
             activeOfferLastSeenMs[appKey] = nowMono
             missedOfferScanCount[appKey] = 0
             foundOfferPackages.add(appKey)
@@ -722,9 +724,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
         pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
 
-        // 2) Leitura em voz alta (apenas 1 vez por corrida enquanto o mesmo cartão estiver na tela)
+        // 2) Leitura em voz alta (sempre que surgir uma corrida nova neste aplicativo)
         val alreadySpokenSame = lastSpokenSignatureByPkg[appKey] == signature &&
-            (now - (lastSpokenSignatureAtMs[appKey] ?: 0L)) < 45_000L
+            (now - (lastSpokenSignatureAtMs[appKey] ?: 0L)) < 18_000L
         if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized && !alreadySpokenSame) {
             lastSpokenSignatureByPkg[appKey] = signature
             lastSpokenSignatureAtMs[appKey] = now
@@ -798,22 +800,34 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         calc: RideCalculation,
         settings: DriverSettings
     ) {
-        if (!settings.autoAcceptEnabled) return
+        val scheduleEnabled = settings.autoAcceptScheduleEnabled
+        val inScheduleWindow = scheduleEnabled && RideStorage.isWithinAutoAcceptSchedule(settings)
+        val autoAcceptActiveNow = if (scheduleEnabled) inScheduleWindow else settings.autoAcceptEnabled
+        if (!autoAcceptActiveNow) {
+            if (scheduleEnabled) {
+                lastScanStatus = "Aceite por horário aguardando (${RideStorage.formatAutoAcceptScheduleWindow(settings)})"
+            }
+            return
+        }
         if (!isAppAllowedForAutoAccept(pkg, settings)) return
 
         val now = System.currentTimeMillis()
         if ((now - lastAutoAcceptMs) < 3_000L) return
 
-        // Precisa ser corrida excelente (verde) e superar todas as metas configuradas
-        if (calc.verdict != RideVerdict.GREEN) return
-        if (calc.grossPerKm < settings.autoAcceptMinPerKm) return
-        if (calc.grossPerHour < settings.autoAcceptMinPerHour) return
-        if (offer.fareBRL < settings.autoAcceptMinFare) return
+        val regionOnlyReturnHome = scheduleEnabled && inScheduleWindow && settings.autoAcceptScheduleRegionOnly
+        if (!regionOnlyReturnHome) {
+            // Precisa ser corrida excelente (verde) e superar todas as metas configuradas
+            if (calc.verdict != RideVerdict.GREEN) return
+            if (calc.grossPerKm < settings.autoAcceptMinPerKm) return
+            if (calc.grossPerHour < settings.autoAcceptMinPerHour) return
+            if (offer.fareBRL < settings.autoAcceptMinFare) return
 
-        val parsedRating = offer.passengerRating.replace(",", ".").toDoubleOrNull()
-        if (parsedRating != null && parsedRating < settings.autoAcceptMinRating) return
+            val parsedRating = offer.passengerRating.replace(",", ".").toDoubleOrNull()
+            if (parsedRating != null && parsedRating < settings.autoAcceptMinRating) return
+        }
 
-        if (settings.autoAcceptRequireRegion && settings.preferredHexKeys.none { !RideStorage.isSpHexExclusion(it) }) {
+        val effectiveRequireRegion = settings.autoAcceptRequireRegion || regionOnlyReturnHome
+        if (effectiveRequireRegion && settings.preferredHexKeys.none { !RideStorage.isSpHexExclusion(it) }) {
             lastScanStatus = "Aceite auto pausado: marque regiões preferidas no mapa"
             return
         }
@@ -821,11 +835,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val offerId = offer.id
         val preferredKeysSnapshot = HashSet(settings.preferredHexKeys)
         val regionMode = settings.autoAcceptRegionMode
-        val requireRegion = settings.autoAcceptRequireRegion
+        val schedulePrefix = if (inScheduleWindow) "Horário (${RideStorage.formatAutoAcceptScheduleWindow(settings)}) · " else ""
 
         ioExecutor.execute {
-            val (regionOk, reasonLabel) = if (!requireRegion) {
-                true to "Sem restrição de região"
+            val (regionOk, reasonLabel) = if (!effectiveRequireRegion) {
+                true to "${schedulePrefix}Sem restrição de região"
             } else {
                 val needOrigin = regionMode in setOf("origin", "either", "both")
                 val needDest = regionMode in setOf("dest", "either", "both")
@@ -845,13 +859,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 val destInHex = destPt != null && RideStorage.isLatLngInPreferredHex(destPt.first, destPt.second, preferredKeysSnapshot)
 
                 when (regionMode) {
-                    "dest" -> destInHex to "Indo para sua região"
-                    "origin" -> originInHex to "Embarque na região"
-                    "both" -> (originInHex && destInHex) to "Embarque e destino na região"
+                    "dest" -> destInHex to "${schedulePrefix}Indo para sua região"
+                    "origin" -> originInHex to "${schedulePrefix}Embarque na região"
+                    "both" -> (originInHex && destInHex) to "${schedulePrefix}Embarque e destino na região"
                     else -> {
                         val inside = driverInHex || originInHex
                         val headingIn = destInHex
-                        (inside || headingIn) to if (inside) "Dentro da região" else "Indo para sua região"
+                        (inside || headingIn) to (if (inside) "${schedulePrefix}Dentro da região" else "${schedulePrefix}Indo para sua região")
                     }
                 }
             }
@@ -1178,11 +1192,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             missedOfferScanCount[appKey] = missed
             // A corrida sumiu da tela (expirou, foi pega por outro ou voltou ao mapa)
             if (isOverlayOpen) {
-                if (sinceShown >= 500L && sinceLastSeen >= 350L && missed >= 2) {
+                if (sinceShown >= 350L && sinceLastSeen >= 250L && missed >= 2) {
                     dismissOverlayTracking(appKey)
                     clearOfferState(appKey)
                 }
-            } else if (sinceLastSeen >= 900L && missed >= 2) {
+            } else if (sinceLastSeen >= 280L && missed >= 2) {
                 clearOverlayTracking(appKey)
                 clearOfferState(appKey)
             }
@@ -1430,11 +1444,33 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun eventLooksLikeOfferCue(event: AccessibilityEvent): Boolean {
+        val desc = event.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        if (desc.contains("r$") || desc.contains("aceitar") || desc.contains("escolher") || desc.contains("tenho interesse")) {
+            return true
+        }
+        val texts = event.text ?: return false
+        for (item in texts) {
+            val s = item?.toString()?.lowercase(Locale.ROOT) ?: continue
+            if (s.contains("r$") ||
+                s.contains("aceitar") ||
+                s.contains("escolher") ||
+                s.contains("tenho interesse") ||
+                s.contains("corresponder") ||
+                s.contains("solicitaç") ||
+                s.contains("pedido de viagem")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     private fun scheduleBurstFollowUp() {
         handler.removeCallbacks(burstScanFast)
         handler.removeCallbacks(burstScanFollow)
-        handler.postDelayed(burstScanFast, 180L)
-        handler.postDelayed(burstScanFollow, 480L)
+        handler.postDelayed(burstScanFast, 120L)
+        handler.postDelayed(burstScanFollow, 320L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -1466,6 +1502,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val hasOfferCue = !isWindowChange && eventLooksLikeOfferCue(event)
         val settings = getSettingsFast(forceRefresh = isWindowChange)
         val appKey = appSlotKey(eventPkg)
         if (!isPackageEnabledForReading(eventPkg, settings)) {
@@ -1478,15 +1515,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         val nowMono = SystemClock.elapsedRealtime()
         val isOverlayOpenForEvent = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
-        val minIntervalMs = if (isOverlayOpenForEvent) 320L else 100L
-        if (!isWindowChange) {
+        val minIntervalMs = when {
+            isWindowChange || hasOfferCue -> 0L
+            isOverlayOpenForEvent -> 160L
+            else -> 50L
+        }
+        if (minIntervalMs > 0L) {
             val lastPkgScan = lastScanByPackageMs[appKey] ?: 0L
             if ((nowMono - lastPkgScan) < minIntervalMs) return
         }
         lastScanByPackageMs[appKey] = nowMono
 
-        scheduleBackgroundScan(priorityPkg = eventPkg, force = isWindowChange)
-        if (isWindowChange) {
+        scheduleBackgroundScan(priorityPkg = eventPkg, force = isWindowChange || hasOfferCue)
+        if (isWindowChange || hasOfferCue) {
             scheduleBurstFollowUp()
         }
     }

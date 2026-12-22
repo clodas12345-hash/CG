@@ -17,8 +17,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     private var isReady = false
     @Volatile
     private var initFailed = false
-    @Volatile
-    private var pendingText: String? = null
+    private val pendingQueue = ArrayDeque<String>()
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
@@ -33,12 +32,16 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
-            tts?.setSpeechRate(1.08f)
+            tts?.setSpeechRate(1.24f)
             isReady = true
             initFailed = false
-            pendingText?.let { text ->
-                pendingText = null
-                speakRaw(text)
+            val queued = synchronized(pendingQueue) {
+                val list = pendingQueue.toList()
+                pendingQueue.clear()
+                list
+            }
+            for ((idx, text) in queued.withIndex()) {
+                speakRaw(text, if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD)
             }
         } else {
             isReady = false
@@ -53,17 +56,18 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
 
     fun speakRideVerdict(fareBRL: Double, verdict: RideVerdict, appName: String = "") {
         val valueSpeech = formatFareForSpeech(fareBRL)
-        val prefix = if (appName.isNotBlank()) "$appName: " else ""
+        val prefix = if (appName.isNotBlank()) "$appName, " else ""
         val message = when (verdict) {
-            RideVerdict.GREEN -> "${prefix}Aceitar corrida no valor de $valueSpeech"
-            RideVerdict.YELLOW -> "${prefix}Analisar corrida no valor de $valueSpeech"
-            RideVerdict.RED -> "${prefix}Recusar corrida no valor de $valueSpeech"
+            RideVerdict.GREEN -> "${prefix}Aceitar, $valueSpeech"
+            RideVerdict.YELLOW -> "${prefix}Analisar, $valueSpeech"
+            RideVerdict.RED -> "${prefix}Recusar, $valueSpeech"
         }
         val now = System.currentTimeMillis()
-        if (message == lastSpokenMessage && (now - lastSpokenTimeMs) < 12_000L) {
+        if (message == lastSpokenMessage && (now - lastSpokenTimeMs) < 1_200L) {
             return
         }
-        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 4_500L) {
+        // Se outro app tocou nos últimos 2,2s, adiciona na fila curta; caso contrário interrompe fala antiga e lê na hora
+        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 2_200L) {
             TextToSpeech.QUEUE_ADD
         } else {
             TextToSpeech.QUEUE_FLUSH
@@ -75,11 +79,14 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
 
     private fun speakRaw(message: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { speakRaw(message, queueMode) }
+            mainHandler.postAtFrontOfQueue { speakRaw(message, queueMode) }
             return
         }
         if (!isReady || tts == null) {
-            pendingText = message
+            synchronized(pendingQueue) {
+                if (pendingQueue.size >= 3) pendingQueue.removeFirst()
+                pendingQueue.addLast(message)
+            }
             if (initFailed || tts == null) {
                 initFailed = false
                 try {
@@ -105,17 +112,18 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         val reais = totalCents / 100
         val centavos = totalCents % 100
         val reaisLabel = if (reais == 1) "1 real" else "$reais reais"
-        return if (centavos == 0) {
-            reaisLabel
-        } else {
-            val centLabel = if (centavos == 1) "1 centavo" else "$centavos centavos"
-            "$reaisLabel e $centLabel"
+        return when {
+            centavos == 0 -> reaisLabel
+            centavos < 10 -> "$reaisLabel e ${if (centavos == 1) "1 centavo" else "$centavos centavos"}"
+            else -> "$reaisLabel e $centavos"
         }
     }
 
     fun shutdown() {
         val task = Runnable {
-            pendingText = null
+            synchronized(pendingQueue) {
+                pendingQueue.clear()
+            }
             isReady = false
             try {
                 tts?.stop()

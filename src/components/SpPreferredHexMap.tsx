@@ -4,16 +4,20 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Crosshair,
   Hexagon,
   MapPin,
   Maximize2,
   Minimize2,
+  Pencil,
   Search,
   ShieldCheck,
   Trash2,
+  Undo2,
   ZoomIn,
 } from 'lucide-react';
+import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AutoAcceptConfig, AutoAcceptRegionMode, HexGridMode, HexTierId } from '../types/ride';
 import {
@@ -21,6 +25,7 @@ import {
   applySpRegionPresetsBatch,
   axialToLatLng,
   buildHexVertices,
+  fillPolygonPreferredHexKeys,
   getTierDef,
   healAndJoinPreferredHexKeys,
   HEX_TIERS_FINE_TO_COARSE,
@@ -79,6 +84,366 @@ function isHexNearBounds(
   );
 }
 
+function parseHHMMToMinutes(hhmm: string, fallbackMin: number): number {
+  const parts = hhmm.split(':');
+  if (parts.length !== 2) return fallbackMin;
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return fallbackMin;
+  }
+  return h * 60 + m;
+}
+
+function isWithinAutoAcceptSchedule(
+  startHHMM: string,
+  endHHMM: string,
+  now = new Date()
+): boolean {
+  const startMin = parseHHMMToMinutes(startHHMM, 18 * 60);
+  const endMin = parseHHMMToMinutes(endHHMM, 22 * 60);
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  if (startMin <= endMin) {
+    return nowMin >= startMin && nowMin <= endMin;
+  }
+  return nowMin >= startMin || nowMin <= endMin;
+}
+
+interface DrawPt {
+  x: number;
+  y: number;
+  lat: number;
+  lng: number;
+}
+
+interface SegInter {
+  x: number;
+  y: number;
+  lat: number;
+  lng: number;
+  tA: number;
+  tB: number;
+}
+
+interface JunctionStop {
+  pos: number;
+  nodeId: number;
+  pt: DrawPt;
+}
+
+interface PolyEdge {
+  id: number;
+  u: number;
+  v: number;
+  pts: DrawPt[];
+}
+
+function segmentIntersect(a1: DrawPt, a2: DrawPt, b1: DrawPt, b2: DrawPt): SegInter | null {
+  const dax = a2.x - a1.x;
+  const day = a2.y - a1.y;
+  const dbx = b2.x - b1.x;
+  const dby = b2.y - b1.y;
+  const den = dax * dby - day * dbx;
+  if (Math.abs(den) < 1e-4) return null;
+  const dx = b1.x - a1.x;
+  const dy = b1.y - a1.y;
+  const tA = (dx * dby - dy * dbx) / den;
+  const tB = (dx * day - dy * dax) / den;
+  if (tA >= 0 && tA <= 1 && tB >= 0 && tB <= 1) {
+    return {
+      x: a1.x + dax * tA,
+      y: a1.y + day * tA,
+      lat: a1.lat + (a2.lat - a1.lat) * tA,
+      lng: a1.lng + (a2.lng - a1.lng) * tA,
+      tA,
+      tB,
+    };
+  }
+  return null;
+}
+
+function projectPointOnSeg(p: DrawPt, a: DrawPt, b: DrawPt): { t: number; proj: DrawPt } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  const rawT = lenSq < 1e-4 ? 0 : ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+  const t = Math.max(0, Math.min(1, rawT));
+  return {
+    t,
+    proj: {
+      x: a.x + dx * t,
+      y: a.y + dy * t,
+      lat: a.lat + (b.lat - a.lat) * t,
+      lng: a.lng + (b.lng - a.lng) * t,
+    },
+  };
+}
+
+function polygonAreaPx(pts: DrawPt[]): number {
+  if (pts.length < 3) return 0;
+  let sum = 0;
+  let j = pts.length - 1;
+  for (let i = 0; i < pts.length; i++) {
+    sum += (pts[j].x + pts[i].x) * (pts[j].y - pts[i].y);
+    j = i;
+  }
+  return Math.abs(sum) * 0.5;
+}
+
+function detectClosedPolygonLatLng(
+  rawStrokes: Array<Array<[number, number]>>,
+  map: L.Map,
+  allowWideSnap: boolean
+): Array<[number, number]> | null {
+  if (rawStrokes.length === 0) return null;
+  const minAreaPx = 220;
+  const strokes: DrawPt[][] = [];
+
+  for (const rs of rawStrokes) {
+    const pts: DrawPt[] = [];
+    for (const [lat, lng] of rs) {
+      const p = map.latLngToContainerPoint([lat, lng]);
+      if (
+        pts.length === 0 ||
+        Math.hypot(p.x - pts[pts.length - 1].x, p.y - pts[pts.length - 1].y) >= 2.5
+      ) {
+        pts.push({ x: p.x, y: p.y, lat, lng });
+      }
+    }
+    if (pts.length >= 2) strokes.push(pts);
+  }
+  if (strokes.length === 0) return null;
+
+  // 1) Fechamento em um único traço (auto-interseção ou encontro início↔fim)
+  for (let sIdx = strokes.length - 1; sIdx >= 0; sIdx--) {
+    const pts = strokes[sIdx];
+    if (pts.length < 4) continue;
+    for (let i = 0; i < pts.length - 3; i++) {
+      for (let j = i + 2; j < pts.length - 1; j++) {
+        const inter = segmentIntersect(pts[i], pts[i + 1], pts[j], pts[j + 1]);
+        if (!inter) continue;
+        const loop: DrawPt[] = [
+          { x: inter.x, y: inter.y, lat: inter.lat, lng: inter.lng },
+        ];
+        for (let k = i + 1; k <= j; k++) loop.push(pts[k]);
+        if (loop.length >= 4 && polygonAreaPx(loop) >= minAreaPx) {
+          return loop.map((pt) => [pt.lat, pt.lng]);
+        }
+      }
+    }
+    let totalLen = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      totalLen += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    }
+    const snapCloseDist = allowWideSnap ? 34 : 20;
+    if (pts.length >= 5 && totalLen >= 56) {
+      const endDist = Math.hypot(
+        pts[pts.length - 1].x - pts[0].x,
+        pts[pts.length - 1].y - pts[0].y
+      );
+      if (endDist <= snapCloseDist && polygonAreaPx(pts) >= minAreaPx) {
+        return pts.map((pt) => [pt.lat, pt.lng]);
+      }
+    }
+  }
+
+  // 2) Encontro entre múltiplos traços (cruzamentos e/ou junções de pontas formando polígono)
+  if (strokes.length < 2) return null;
+  const stopsPerStroke: JunctionStop[][] = strokes.map(() => []);
+  let nextNodeId = 0;
+
+  const findNearbyStopNode = (
+    sIdx: number,
+    x: number,
+    y: number,
+    maxDist: number
+  ): number | null => {
+    for (const st of stopsPerStroke[sIdx]) {
+      if (Math.hypot(st.pt.x - x, st.pt.y - y) <= maxDist) return st.nodeId;
+    }
+    return null;
+  };
+
+  // A) Cruzamentos geométricos entre traços
+  const clusterDist = 14;
+  for (let a = 0; a < strokes.length - 1; a++) {
+    const pa = strokes[a];
+    for (let b = a + 1; b < strokes.length; b++) {
+      const pb = strokes[b];
+      for (let i = 0; i < pa.length - 1; i++) {
+        for (let j = 0; j < pb.length - 1; j++) {
+          const inter = segmentIntersect(pa[i], pa[i + 1], pb[j], pb[j + 1]);
+          if (!inter) continue;
+          const existing =
+            findNearbyStopNode(a, inter.x, inter.y, clusterDist) ??
+            findNearbyStopNode(b, inter.x, inter.y, clusterDist);
+          const nid = existing ?? nextNodeId++;
+          const hitPt: DrawPt = {
+            x: inter.x,
+            y: inter.y,
+            lat: inter.lat,
+            lng: inter.lng,
+          };
+          stopsPerStroke[a].push({ pos: i + inter.tA, nodeId: nid, pt: hitPt });
+          stopsPerStroke[b].push({ pos: j + inter.tB, nodeId: nid, pt: hitPt });
+        }
+      }
+    }
+  }
+
+  // B) Encaixe de pontas (endpoint ↔ endpoint ou endpoint ↔ segmento de outro traço)
+  const snapEndDist = allowWideSnap ? 32 : 20;
+  const snapSegDist = allowWideSnap ? 26 : 16;
+  for (let s = 0; s < strokes.length; s++) {
+    const ps = strokes[s];
+    const ends: Array<{ endPos: number; endPt: DrawPt }> = [
+      { endPos: 0, endPt: ps[0] },
+      { endPos: ps.length - 1, endPt: ps[ps.length - 1] },
+    ];
+    for (const { endPos, endPt } of ends) {
+      let bestOther = -1;
+      let bestPos = 0;
+      let bestDist = Number.POSITIVE_INFINITY;
+      let bestSnapPt = endPt;
+
+      for (let o = 0; o < strokes.length; o++) {
+        if (o === s) continue;
+        const po = strokes[o];
+        const dStart = Math.hypot(endPt.x - po[0].x, endPt.y - po[0].y);
+        if (dStart <= snapEndDist && dStart < bestDist) {
+          bestDist = dStart;
+          bestOther = o;
+          bestPos = 0;
+          bestSnapPt = po[0];
+        }
+        const poLast = po[po.length - 1];
+        const dEnd = Math.hypot(endPt.x - poLast.x, endPt.y - poLast.y);
+        if (dEnd <= snapEndDist && dEnd < bestDist) {
+          bestDist = dEnd;
+          bestOther = o;
+          bestPos = po.length - 1;
+          bestSnapPt = poLast;
+        }
+        for (let k = 0; k < po.length - 1; k++) {
+          const { t, proj } = projectPointOnSeg(endPt, po[k], po[k + 1]);
+          const dSeg = Math.hypot(endPt.x - proj.x, endPt.y - proj.y);
+          if (dSeg <= snapSegDist && dSeg < bestDist) {
+            bestDist = dSeg;
+            bestOther = o;
+            bestPos = k + t;
+            bestSnapPt = proj;
+          }
+        }
+      }
+
+      if (bestOther >= 0) {
+        const existingNode =
+          findNearbyStopNode(s, endPt.x, endPt.y, 16) ??
+          findNearbyStopNode(bestOther, bestSnapPt.x, bestSnapPt.y, 16);
+        const nid = existingNode ?? nextNodeId++;
+        stopsPerStroke[s].push({ pos: endPos, nodeId: nid, pt: bestSnapPt });
+        stopsPerStroke[bestOther].push({ pos: bestPos, nodeId: nid, pt: bestSnapPt });
+      }
+    }
+  }
+
+  // C) Arestas entre paradas e busca de menor ciclo simples
+  const edges: PolyEdge[] = [];
+  let nextEdgeId = 0;
+  for (let s = 0; s < strokes.length; s++) {
+    const stops = [...stopsPerStroke[s]].sort((a, b) => a.pos - b.pos);
+    if (stops.length < 2) continue;
+    const ps = strokes[s];
+    for (let k = 0; k < stops.length - 1; k++) {
+      const a = stops[k];
+      const b = stops[k + 1];
+      if (b.pos - a.pos < 0.05) continue;
+      const segPts: DrawPt[] = [a.pt];
+      const firstIdx = Math.floor(a.pos) + 1;
+      const lastIdx = Math.ceil(b.pos) - 1;
+      for (let idx = firstIdx; idx <= lastIdx; idx++) {
+        if (idx >= 0 && idx < ps.length) segPts.push(ps[idx]);
+      }
+      segPts.push(b.pt);
+
+      if (a.nodeId === b.nodeId) {
+        if (segPts.length >= 4 && polygonAreaPx(segPts) >= minAreaPx) {
+          return segPts.map((pt) => [pt.lat, pt.lng]);
+        }
+        continue;
+      }
+      edges.push({ id: nextEdgeId++, u: a.nodeId, v: b.nodeId, pts: segPts });
+    }
+  }
+
+  if (edges.length < 2) return null;
+  const adj = new Map<number, PolyEdge[]>();
+  for (const e of edges) {
+    const listU = adj.get(e.u) ?? [];
+    listU.push(e);
+    adj.set(e.u, listU);
+    const listV = adj.get(e.v) ?? [];
+    listV.push(e);
+    adj.set(e.v, listV);
+  }
+
+  for (let eIdx = edges.length - 1; eIdx >= 0; eIdx--) {
+    const startEdge = edges[eIdx];
+    const queue: number[] = [startEdge.v];
+    const parentNode = new Map<number, number>();
+    const parentEdge = new Map<number, PolyEdge>();
+    const visited = new Set<number>([startEdge.v]);
+    let head = 0;
+    let reachedU = false;
+
+    while (head < queue.length && !reachedU) {
+      const cur = queue[head++];
+      for (const nbEdge of adj.get(cur) ?? []) {
+        if (nbEdge.id === startEdge.id) continue;
+        const nextNode = nbEdge.u === cur ? nbEdge.v : nbEdge.u;
+        if (!visited.has(nextNode)) {
+          visited.add(nextNode);
+          parentNode.set(nextNode, cur);
+          parentEdge.set(nextNode, nbEdge);
+          if (nextNode === startEdge.u) {
+            reachedU = true;
+            break;
+          }
+          queue.push(nextNode);
+        }
+      }
+    }
+
+    if (reachedU) {
+      const chainNodes: number[] = [];
+      const chainEdges: PolyEdge[] = [];
+      let walk = startEdge.u;
+      while (walk !== startEdge.v) {
+        const pEdge = parentEdge.get(walk);
+        const pNode = parentNode.get(walk);
+        if (!pEdge || pNode === undefined) break;
+        chainNodes.push(walk);
+        chainEdges.push(pEdge);
+        walk = pNode;
+      }
+      const polygon: DrawPt[] = [...startEdge.pts];
+      for (let i = chainEdges.length - 1; i >= 0; i--) {
+        const ce = chainEdges[i];
+        const targetNode = chainNodes[i];
+        const forward = ce.v === targetNode;
+        const directed = forward ? ce.pts : [...ce.pts].reverse();
+        for (let pIdx = 1; pIdx < directed.length; pIdx++) {
+          polygon.push(directed[pIdx]);
+        }
+      }
+      if (polygon.length >= 4 && polygonAreaPx(polygon) >= minAreaPx) {
+        return polygon.map((pt) => [pt.lat, pt.lng]);
+      }
+    }
+  }
+  return null;
+}
+
 export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -103,6 +468,31 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   const [isRegionsExpanded, setIsRegionsExpanded] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  const [pencilMode, setPencilMode] = useState(false);
+  const pencilModeRef = useRef(false);
+  pencilModeRef.current = pencilMode;
+
+  const [pendingStrokes, setPendingStrokes] = useState<Array<Array<[number, number]>>>([]);
+  const pendingStrokesRef = useRef<Array<Array<[number, number]>>>([]);
+  const [activeStroke, setActiveStroke] = useState<Array<[number, number]>>([]);
+  const activeStrokeRef = useRef<Array<[number, number]>>([]);
+  const [previewPolyLatLng, setPreviewPolyLatLng] = useState<Array<[number, number]> | null>(null);
+  const [undoStack, setUndoStack] = useState<string[][]>([]);
+  const isDrawingRef = useRef(false);
+  const lastDrawPxRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [, setMapViewTick] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const scheduleActiveNow = useMemo(() => {
+    if (!config.scheduleEnabled) return false;
+    return isWithinAutoAcceptSchedule(config.scheduleStart, config.scheduleEnd, new Date(nowTick));
+  }, [config.scheduleEnabled, config.scheduleStart, config.scheduleEnd, nowTick]);
 
   const activeTier = useMemo(
     () => resolveActiveTier(config.gridMode, currentZoom),
@@ -138,12 +528,43 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   );
   const activePresetCount = activePresets.length;
 
+  const pushUndoSnapshot = (snapshotKeys: string[]) => {
+    setUndoStack((prev) => [...prev.slice(-29), [...snapshotKeys]]);
+  };
+
+  const handleUndo = () => {
+    if (activeStrokeRef.current.length > 0) {
+      activeStrokeRef.current = [];
+      isDrawingRef.current = false;
+      setActiveStroke([]);
+      setPreviewPolyLatLng(null);
+      return;
+    }
+    if (pendingStrokesRef.current.length > 0) {
+      const nextPending = pendingStrokesRef.current.slice(0, -1);
+      pendingStrokesRef.current = nextPending;
+      setPendingStrokes(nextPending);
+      setPreviewPolyLatLng(null);
+      return;
+    }
+    if (undoStack.length > 0) {
+      const previous = undoStack[undoStack.length - 1];
+      setUndoStack((prev) => prev.slice(0, -1));
+      onChange({ ...configRef.current, preferredHexKeys: previous });
+    }
+  };
+
+  const canUndo =
+    activeStroke.length > 0 || pendingStrokes.length > 0 || undoStack.length > 0;
+
   const applyHexClick = (lat: number, lng: number) => {
+    if (pencilModeRef.current) return;
     const map = mapRef.current;
     const cur = configRef.current;
     const zoom = map ? map.getZoom() : 11;
     const tier = resolveActiveTier(cur.gridMode, zoom);
     const { q, r } = latLngToAxial(lat, lng, tier);
+    pushUndoSnapshot(cur.preferredHexKeys);
     const nextKeys = applyBrushToPreferredKeys(
       cur.preferredHexKeys,
       tier,
@@ -298,7 +719,8 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
     map.on('click', (e: L.LeafletMouseEvent) => {
       applyHexClick(e.latlng.lat, e.latlng.lng);
     });
-    map.on('moveend zoomend', () => {
+    map.on('move zoom moveend zoomend', () => {
+      setMapViewTick((t) => t + 1);
       renderOverlays();
     });
 
@@ -317,6 +739,18 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   }, []);
 
   useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (pencilMode) {
+      map.dragging.disable();
+      map.doubleClickZoom.disable();
+    } else {
+      map.dragging.enable();
+      map.doubleClickZoom.enable();
+    }
+  }, [pencilMode]);
+
+  useEffect(() => {
     renderOverlays();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.gridMode, config.preferredHexKeys]);
@@ -324,11 +758,104 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       mapRef.current?.invalidateSize();
+      setMapViewTick((t) => t + 1);
       renderOverlays();
     }, 90);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFullscreen]);
+
+  const handleDrawPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!pencilMode || !mapRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore capture error
+    }
+    const ll = mapRef.current.containerPointToLatLng([x, y]);
+    const initial: Array<[number, number]> = [[ll.lat, ll.lng]];
+    activeStrokeRef.current = initial;
+    setActiveStroke(initial);
+    isDrawingRef.current = true;
+    lastDrawPxRef.current = { x, y };
+    setPreviewPolyLatLng(null);
+  };
+
+  const handleDrawPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!pencilMode || !isDrawingRef.current || !mapRef.current) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    if (Math.hypot(x - lastDrawPxRef.current.x, y - lastDrawPxRef.current.y) < 5) {
+      return;
+    }
+    const ll = mapRef.current.containerPointToLatLng([x, y]);
+    const nextActive: Array<[number, number]> = [...activeStrokeRef.current, [ll.lat, ll.lng]];
+    activeStrokeRef.current = nextActive;
+    setActiveStroke(nextActive);
+    lastDrawPxRef.current = { x, y };
+
+    const all =
+      nextActive.length >= 2
+        ? [...pendingStrokesRef.current, nextActive]
+        : pendingStrokesRef.current;
+    setPreviewPolyLatLng(detectClosedPolygonLatLng(all, mapRef.current, false));
+  };
+
+  const handleDrawPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!isDrawingRef.current || !mapRef.current) return;
+    e.preventDefault();
+    isDrawingRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    const map = mapRef.current;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let finalActive = activeStrokeRef.current;
+    if (
+      finalActive.length === 0 ||
+      Math.hypot(x - lastDrawPxRef.current.x, y - lastDrawPxRef.current.y) >= 2
+    ) {
+      const ll = map.containerPointToLatLng([x, y]);
+      finalActive = [...finalActive, [ll.lat, ll.lng]];
+    }
+
+    const nextPending =
+      finalActive.length >= 2
+        ? [...pendingStrokesRef.current, finalActive]
+        : pendingStrokesRef.current;
+
+    activeStrokeRef.current = [];
+    setActiveStroke([]);
+
+    const closed = detectClosedPolygonLatLng(nextPending, map, true);
+    if (closed && closed.length >= 3) {
+      const cur = configRef.current;
+      const tier = resolveActiveTier(cur.gridMode, map.getZoom());
+      pushUndoSnapshot(cur.preferredHexKeys);
+      const nextKeys = fillPolygonPreferredHexKeys(cur.preferredHexKeys, tier, closed);
+      pendingStrokesRef.current = [];
+      setPendingStrokes([]);
+      setPreviewPolyLatLng(null);
+      onChange({ ...cur, preferredHexKeys: nextKeys });
+      setSavedNotice('Área desenhada salva automaticamente!');
+      window.setTimeout(() => setSavedNotice(null), 3000);
+    } else {
+      pendingStrokesRef.current = nextPending;
+      setPendingStrokes(nextPending);
+      setPreviewPolyLatLng(null);
+    }
+  };
 
   const handleSwitchMode = (mode: HexGridMode) => {
     onChange({ ...config, gridMode: mode });
@@ -630,23 +1157,106 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
           </div>
         </div>
 
-        {config.enabled && !config.apps.Uber && !config.apps['99'] && !config.apps.InDrive && (
-          <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>
-              Selecione ao menos um aplicativo (Uber, 99 ou InDrive) acima para o aceite automático funcionar.
-            </span>
+        {/* Aceite Automático por Horário (ex.: volta pra casa às 18h) */}
+        <div className="rounded-xl border border-emerald-500/35 bg-slate-50 dark:bg-slate-950/60 p-3.5 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.scheduleEnabled}
+                onChange={(e) =>
+                  onChange({ ...config, scheduleEnabled: e.target.checked })
+                }
+                className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+              />
+              <Clock className="w-4 h-4 text-emerald-500 shrink-0" />
+              <span>Aceite automático por horário (ex.: voltar pra casa às 18h)</span>
+            </label>
+            {config.scheduleEnabled && (
+              <span
+                className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-bold ${
+                  scheduleActiveNow
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {scheduleActiveNow
+                  ? `Ativo agora (${config.scheduleStart}–${config.scheduleEnd})`
+                  : `Aguardando (${config.scheduleStart}–${config.scheduleEnd})`}
+              </span>
+            )}
           </div>
-        )}
 
-        {config.enabled && config.requireRegion && summary.positive === 0 && (
-          <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>
-              Marque pelo menos 1 hexágono macro ou micro no mapa abaixo. Por segurança, o aceite automático não dispara sem nenhuma região selecionada.
-            </span>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                Horário de início
+              </span>
+              <input
+                type="time"
+                value={config.scheduleStart}
+                onChange={(e) =>
+                  onChange({
+                    ...config,
+                    scheduleStart: e.target.value || '18:00',
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-slate-900 dark:text-white"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                Horário de término
+              </span>
+              <input
+                type="time"
+                value={config.scheduleEnd}
+                onChange={(e) =>
+                  onChange({
+                    ...config,
+                    scheduleEnd: e.target.value || '22:00',
+                  })
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-slate-900 dark:text-white"
+              />
+            </label>
           </div>
-        )}
+
+          <label className="inline-flex items-center gap-2 text-[11.5px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.scheduleRegionOnly}
+              onChange={(e) =>
+                onChange({ ...config, scheduleRegionOnly: e.target.checked })
+              }
+              className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+            />
+            <span>No horário, aceitar qualquer valor indo p/ região cadastrada</span>
+          </label>
+        </div>
+
+        {(config.enabled || config.scheduleEnabled) &&
+          !config.apps.Uber &&
+          !config.apps['99'] &&
+          !config.apps.InDrive && (
+            <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                Selecione ao menos um aplicativo (Uber, 99 ou InDrive) acima para o aceite automático funcionar.
+              </span>
+            </div>
+          )}
+
+        {(config.enabled || config.scheduleEnabled) &&
+          (config.requireRegion || config.scheduleEnabled) &&
+          summary.positive === 0 && (
+            <div className="rounded-xl border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                Marque pelo menos 1 hexágono ou desenhe uma região com o Lápis no mapa abaixo. Por segurança, o aceite automático não dispara sem nenhuma região selecionada.
+              </span>
+            </div>
+          )}
       </section>
 
       {/* Interactive São Paulo Hexagonal Map Card */}
@@ -704,7 +1314,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
             ))}
         </div>
 
-        {/* Toolbar: Brush + Action + Counter */}
+        {/* Toolbar: Brush + Pencil + Undo + Action + Counter */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-slate-500 dark:text-slate-400 font-medium mr-1">
@@ -718,9 +1328,12 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
               <button
                 key={b.r}
                 type="button"
-                onClick={() => setBrushRadius(b.r)}
+                onClick={() => {
+                  setBrushRadius(b.r);
+                  setPencilMode(false);
+                }}
                 className={`px-2.5 py-1 rounded-lg border font-medium transition-colors ${
-                  brushRadius === b.r
+                  brushRadius === b.r && !pencilMode
                     ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
                 }`}
@@ -729,12 +1342,39 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
               </button>
             ))}
 
+            <button
+              type="button"
+              onClick={() => setPencilMode((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-bold transition-colors ${
+                pencilMode
+                  ? 'border-emerald-500 bg-emerald-600 text-white shadow-sm'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-emerald-500/15'
+              }`}
+              title="Desenhar região à mão livre no mapa"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Lápis
+            </button>
+
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={handleUndo}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed font-semibold transition-colors"
+              title="Desfazer último traço ou seleção anterior"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              Voltar
+            </button>
+
             <div className="inline-flex ml-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => {
                   setPaintMode('add');
+                  setPencilMode(false);
                   if (config.preferredHexKeys.length > 0) {
+                    pushUndoSnapshot(config.preferredHexKeys);
                     onChange({
                       ...config,
                       preferredHexKeys: healAndJoinPreferredHexKeys(config.preferredHexKeys),
@@ -751,7 +1391,10 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
               </button>
               <button
                 type="button"
-                onClick={() => setPaintMode('remove')}
+                onClick={() => {
+                  setPaintMode('remove');
+                  setPencilMode(false);
+                }}
                 className={`px-2 py-0.5 rounded font-medium ${
                   paintMode === 'remove'
                     ? 'bg-rose-600 text-white'
@@ -781,7 +1424,10 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
             {config.preferredHexKeys.length > 0 && (
               <button
                 type="button"
-                onClick={() => onChange({ ...config, preferredHexKeys: [] })}
+                onClick={() => {
+                  pushUndoSnapshot(config.preferredHexKeys);
+                  onChange({ ...config, preferredHexKeys: [] });
+                }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -790,6 +1436,19 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
             )}
           </div>
         </div>
+
+        {(pencilMode || pendingStrokes.length > 0) && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
+            <span>
+              ✏️ <strong>Modo Lápis:</strong> desenhe ao redor da área desejada. Quando as linhas se encontrarem, toda a área dentro é salva automaticamente.
+            </span>
+            {pendingStrokes.length > 0 && (
+              <span className="font-mono text-[11px] font-bold shrink-0">
+                {pendingStrokes.length} traço(s) aberto(s)
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Neighborhood Quick-Jump Strip */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -828,9 +1487,12 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                   <button
                     key={b.r}
                     type="button"
-                    onClick={() => setBrushRadius(b.r)}
+                    onClick={() => {
+                      setBrushRadius(b.r);
+                      setPencilMode(false);
+                    }}
                     className={`px-2.5 py-1 rounded-lg border font-medium ${
-                      brushRadius === b.r
+                      brushRadius === b.r && !pencilMode
                         ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
                         : 'border-slate-700 text-slate-300'
                     }`}
@@ -840,7 +1502,31 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                 ))}
                 <button
                   type="button"
-                  onClick={() => setPaintMode(paintMode === 'add' ? 'remove' : 'add')}
+                  onClick={() => setPencilMode((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-bold ${
+                    pencilMode
+                      ? 'border-emerald-400 bg-emerald-600 text-white'
+                      : 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Lápis
+                </button>
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={handleUndo}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800 disabled:opacity-40 font-semibold"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPencilMode(false);
+                    setPaintMode(paintMode === 'add' ? 'remove' : 'add');
+                  }}
                   className={`px-2.5 py-1 rounded-lg font-semibold ${
                     paintMode === 'add' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
                   }`}
@@ -866,9 +1552,89 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
           >
             <div ref={containerRef} className="w-full h-full z-0" />
 
+            {/* SVG Freehand Pencil Overlay */}
+            {(pencilMode || pendingStrokes.length > 0 || activeStroke.length > 0) && mapRef.current && (
+              <svg
+                onPointerDown={handleDrawPointerDown}
+                onPointerMove={handleDrawPointerMove}
+                onPointerUp={handleDrawPointerUp}
+                onPointerCancel={handleDrawPointerUp}
+                className={`absolute inset-0 w-full h-full z-[390] touch-none select-none ${
+                  pencilMode ? 'cursor-crosshair pointer-events-auto' : 'pointer-events-none'
+                }`}
+              >
+                {previewPolyLatLng && previewPolyLatLng.length >= 3 && (
+                  <polygon
+                    points={previewPolyLatLng
+                      .map(([lat, lng]) => {
+                        const pt = mapRef.current!.latLngToContainerPoint([lat, lng]);
+                        return `${pt.x},${pt.y}`;
+                      })
+                      .join(' ')}
+                    fill="rgba(16, 185, 129, 0.28)"
+                    stroke="none"
+                  />
+                )}
+                {[...pendingStrokes, ...(activeStroke.length > 0 ? [activeStroke] : [])].map(
+                  (stroke, sIdx) => {
+                    if (stroke.length === 0 || !mapRef.current) return null;
+                    const pts = stroke.map(([lat, lng]) =>
+                      mapRef.current!.latLngToContainerPoint([lat, lng])
+                    );
+                    const polyPoints = pts.map((p) => `${p.x},${p.y}`).join(' ');
+                    const first = pts[0];
+                    const last = pts[pts.length - 1];
+                    return (
+                      <g key={sIdx}>
+                        {pts.length >= 2 && (
+                          <>
+                            <polyline
+                              points={polyPoints}
+                              fill="none"
+                              stroke="rgba(52, 211, 153, 0.35)"
+                              strokeWidth={10}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <polyline
+                              points={polyPoints}
+                              fill="none"
+                              stroke="#059669"
+                              strokeWidth={4}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </>
+                        )}
+                        <circle
+                          cx={first.x}
+                          cy={first.y}
+                          r={5.5}
+                          fill="#10B981"
+                          stroke="#FFFFFF"
+                          strokeWidth={2}
+                        />
+                        {pts.length >= 2 && (
+                          <circle
+                            cx={last.x}
+                            cy={last.y}
+                            r={5.5}
+                            fill="#10B981"
+                            stroke="#FFFFFF"
+                            strokeWidth={2}
+                          />
+                        )}
+                      </g>
+                    );
+                  }
+                )}
+              </svg>
+            )}
+
             {/* Live Hex Scale Badge */}
             <div className="absolute top-3 left-14 z-[400] px-2.5 py-1.5 rounded-lg bg-slate-900/85 text-white text-[11px] font-mono shadow-md border border-slate-700 pointer-events-none">
               Hexágono atual: <strong className="text-emerald-400">{activeTierDef.label}</strong>
+              {pencilMode && <span className="ml-2 text-emerald-300">· ✏️ Lápis</span>}
             </div>
 
             {/* Expand / Collapse Fullscreen Button */}
@@ -967,7 +1733,8 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                 <button
                   type="button"
                   disabled={filteredRegions.length === 0}
-                  onClick={() =>
+                  onClick={() => {
+                    pushUndoSnapshot(config.preferredHexKeys);
                     onChange({
                       ...config,
                       preferredHexKeys: applySpRegionPresetsBatch(
@@ -975,8 +1742,8 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                         filteredRegions,
                         true
                       ),
-                    })
-                  }
+                    });
+                  }}
                   className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-semibold text-white"
                 >
                   Marcar visíveis
@@ -985,7 +1752,8 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                 <button
                   type="button"
                   disabled={filteredRegions.length === 0}
-                  onClick={() =>
+                  onClick={() => {
+                    pushUndoSnapshot(config.preferredHexKeys);
                     onChange({
                       ...config,
                       preferredHexKeys: applySpRegionPresetsBatch(
@@ -993,8 +1761,8 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                         filteredRegions,
                         false
                       ),
-                    })
-                  }
+                    });
+                  }}
                   className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40"
                 >
                   Desmarcar visíveis
@@ -1023,7 +1791,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                   Nenhuma região encontrada para "{regionQuery}".
                 </div>
               ) : (
-                <div className="max-h-72 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                <div className="max-h-[460px] overflow-y-auto overscroll-contain pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {filteredRegions.map((preset) => {
                     const selected = isSpRegionSelected(preset, config.preferredHexKeys);
                     return (
@@ -1039,7 +1807,8 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                           <input
                             type="checkbox"
                             checked={selected}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              pushUndoSnapshot(config.preferredHexKeys);
                               onChange({
                                 ...config,
                                 preferredHexKeys: toggleSpRegionPreset(
@@ -1047,8 +1816,8 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
                                   preset,
                                   e.target.checked
                                 ),
-                              })
-                            }
+                              });
+                            }}
                             className="w-4 h-4 rounded accent-emerald-600 shrink-0 cursor-pointer"
                           />
                           <span className="truncate font-medium">

@@ -476,10 +476,10 @@ object RideParser {
 
     private fun isTopEarningsOrNonOfferNode(
         node: AccessibilityNodeInfo,
+        rawText: String,
+        rawDesc: String,
         windowBounds: Rect?
     ): Boolean {
-        val rawText = node.text?.toString()?.let { normalizeSpaces(it) }.orEmpty()
-        val rawDesc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }.orEmpty()
         if (rawText.isEmpty() && rawDesc.isEmpty()) return false
         val combined = if (rawDesc.isEmpty()) rawText else if (rawText.isEmpty()) rawDesc else "$rawText $rawDesc"
         val combinedLower = combined.lowercase()
@@ -550,47 +550,63 @@ object RideParser {
         out: MutableList<String>,
         depth: Int = 0,
         windowBounds: Rect? = null,
-        maxNodes: Int = 900,
-        reverseTopLevel: Boolean = false
+        maxNodes: Int = 320,
+        reverseTopLevel: Boolean = false,
+        maxVisitedNodes: Int = 750,
+        visitedCounter: IntArray = intArrayOf(0)
     ) {
-        if (node == null || depth > 52 || out.size >= maxNodes) return
-        if (isTopEarningsOrNonOfferNode(node, windowBounds)) return
+        if (node == null || depth > 48 || out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) return
+        visitedCounter[0]++
+
+        val rawTextSeq = try { node.text } catch (_: Throwable) { null }
+        val rawDescSeq = try { node.contentDescription } catch (_: Throwable) { null }
+        val rawText = rawTextSeq?.toString()?.let { normalizeSpaces(it) }.orEmpty()
+        val rawDesc = rawDescSeq?.toString()?.let { normalizeSpaces(it) }.orEmpty()
+
+        if (isTopEarningsOrNonOfferNode(node, rawText, rawDesc, windowBounds)) return
+
         val seenOnNode = HashSet<String>(4)
-        appendNormalizedLines(node.text, seenOnNode, out)
-        appendNormalizedLines(node.contentDescription, seenOnNode, out)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                appendNormalizedLines(node.paneTitle, seenOnNode, out)
-            } catch (_: Throwable) {
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                appendNormalizedLines(node.stateDescription, seenOnNode, out)
-            } catch (_: Throwable) {
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                appendNormalizedLines(node.hintText, seenOnNode, out)
-            } catch (_: Throwable) {
-            }
-        }
+        if (rawText.isNotEmpty()) appendNormalizedLines(rawText, seenOnNode, out)
+        if (rawDesc.isNotEmpty()) appendNormalizedLines(rawDesc, seenOnNode, out)
+
         val count = try { node.childCount } catch (_: Exception) { 0 }
+        if (rawText.isEmpty() && rawDesc.isEmpty()) {
+            if (depth <= 6 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    appendNormalizedLines(node.paneTitle, seenOnNode, out)
+                } catch (_: Throwable) {
+                }
+            }
+            if (count == 0) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    try {
+                        appendNormalizedLines(node.stateDescription, seenOnNode, out)
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        appendNormalizedLines(node.hintText, seenOnNode, out)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+
         // Quando varrendo com reverseTopLevel=true, atravessa wrappers de filho único (DecorView/FrameLayout)
         // até o primeiro container multi-filho e então visita de trás para frente (bottom sheets/cartões acima do mapa).
         if (reverseTopLevel && count > 1) {
             for (i in count - 1 downTo 0) {
-                if (out.size >= maxNodes) break
+                if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) break
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-                collectNodes(child, out, depth + 1, windowBounds, maxNodes, false)
+                collectNodes(child, out, depth + 1, windowBounds, maxNodes, false, maxVisitedNodes, visitedCounter)
             }
         } else {
             val propagateReverse = reverseTopLevel && count == 1 && depth < 8
             for (i in 0 until count) {
-                if (out.size >= maxNodes) break
+                if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) break
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-                collectNodes(child, out, depth + 1, windowBounds, maxNodes, propagateReverse)
+                collectNodes(child, out, depth + 1, windowBounds, maxNodes, propagateReverse, maxVisitedNodes, visitedCounter)
             }
         }
     }
@@ -598,19 +614,23 @@ object RideParser {
     private fun findOfferButtonNodes(
         node: AccessibilityNodeInfo?,
         out: MutableList<AccessibilityNodeInfo>,
-        depth: Int = 0
+        depth: Int = 0,
+        maxVisitedNodes: Int = 450,
+        visitedCounter: IntArray = intArrayOf(0)
     ) {
-        if (node == null || depth > 52 || out.size >= 10) return
-        val txt = node.text?.toString()?.let { normalizeSpaces(it) }
-        val desc = node.contentDescription?.toString()?.let { normalizeSpaces(it) }
+        if (node == null || depth > 46 || out.size >= 8 || visitedCounter[0] >= maxVisitedNodes) return
+        visitedCounter[0]++
+        val txt = try { node.text?.toString()?.let { normalizeSpaces(it) } } catch (_: Throwable) { null }
+        val desc = try { node.contentDescription?.toString()?.let { normalizeSpaces(it) } } catch (_: Throwable) { null }
         if (isOfferButtonText(txt) || isOfferButtonText(desc)) {
             out.add(node)
         }
         val count = try { node.childCount } catch (_: Exception) { 0 }
         // Percorre de trás para frente: bottom sheets / Radar / cards flutuantes ficam no fim da árvore (acima do mapa)
         for (i in count - 1 downTo 0) {
+            if (out.size >= 8 || visitedCounter[0] >= maxVisitedNodes) break
             val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-            findOfferButtonNodes(child, out, depth + 1)
+            findOfferButtonNodes(child, out, depth + 1, maxVisitedNodes, visitedCounter)
         }
     }
 
@@ -767,95 +787,19 @@ object RideParser {
         val isUber = packageName == DriverSettings.PACKAGE_UBER || pkgLower.contains("ubercab")
         val is99 = DriverSettings.is99Package(packageName) || pkgLower.contains("99")
         val isInDrive = packageName == DriverSettings.PACKAGE_INDRIVE || pkgLower.contains("indriver")
-        // Todos os cartões completos (Uber, 99 e InDrive) têm 2 trechos (embarque + destino);
-        // se algum cartão raro só exibir 1 trecho + R$/km, singlePairFallback ainda captura ao subir.
         val minPreferredPairs = 2
 
-        // No inDrive, os selos de tempo/km ("3 min"/"1,3 km" e "23 min"/"9,7 km") ficam no mapa acima do cartão
-        if (isInDrive) {
-            val allLines = ArrayList<String>(120)
-            collectNodes(root, allLines, windowBounds = resolvedWindowBounds, reverseTopLevel = true)
-            if (allLines.isNotEmpty()) {
-                val joined = allLines.joinToString(" ").lowercase()
-                val hasInDriveOffer = allLines.any { isOfferButtonText(it) } ||
+        fun evaluateWindowLines(lines: List<String>, allowSinglePair: Boolean): List<String>? {
+            if (lines.isEmpty()) return null
+            val joined = lines.joinToString(" ").lowercase()
+            val hasOfferBtnInAll = lines.any { isOfferButtonText(it) }
+            val hasInDriveOffer = isInDrive && (
+                hasOfferBtnInAll ||
                     joined.contains("pedido de viagem") ||
                     joined.contains("ofereça sua tarifa") ||
                     joined.contains("ofereca sua tarifa") ||
                     joined.contains("aceitar por r$")
-                val fares = extractMainFareOccurrences(allLines)
-                val pairs = extractTimeDistancePairs(allLines)
-                val hasRatePerKm = joined.contains("/km")
-                if (hasInDriveOffer && fares.isNotEmpty() && (pairs.isNotEmpty() || hasRatePerKm)) {
-                    return allLines
-                }
-            }
-        }
-
-        val buttonNodes = mutableListOf<AccessibilityNodeInfo>()
-        findOfferButtonNodes(root, buttonNodes)
-        if (is99 && buttonNodes.size > 1) {
-            buttonNodes.sortBy { node ->
-                val r = Rect()
-                try {
-                    node.getBoundsInScreen(r)
-                } catch (_: Exception) {
-                }
-                if (r.height() > 0 && r.bottom > 0) r.top else Int.MAX_VALUE
-            }
-        }
-
-        var singlePairFallback: List<String>? = null
-        for (btn in buttonNodes) {
-            var current: AccessibilityNodeInfo? = btn
-            var levels = 0
-            var lastScannedBounds: Rect? = null
-            var lastScannedChildren = -1
-            while (current != null && levels < 22) {
-                val curChildren = try { current.childCount } catch (_: Exception) { 0 }
-                val isSingleChildWrapper = levels > 0 && curChildren == 1
-                if (!isSingleChildWrapper) {
-                    val curRect = Rect()
-                    try {
-                        current.getBoundsInScreen(curRect)
-                    } catch (_: Exception) {
-                    }
-                    // Pula sub-botões ou linhas finas (< 140px de altura) para não varrer subárvores inúteis
-                    val tooSmallForCard = curRect.height() in 1..140
-                    val sameWrapperAsPrev = lastScannedBounds != null &&
-                        curRect.height() > 0 &&
-                        curRect == lastScannedBounds &&
-                        curChildren == lastScannedChildren
-                    if (!tooSmallForCard && !sameWrapperAsPrev) {
-                        if (curRect.height() > 0) {
-                            lastScannedBounds = Rect(curRect)
-                            lastScannedChildren = curChildren
-                        }
-                        val candidateLines = ArrayList<String>(64)
-                        collectNodes(current, candidateLines, windowBounds = resolvedWindowBounds, maxNodes = 320, reverseTopLevel = false)
-                        if (candidateLines.size >= 4) {
-                            val fares = extractMainFareOccurrences(candidateLines)
-                            val pairs = extractTimeDistancePairs(candidateLines)
-                            if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
-                                return if (is99) sliceTop99ListCard(candidateLines) else candidateLines
-                            }
-                            if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
-                                singlePairFallback = candidateLines
-                            }
-                        }
-                        if (candidateLines.size >= 320) break
-                    }
-                }
-                current = try { current.parent } catch (_: Exception) { null }
-                levels++
-            }
-        }
-
-        // Fallback seguro no root quando o botão estiver em container irmão, Compose profundo ou popup da 99 sem texto "Aceitar"
-        val allLines = ArrayList<String>(120)
-        collectNodes(root, allLines, windowBounds = resolvedWindowBounds, reverseTopLevel = true)
-        if (allLines.isNotEmpty()) {
-            val joined = allLines.joinToString(" ").lowercase()
-            val hasOfferBtnInAll = allLines.any { isOfferButtonText(it) }
+                )
             val is99List = is99 &&
                 (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
             val has99RateOrBadge = is99 && (
@@ -901,23 +845,139 @@ object RideParser {
                     joined.contains("corresponder")
                 )
 
-            val fares = extractMainFareOccurrences(allLines)
-            val pairs = extractTimeDistancePairs(allLines)
-            val hasDistAndTimeTokens = is99 &&
-                DIST_WORD_REGEX.containsMatchIn(joined) &&
-                TIME_WORD_REGEX.containsMatchIn(joined)
-            if (fares.isNotEmpty()) {
-                if (pairs.size >= 2 && (hasOfferBtnInAll || is99List || hasStrongOfferHint(joined, pairs.size) || hasUberRateOrBadge || has99RateOrBadge)) {
-                    return if (is99) sliceTop99ListCard(allLines) else allLines
+            val fares = extractMainFareOccurrences(lines)
+            if (fares.isEmpty()) return null
+            val pairs = extractTimeDistancePairs(lines)
+            val hasRatePerKm = joined.contains("/km")
+
+            if (isInDrive) {
+                if (hasInDriveOffer && (pairs.size >= 2 || (allowSinglePair && (pairs.isNotEmpty() || hasRatePerKm)))) {
+                    return lines
                 }
-                if (singlePairFallback != null) {
-                    return singlePairFallback
+                return null
+            }
+
+            val hasHint = hasOfferBtnInAll || is99List || hasStrongOfferHint(joined, pairs.size) || hasUberRateOrBadge || has99RateOrBadge
+            if (!hasHint) return null
+            if (pairs.size >= 2) {
+                return if (is99) sliceTop99ListCard(lines) else lines
+            }
+            if (allowSinglePair) {
+                val hasDistAndTimeTokens = is99 &&
+                    DIST_WORD_REGEX.containsMatchIn(joined) &&
+                    TIME_WORD_REGEX.containsMatchIn(joined)
+                if (pairs.isNotEmpty() || ((hasUberRateOrBadge || has99RateOrBadge) && hasRatePerKm) || hasDistAndTimeTokens) {
+                    return if (is99) sliceTop99ListCard(lines) else lines
                 }
-                if ((pairs.isNotEmpty() || ((hasUberRateOrBadge || has99RateOrBadge) && joined.contains("/km")) || (is99 && hasDistAndTimeTokens)) &&
-                    (hasOfferBtnInAll || is99List || hasStrongOfferHint(joined, pairs.size) || hasUberRateOrBadge || has99RateOrBadge)
-                ) {
-                    return if (is99) sliceTop99ListCard(allLines) else allLines
+            }
+            return null
+        }
+
+        // 1) CAMINHO ULTRA-RÁPIDO (1 passagem no topo/Z-order da janela, sem percorrer MapView inteiro):
+        // Bottom sheets, pop-ups e lista "< Solicitações" ficam no fim da árvore e são lidos nos primeiros nós em < 30ms.
+        val fastLines = ArrayList<String>(96)
+        val fastVisited = intArrayOf(0)
+        collectNodes(
+            node = root,
+            out = fastLines,
+            windowBounds = resolvedWindowBounds,
+            maxNodes = 180,
+            reverseTopLevel = true,
+            maxVisitedNodes = 360,
+            visitedCounter = fastVisited
+        )
+        evaluateWindowLines(fastLines, allowSinglePair = isInDrive || fastVisited[0] < 360)?.let {
+            return it
+        }
+
+        // Se toda a janela já foi percorrida em fastLines (< 360 nós) e não havia oferta, retorna imediato (evita revarredura!)
+        if (fastVisited[0] < 360 && !fastLines.any { it.contains("R$", ignoreCase = true) }) {
+            return emptyList()
+        }
+
+        // 2) Busca focada a partir do botão Aceitar/Escolher/Tenho interesse (quando há lista Radar ou árvore profunda)
+        val buttonNodes = mutableListOf<AccessibilityNodeInfo>()
+        findOfferButtonNodes(root, buttonNodes, maxVisitedNodes = 420)
+        if (is99 && buttonNodes.size > 1) {
+            buttonNodes.sortBy { node ->
+                val r = Rect()
+                try {
+                    node.getBoundsInScreen(r)
+                } catch (_: Exception) {
                 }
+                if (r.height() > 0 && r.bottom > 0) r.top else Int.MAX_VALUE
+            }
+        }
+
+        var singlePairFallback: List<String>? = null
+        for (btn in buttonNodes) {
+            var current: AccessibilityNodeInfo? = btn
+            var levels = 0
+            var lastScannedBounds: Rect? = null
+            var lastScannedChildren = -1
+            while (current != null && levels < 18) {
+                val curChildren = try { current.childCount } catch (_: Exception) { 0 }
+                val isSingleChildWrapper = levels > 0 && curChildren == 1
+                if (!isSingleChildWrapper) {
+                    val curRect = Rect()
+                    try {
+                        current.getBoundsInScreen(curRect)
+                    } catch (_: Exception) {
+                    }
+                    val tooSmallForCard = curRect.height() in 1..140
+                    val sameWrapperAsPrev = lastScannedBounds != null &&
+                        curRect.height() > 0 &&
+                        curRect == lastScannedBounds &&
+                        curChildren == lastScannedChildren
+                    if (!tooSmallForCard && !sameWrapperAsPrev) {
+                        if (curRect.height() > 0) {
+                            lastScannedBounds = Rect(curRect)
+                            lastScannedChildren = curChildren
+                        }
+                        val candidateLines = ArrayList<String>(64)
+                        collectNodes(
+                            node = current,
+                            out = candidateLines,
+                            windowBounds = resolvedWindowBounds,
+                            maxNodes = 240,
+                            reverseTopLevel = false,
+                            maxVisitedNodes = 360
+                        )
+                        if (candidateLines.size >= 4) {
+                            val fares = extractMainFareOccurrences(candidateLines)
+                            val pairs = extractTimeDistancePairs(candidateLines)
+                            if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
+                                return if (is99) sliceTop99ListCard(candidateLines) else candidateLines
+                            }
+                            if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
+                                singlePairFallback = candidateLines
+                            }
+                        }
+                        if (candidateLines.size >= 240) break
+                    }
+                }
+                current = try { current.parent } catch (_: Exception) { null }
+                levels++
+            }
+        }
+
+        // 3) Varredura profunda apenas se a passagem rápida atingiu o teto de 360 nós ou havia botão sem pares completos
+        if (fastVisited[0] >= 360 || buttonNodes.isNotEmpty()) {
+            val deepLines = ArrayList<String>(140)
+            collectNodes(
+                node = root,
+                out = deepLines,
+                windowBounds = resolvedWindowBounds,
+                maxNodes = 360,
+                reverseTopLevel = true,
+                maxVisitedNodes = 780
+            )
+            evaluateWindowLines(deepLines, allowSinglePair = true)?.let {
+                return it
+            }
+        } else {
+            evaluateWindowLines(fastLines, allowSinglePair = true)?.let {
+                return it
             }
         }
 
@@ -1160,12 +1220,13 @@ object RideParser {
                 for (m in matches) {
                     val mins = parseDurationFromGroups(m.groupValues[1], m.groupValues[2], m.groupValues[3])
                     val km = parseDistanceKm(m.groupValues[4], m.groupValues[5])
-                    if (mins != null && km != null && km >= 0.0 && mins > 0) {
+                    if (mins != null && km != null && km >= 0.0 && (mins > 0 || km > 0.0)) {
+                        val safeMins = mins.coerceAtLeast(1)
                         val afterMatch = line.substring(m.range.last + 1)
                         val remainder = cleanAddressText(afterMatch)
                         val last = pairs.lastOrNull()
                         val isSamePairNearby = last != null &&
-                            last.mins == mins &&
+                            last.mins == safeMins &&
                             abs(last.km - km) < 0.001 &&
                             (i - last.lineIndex) in 0..4
                         if (isSamePairNearby && last != null) {
@@ -1173,7 +1234,7 @@ object RideParser {
                                 pairs[pairs.lastIndex] = last.copy(sameLineRemainder = remainder)
                             }
                         } else {
-                            pairs.add(PairOccurrence(i, mins, km, remainder))
+                            pairs.add(PairOccurrence(i, safeMins, km, remainder))
                         }
                     }
                 }
@@ -1184,16 +1245,17 @@ object RideParser {
                 for (m in revMatches) {
                     val km = parseDistanceKm(m.groupValues[1], m.groupValues[2])
                     val mins = parseDurationFromGroups(m.groupValues[3], m.groupValues[4], m.groupValues[5])
-                    if (mins != null && km != null && km >= 0.0 && mins > 0) {
+                    if (mins != null && km != null && km >= 0.0 && (mins > 0 || km > 0.0)) {
+                        val safeMins = mins.coerceAtLeast(1)
                         val afterMatch = line.substring(m.range.last + 1)
                         val remainder = cleanAddressText(afterMatch)
                         val last = pairs.lastOrNull()
                         val isDupOfPrev = last != null &&
-                            last.mins == mins &&
+                            last.mins == safeMins &&
                             abs(last.km - km) < 0.001 &&
                             i == last.lineIndex
                         if (!isDupOfPrev) {
-                            pairs.add(PairOccurrence(i, mins, km, remainder))
+                            pairs.add(PairOccurrence(i, safeMins, km, remainder))
                         }
                     }
                 }
