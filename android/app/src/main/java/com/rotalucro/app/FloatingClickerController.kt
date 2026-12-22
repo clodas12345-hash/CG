@@ -110,7 +110,7 @@ class FloatingClickerController(
                     onAutoPausedByAppExit?.invoke(reason)
                     return
                 }
-                ClickCertoDiagLog.logThrottled("fc_wait", 4000L, "CLICADOR", "Aguardando app alvo em primeiro plano: $reason")
+                ClickCertoDiagLog.logThrottled("fc_wait", "CLICADOR", "Aguardando app alvo em primeiro plano: $reason", 4000L)
                 handler.postDelayed(this, 450L)
                 return
             }
@@ -142,10 +142,10 @@ class FloatingClickerController(
                 val expanded = Rect(targetBounds).apply { inset(-8, -8) }
                 if (!expanded.contains(sx.toInt(), sy.toInt())) {
                     ClickCertoDiagLog.logThrottled(
-                        "fc_bounds",
-                        3000L,
-                        "CLICADOR",
-                        "Alvo #${step.id} fora dos limites do app alvo (${sx.toInt()}x${sy.toInt()})"
+                        key = "fc_bounds",
+                        tag = "CLICADOR",
+                        message = "Alvo #${step.id} fora dos limites do app alvo (${sx.toInt()}x${sy.toInt()})",
+                        minIntervalMs = 3000L
                     )
                     handler.postDelayed(this, 500L)
                     return
@@ -173,10 +173,10 @@ class FloatingClickerController(
             val pacingRemainderMs = (configuredMs - dispatchDurationMs).coerceAtLeast(0L)
             val dispatched = onDispatchGesture(path, dispatchDurationMs)
             ClickCertoDiagLog.logThrottled(
-                "fc_exec",
-                1500L,
-                "GESTOS",
-                "Barra flutuante executou ${if (isSwipe) "ARRASTE" else "TOQUE"} (${dispatchDurationMs}ms, ok=$dispatched)"
+                key = "fc_exec",
+                tag = "GESTOS",
+                message = "Barra flutuante executou ${if (isSwipe) "ARRASTE" else "TOQUE"} (${dispatchDurationMs}ms, ok=$dispatched)",
+                minIntervalMs = 1500L
             )
 
             currentStepIndex++

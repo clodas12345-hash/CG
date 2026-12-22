@@ -446,10 +446,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         if (!alreadySensitive) {
             ClickCertoDiagLog.logThrottled(
-                "bank_guard",
-                4000L,
-                "BANCO",
-                "App financeiro/sensível detectado ($reason): leitura, flutuante e gestos suspensos"
+                key = "bank_guard",
+                tag = "BANCO",
+                message = "App financeiro/sensível detectado ($reason): leitura, flutuante e gestos suspensos",
+                minIntervalMs = 4000L
             )
         }
         if (updateStatus) {
@@ -604,19 +604,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     when (settings.clickerMode) {
                         ClickerMode.TAP -> {
                             dispatchTapInBounds(targetBounds, settings.tapXRatio, settings.tapYRatio)
-                            ClickCertoDiagLog.logThrottled("fixed_exec", 2500L, "GESTOS", "Clique automático enviado para $appLabel")
+                            ClickCertoDiagLog.logThrottled("fixed_exec", "GESTOS", "Clique automático enviado para $appLabel", 2500L)
                         }
                         ClickerMode.SWIPE_DOWN -> {
                             dispatchSwipeDownInBounds(targetBounds)
-                            ClickCertoDiagLog.logThrottled("fixed_exec", 2500L, "GESTOS", "Arraste automático enviado para $appLabel")
+                            ClickCertoDiagLog.logThrottled("fixed_exec", "GESTOS", "Arraste automático enviado para $appLabel", 2500L)
                         }
                         ClickerMode.ALTERNATE -> {
                             if (alternateSwipe) {
                                 dispatchSwipeDownInBounds(targetBounds)
-                                ClickCertoDiagLog.logThrottled("fixed_exec", 2500L, "GESTOS", "Arraste alternado enviado para $appLabel")
+                                ClickCertoDiagLog.logThrottled("fixed_exec", "GESTOS", "Arraste alternado enviado para $appLabel", 2500L)
                             } else {
                                 dispatchTapInBounds(targetBounds, settings.tapXRatio, settings.tapYRatio)
-                                ClickCertoDiagLog.logThrottled("fixed_exec", 2500L, "GESTOS", "Clique alternado enviado para $appLabel")
+                                ClickCertoDiagLog.logThrottled("fixed_exec", "GESTOS", "Clique alternado enviado para $appLabel", 2500L)
                             }
                             alternateSwipe = !alternateSwipe
                         }
@@ -1693,7 +1693,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             if (DriverSettings.is99Package(pkg)) {
                 any99Visible = true
                 if (isFloating) {
-                    ClickCertoDiagLog.logThrottled("99_float_win", 4000L, "JANELA", "Janela flutuante da 99 identificada (${bounds.width()}x${bounds.height()})")
+                    ClickCertoDiagLog.logThrottled("99_float_win", "JANELA", "Janela flutuante da 99 identificada (${bounds.width()}x${bounds.height()})", 4000L)
                 }
             }
             val appKey = appSlotKey(pkg)
@@ -1893,10 +1893,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         if (DriverSettings.is99Package(eventPkg)) {
             ClickCertoDiagLog.logThrottled(
-                "evt_99",
-                2500L,
-                "EVENTO",
-                "99 evento recebido (${AccessibilityEvent.eventTypeToString(eventType)})"
+                key = "evt_99",
+                tag = "EVENTO",
+                message = "99 evento recebido (${AccessibilityEvent.eventTypeToString(eventType)})",
+                minIntervalMs = 2500L
             )
         }
 
