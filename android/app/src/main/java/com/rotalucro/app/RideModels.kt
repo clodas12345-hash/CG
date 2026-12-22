@@ -116,7 +116,9 @@ data class DriverSettings(
     val preferredHexGridMode: String = "auto", // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     val preferredHexKeys: Set<String> = emptySet(),
     val floatingBarKeepOpen: Boolean = false,
-    val floatingBarKeepPlaying: Boolean = false
+    val floatingBarKeepPlaying: Boolean = false,
+    val voiceGender: String = "female", // "female" | "male"
+    val voiceVolumeBoost: Float = 1.5f   // 1.5f = +50% volume
 ) {
     fun hasAnyBackgroundAutomation(): Boolean =
         clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled
@@ -669,7 +671,9 @@ object RideStorage {
                 },
                 preferredHexKeys = sanitizeSpHexKeys(parseStringSet(json.optJSONArray("preferredHexKeys"))),
                 floatingBarKeepOpen = json.optBoolean("floatingBarKeepOpen", false),
-                floatingBarKeepPlaying = json.optBoolean("floatingBarKeepPlaying", false)
+                floatingBarKeepPlaying = json.optBoolean("floatingBarKeepPlaying", false),
+                voiceGender = json.optString("voiceGender", "female").let { if (it == "male") "male" else "female" },
+                voiceVolumeBoost = json.optDouble("voiceVolumeBoost", 1.5).toFloat().coerceIn(0.5f, 3.0f)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -774,6 +778,8 @@ object RideStorage {
             put("preferredHexGridMode", if (settings.preferredHexGridMode in setOf("auto", "a", "b", "z", "c", "d", "e")) settings.preferredHexGridMode else "auto")
             put("floatingBarKeepOpen", settings.floatingBarKeepOpen)
             put("floatingBarKeepPlaying", settings.floatingBarKeepPlaying)
+            put("voiceGender", if (settings.voiceGender == "male") "male" else "female")
+            put("voiceVolumeBoost", settings.voiceVolumeBoost.toDouble())
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
                 hexArr.put(k)

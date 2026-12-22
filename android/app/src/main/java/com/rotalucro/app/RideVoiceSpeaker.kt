@@ -2,6 +2,7 @@ package com.rotalucro.app
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -14,8 +15,8 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
 
     companion object {
         const val SAME_RIDE_SPEECH_COOLDOWN_MS = 30_000L
-        private const val SOFT_SPEECH_RATE = 0.95f
-        private const val SOFT_SPEECH_PITCH = 0.94f
+        private const val SOFT_SPEECH_RATE = 0.94f
+        private const val SOFT_SPEECH_PITCH = 0.96f
     }
 
     private val appContext = context.applicationContext
@@ -76,9 +77,10 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
 
         try {
-            val bestSoftVoice = selectSofterPortugueseVoice(engine)
-            if (bestSoftVoice != null) {
-                engine.voice = bestSoftVoice
+            val settings = RideStorage.loadSettings(appContext)
+            val bestVoice = selectHumanPortugueseVoice(engine, settings.voiceGender)
+            if (bestVoice != null) {
+                engine.voice = bestVoice
             }
         } catch (_: Throwable) {
         }
@@ -90,9 +92,11 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    private fun selectSofterPortugueseVoice(engine: TextToSpeech): Voice? {
+    private fun selectHumanPortugueseVoice(engine: TextToSystemTypeOrSpeech, genderPref: String): Voice? {
+        // Safe cast / handling for TextToSpeech engine
+        val ttsEngine = engine as? TextToSpeech ?: return null
         val voices = try {
-            engine.voices
+            ttsEngine.voices
         } catch (_: Throwable) {
             null
         } ?: return null
@@ -102,31 +106,57 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
         if (ptVoices.isEmpty()) return null
 
+        val wantFemale = genderPref != "male"
+
         return ptVoices.maxByOrNull { voice ->
             var score = 0
             val loc = voice.locale
             val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
+            val isFemaleVoice = nameLower.contains("female") ||
+                nameLower.contains("luciana") ||
+                nameLower.contains("francisca") ||
+                nameLower.contains("camila") ||
+                nameLower.contains("vitoria") ||
+                nameLower.contains("leticia") ||
+                nameLower.contains("mariana") ||
+                nameLower.contains("fernanda")
+
+            val isMaleVoice = nameLower.contains("male") ||
+                nameLower.contains("antonio") ||
+                nameLower.contains("felipe") ||
+                nameLower.contains("daniel") ||
+                nameLower.contains("carlos") ||
+                nameLower.contains("fabio") ||
+                nameLower.contains("marcelo")
+
+            if (wantFemale) {
+                if (isFemaleVoice) score += 200
+                if (isMaleVoice) score -= 150
+            } else {
+                if (isMaleVoice) score += 200
+                if (isFemaleVoice) score -= 150
+            }
+
             if (loc != null && loc.country.equals("BR", ignoreCase = true)) score += 120
             if (!voice.isNetworkConnectionRequired) score += 80
-            if (voice.quality >= Voice.QUALITY_HIGH) score += 45
-            else if (voice.quality >= Voice.QUALITY_NORMAL) score += 20
+            if (voice.quality >= Voice.QUALITY_HIGH) score += 60
+            else if (voice.quality >= Voice.QUALITY_NORMAL) score += 25
 
-            // Prioriza timbres mais naturais, neurais e suaves em português
-            if (nameLower.contains("wavenet") || nameLower.contains("neural") || nameLower.contains("natural")) {
-                score += 45
+            // Prioriza timbres mais naturais e humanos (Neural / Wavenet / Google / Samsung)
+            if (nameLower.contains("wavenet") || nameLower.contains("neural") || nameLower.contains("natural") || nameLower.contains("network")) {
+                score += 80
             }
-            if (nameLower.contains("afs") || nameLower.contains("ptd") || nameLower.contains("pte") || nameLower.contains("ptf")) {
-                score += 35
+            if (nameLower.contains("pt-br-x-") || nameLower.contains("local") || nameLower.contains("high")) {
+                score += 40
             }
-            if (nameLower.contains("female") || nameLower.contains("luciana") || nameLower.contains("francisca") || nameLower.contains("camila") || nameLower.contains("vitoria")) {
-                score += 30
-            }
-            if (nameLower.contains("male") || nameLower.contains("robot") || nameLower.contains("espeak") || nameLower.contains("compact")) {
-                score -= 25
+            if (nameLower.contains("robot") || nameLower.contains("espeak") || nameLower.contains("compact")) {
+                score -= 80
             }
             score
         }
     }
+
+    private typealias SystemTypeOrSpeech = Any
 
     @Volatile
     private var lastSpokenMessage: String? = null
@@ -184,7 +214,6 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             recentSpokenByKey[effectiveKey] = now
         }
 
-        // Se outro anúncio diferente tocou nos últimos 3s, coloca na fila; caso contrário lê na hora com calma
         val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 3_000L) {
             TextToSpeech.QUEUE_ADD
         } else {
@@ -220,9 +249,14 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             return
         }
         try {
-            tts?.setSpeechRate(SOFT_SPEECH_RATE)
-            tts?.setPitch(SOFT_SPEECH_PITCH)
-            tts?.speak(message, queueMode, null, "ride_${System.currentTimeMillis()}")
+            val settings = RideStorage.loadSettings(appContext)
+            applySofterVoiceProfile(tts)
+            val boost = settings.voiceVolumeBoost.coerceIn(0.5f, 3.0f)
+            val params = Bundle().apply {
+                // KEY_PARAM_VOLUME: 1.0f is standard, 1.5f is +50% louder as requested
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, boost)
+            }
+            tts?.speak(message, queueMode, params, "ride_${System.currentTimeMillis()}")
         } catch (_: Exception) {
         }
     }
