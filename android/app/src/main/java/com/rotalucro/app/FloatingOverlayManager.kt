@@ -226,10 +226,17 @@ class FloatingOverlayManager(private val context: Context) {
                 .coerceAtLeast((150 * density).toInt())
                 .coerceAtMost(screenW)
             val sideMargin = (12 * density).toInt()
-            val rawTargetX = when (settings.popupPosition) {
-                PopupPosition.LEFT -> effLeft + sideMargin
-                PopupPosition.CENTER -> effLeft + ((safeWidth - popupWidth) / 2)
-                PopupPosition.RIGHT -> effLeft + (safeWidth - popupWidth - sideMargin).coerceAtLeast(0)
+            val isMultiWindowSplit = safeWidth < (screenW * 0.78f)
+            val rawTargetX = if (isMultiWindowSplit) {
+                // Em tela dividida no tablet, centraliza perfeitamente o pop-up dentro da área do app correspondente (99 à esquerda, Uber à direita)
+                // sem invadir a área central (Waze)
+                effLeft + ((safeWidth - popupWidth) / 2).coerceAtLeast(0)
+            } else {
+                when (settings.popupPosition) {
+                    PopupPosition.LEFT -> effLeft + sideMargin
+                    PopupPosition.CENTER -> effLeft + ((safeWidth - popupWidth) / 2)
+                    PopupPosition.RIGHT -> effLeft + (safeWidth - popupWidth - sideMargin).coerceAtLeast(0)
+                }
             }
             val maxX = (screenW - popupWidth).coerceAtLeast(0)
             val targetX = rawTargetX.coerceIn(0, maxX)

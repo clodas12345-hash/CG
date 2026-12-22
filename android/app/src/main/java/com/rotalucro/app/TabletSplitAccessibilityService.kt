@@ -1626,9 +1626,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 return treePkg
             }
         }
-        if (!rawPkg.isNullOrEmpty() && rawPkg != "android" && rawPkg != "com.android.systemui") {
-            return rawPkg
-        }
         val title = try { window?.title?.toString()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
         if (title.contains("99") || title.contains("didi")) {
             return DriverSettings.PACKAGE_99
@@ -1638,6 +1635,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         if (title.contains("indrive")) {
             return DriverSettings.PACKAGE_INDRIVE
+        }
+        if (!rawPkg.isNullOrEmpty() && rawPkg != "android" && rawPkg != "com.android.systemui") {
+            return rawPkg
         }
         val winType = try { window?.type ?: -1 } catch (_: Exception) { -1 }
         if (fallbackPkg != null &&

@@ -857,15 +857,18 @@ object RideParser {
         if (NINE_NINE_BADGE_REGEX.containsMatchIn(joinedLower)) return true
         if (joinedLower.contains("aceitar corrida") ||
             joinedLower.contains("aceitar viagem") ||
+            joinedLower.contains("aceitar pedido") ||
             joinedLower.contains("deslize para aceitar") ||
-            joinedLower.contains("deslizar para aceitar")
+            joinedLower.contains("deslizar para aceitar") ||
+            joinedLower.contains("toque para aceitar") ||
+            joinedLower.contains("tocar para aceitar") ||
+            joinedLower.contains("arraste para aceitar") ||
+            joinedLower.contains("arrastar para aceitar")
         ) {
             return true
         }
-        return NINE_NINE_SPLIT_CAT_REGEX.containsMatchIn(joinedLower) &&
-            (NINE_NINE_SPLIT_PAY_REGEX.containsMatchIn(joinedLower) ||
-                joinedLower.contains("/km") ||
-                joinedLower.contains("corridas"))
+        return NINE_NINE_SPLIT_CAT_REGEX.containsMatchIn(joinedLower) ||
+            has99CategoryBadge(joinedLower)
     }
 
     private fun has99CategoryBadge(joinedLower: String): Boolean {
@@ -1004,6 +1007,9 @@ object RideParser {
                 (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
             val has99RateOrBadge = is99 && (
                 is99OfferText(joined) ||
+                    has99CategoryBadge(joined) ||
+                    hasOfferBtnInAll ||
+                    hasAcceptOrPickCta ||
                     joined.contains("prioritário") ||
                     joined.contains("prioritario") ||
                     (joined.contains("corridas") && joined.contains("/km")) ||
@@ -1046,13 +1052,16 @@ object RideParser {
             if (fares.isEmpty()) return null
             val pairs = extractTimeDistancePairs(lines)
             val hasRatePerKm = joined.contains("/km")
-            val hasIdleUiText = !hasAcceptOrPickCta && !is99List && IDLE_SCREEN_MARKERS.any { joined.contains(it) }
-            val has99PopupStruct = is99 && !hasIdleUiText && pairs.size >= 2 && (
-                has99CategoryBadge(joined) ||
-                    extractRating(lines) != "—" ||
-                    joined.contains("novo") ||
-                    lines.any { looksLikeStreetAddress(cleanAddressText(it)) }
-                )
+            val hasIdleUiText = !hasAcceptOrPickCta && !is99List && !has99RateOrBadge && IDLE_SCREEN_MARKERS.any { joined.contains(it) }
+            val has99PopupStruct = is99 && (
+                (pairs.size >= 2 && (
+                    has99CategoryBadge(joined) ||
+                        extractRating(lines) != "—" ||
+                        joined.contains("novo") ||
+                        lines.any { looksLikeStreetAddress(cleanAddressText(it)) }
+                )) ||
+                (has99RateOrBadge && (pairs.isNotEmpty() || hasRatePerKm))
+            )
 
             if (isInDrive) {
                 if (hasInDriveOffer && (pairs.size >= 2 || (allowSinglePair && (pairs.isNotEmpty() || hasRatePerKm)))) {
@@ -1083,8 +1092,9 @@ object RideParser {
         }
 
         // 1) CAMINHO ULTRA-RÁPIDO (1 passagem no topo/Z-order da janela, com cap no MapView):
-        // Bottom sheets, pop-ups e lista "< Solicitações" ficam no fim da árvore e são lidos nos primeiros nós em < 30ms.
-        val filterInvisibleNodes = try { root.isVisibleToUser } catch (_: Throwable) { false }
+        // Para a 99, nunca descarta nós por isVisibleToUser pois bottom sheets e cartões de oferta
+        // possuem nós intermediários que retornam isVisibleToUser=false no framework de acessibilidade
+        val filterInvisibleNodes = if (is99) false else (try { root.isVisibleToUser } catch (_: Throwable) { false })
         val fastLines = ArrayList<String>(128)
         val fastVisited = intArrayOf(0)
         collectNodes(
@@ -1848,20 +1858,26 @@ object RideParser {
                 joinedAll.contains("solicitacoes") ||
                 joinedAll.contains("escolha uma")
             )
-        val hasIdleUiMarkers = !hasAcceptOrPickCta && !has99ListHeader && IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }
-        val has99PopupHeader = is99 && !hasIdleUiMarkers && (
+        val has99Offer = is99 && (
             is99OfferText(joinedAll) ||
+                has99CategoryBadge(joinedAll) ||
+                hasOfferButton ||
+                hasAcceptOrPickCta ||
                 joinedAll.contains("prioritário") ||
                 joinedAll.contains("prioritario") ||
                 (joinedAll.contains("corridas") && joinedAll.contains("/km")) ||
                 joinedAll.contains("/km") ||
-                appDisplayedRatePerKm != null ||
+                appDisplayedRatePerKm != null
+            )
+        val hasIdleUiMarkers = !hasAcceptOrPickCta && !has99ListHeader && !has99Offer && IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }
+        val has99PopupHeader = is99 && (
+            has99Offer ||
                 (structuredPairs.size >= 2 && (
                     has99CategoryBadge(joinedAll) ||
                         extractRating(lines) != "—" ||
                         joinedAll.contains("novo") ||
                         lines.any { looksLikeStreetAddress(cleanAddressText(it)) }
-                    ))
+                ))
             )
         val hasLooseDistAndTime = (is99 || isUber || isInDrive) &&
             DIST_WORD_REGEX.containsMatchIn(joinedAll) &&
