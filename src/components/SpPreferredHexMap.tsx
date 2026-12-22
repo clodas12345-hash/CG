@@ -7,6 +7,8 @@ import {
   Crosshair,
   Hexagon,
   MapPin,
+  Maximize2,
+  Minimize2,
   Search,
   ShieldCheck,
   Trash2,
@@ -99,6 +101,7 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
   const [zoneFilter, setZoneFilter] = useState<'Todas' | SpZoneCategory>('Todas');
   const [regionQuery, setRegionQuery] = useState('');
   const [isRegionsExpanded, setIsRegionsExpanded] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   const activeTier = useMemo(
@@ -317,6 +320,15 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
     renderOverlays();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.gridMode, config.preferredHexKeys]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      mapRef.current?.invalidateSize();
+      renderOverlays();
+    }, 90);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFullscreen]);
 
   const handleSwitchMode = (mode: HexGridMode) => {
     onChange({ ...config, gridMode: mode });
@@ -794,28 +806,104 @@ export function SpPreferredHexMap({ config, onChange }: SpPreferredHexMapProps) 
           ))}
         </div>
 
-        {/* Map Container */}
-        <div className="relative rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 h-[390px] sm:h-[440px] bg-slate-100">
-          <div ref={containerRef} className="w-full h-full z-0" />
-
-          {/* Live Hex Scale Badge */}
-          <div className="absolute top-3 left-14 z-[400] px-2.5 py-1.5 rounded-lg bg-slate-900/85 text-white text-[11px] font-mono shadow-md border border-slate-700 pointer-events-none">
-            Hexágono atual: <strong className="text-emerald-400">{activeTierDef.label}</strong>
-          </div>
-
-          {needsZoomIn && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[400] flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/90 text-white text-xs shadow-lg border border-slate-700">
-              <span>Aproxime para ver a grade de {activeTierDef.shortLabel}</span>
+        {/* Map Container (larger inline + optional fullscreen mode) */}
+        <div
+          className={
+            isFullscreen
+              ? 'fixed inset-0 z-[60] flex flex-col bg-slate-950 p-3 sm:p-4 gap-3'
+              : 'space-y-0'
+          }
+        >
+          {isFullscreen && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-emerald-400 mr-1">
+                  {summary.positive} regiões
+                </span>
+                {[
+                  { r: 0, label: '1 hex' },
+                  { r: 1, label: '7 hex' },
+                  { r: 2, label: '19 hex' },
+                ].map((b) => (
+                  <button
+                    key={b.r}
+                    type="button"
+                    onClick={() => setBrushRadius(b.r)}
+                    className={`px-2.5 py-1 rounded-lg border font-medium ${
+                      brushRadius === b.r
+                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                        : 'border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setPaintMode(paintMode === 'add' ? 'remove' : 'add')}
+                  className={`px-2.5 py-1 rounded-lg font-semibold ${
+                    paintMode === 'add' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                  }`}
+                >
+                  {paintMode === 'add' ? '+ Marcar' : '− Remover'}
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={handleZoomToActiveTier}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold"
+                onClick={() => setIsFullscreen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold text-white"
               >
-                <ZoomIn className="w-3.5 h-3.5" />
-                Aproximar
+                <Minimize2 className="w-3.5 h-3.5" />
+                Concluir ✓
               </button>
             </div>
           )}
+
+          <div
+            className={`relative rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-100 ${
+              isFullscreen ? 'flex-1 min-h-0' : 'h-[520px] sm:h-[620px]'
+            }`}
+          >
+            <div ref={containerRef} className="w-full h-full z-0" />
+
+            {/* Live Hex Scale Badge */}
+            <div className="absolute top-3 left-14 z-[400] px-2.5 py-1.5 rounded-lg bg-slate-900/85 text-white text-[11px] font-mono shadow-md border border-slate-700 pointer-events-none">
+              Hexágono atual: <strong className="text-emerald-400">{activeTierDef.label}</strong>
+            </div>
+
+            {/* Expand / Collapse Fullscreen Button */}
+            <button
+              type="button"
+              onClick={() => setIsFullscreen((v) => !v)}
+              className="absolute top-3 right-3 z-[400] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-white text-xs font-semibold shadow-md border border-slate-700"
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5 text-emerald-400" />
+                  Reduzir
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5 text-emerald-400" />
+                  Tela cheia
+                </>
+              )}
+            </button>
+
+            {needsZoomIn && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[400] flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/90 text-white text-xs shadow-lg border border-slate-700">
+                <span>Aproxime para ver a grade de {activeTierDef.shortLabel}</span>
+                <button
+                  type="button"
+                  onClick={handleZoomToActiveTier}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-semibold"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                  Aproximar
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Full Searchable São Paulo Region Checklist (retracted by default, expandable to select) */}

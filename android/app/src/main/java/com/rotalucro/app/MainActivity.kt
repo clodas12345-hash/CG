@@ -1119,6 +1119,13 @@ class MainActivity : AppCompatActivity() {
             RideStorage.saveSettings(this, collectSettingsFromUi())
         }
 
+        binding.btnExpandSpHexMap.setOnClickListener {
+            openFullscreenSpHexMapDialog()
+        }
+        binding.btnExpandHeatmap.setOnClickListener {
+            openFullscreenHeatmapDialog()
+        }
+
         setupSpRegionChecklistControls()
 
         binding.switchAutoAcceptEnabled.setOnCheckedChangeListener { _, isChecked ->
@@ -1366,6 +1373,321 @@ class MainActivity : AppCompatActivity() {
             else -> "$posTotal regiões ($macro macro · $bairro bairro · $micro micro)"
         }
         renderSpRegionChecklist()
+    }
+
+    private fun openFullscreenSpHexMapDialog() {
+        binding.spHexPickerMapView.ensureInitialized()
+        val (startLat, startLng, startZoom) = binding.spHexPickerMapView.getViewport()
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B0F17"))
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(dp(12), dp(8), dp(12), dp(6))
+        }
+
+        val tvCount = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.parseColor("#34D399"))
+        }
+        topBar.addView(
+            tvCount,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        )
+
+        fun makeCompactBtn(label: String): Button = Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 11.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            minimumWidth = 0
+            minWidth = 0
+            minimumHeight = dp(32)
+            minHeight = dp(32)
+            setPadding(dp(10), 0, dp(10), 0)
+        }
+
+        val btnDone = makeCompactBtn("Concluir ✓").apply {
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+            setOnClickListener { dialog.dismiss() }
+        }
+        topBar.addView(
+            btnDone,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34))
+        )
+        root.addView(
+            topBar,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        val toolsScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(dp(10), dp(2), dp(10), dp(6))
+        }
+        val toolsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnBrush0 = makeCompactBtn("1 hex")
+        val btnBrush1 = makeCompactBtn("7 hex")
+        val btnBrush2 = makeCompactBtn("19 hex")
+        val btnMode = makeCompactBtn("+ Marcar")
+        for (b in listOf(btnBrush0, btnBrush1, btnBrush2, btnMode)) {
+            toolsRow.addView(
+                b,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)).apply {
+                    marginEnd = dp(6)
+                }
+            )
+        }
+        toolsScroll.addView(toolsRow)
+        root.addView(
+            toolsScroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        val scaleScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(Color.parseColor("#0B1220"))
+            setPadding(dp(10), dp(4), dp(10), dp(6))
+        }
+        val scaleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val scaleChoices = listOf(
+            "auto" to "Auto (Zoom)",
+            "e" to "Macro 6 km",
+            "z" to "Bairro 500 m",
+            "a" to "Micro 500 m²"
+        )
+        val scaleButtons = mutableMapOf<String, Button>()
+        for ((modeKey, label) in scaleChoices) {
+            val sb = makeCompactBtn(label)
+            scaleButtons[modeKey] = sb
+            scaleRow.addView(
+                sb,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                    marginEnd = dp(6)
+                }
+            )
+        }
+        scaleScroll.addView(scaleRow)
+        root.addView(
+            scaleScroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        val fsMap = SpHexPickerMapView(this)
+        root.addView(
+            fsMap,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+
+        fun updateFsControls() {
+            val activeTint = ColorStateList.valueOf(Color.parseColor("#059669"))
+            val inactiveTint = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            btnBrush0.backgroundTintList = if (selectedHexBrush == 0) activeTint else inactiveTint
+            btnBrush1.backgroundTintList = if (selectedHexBrush == 1) activeTint else inactiveTint
+            btnBrush2.backgroundTintList = if (selectedHexBrush == 2) activeTint else inactiveTint
+            btnMode.text = if (selectedHexPaintAdd) "+ Marcar" else "− Remover"
+            btnMode.backgroundTintList = ColorStateList.valueOf(
+                Color.parseColor(if (selectedHexPaintAdd) "#047857" else "#9F1239")
+            )
+            for ((k, btn) in scaleButtons) {
+                btn.backgroundTintList = if (selectedHexGridMode == k) activeTint else inactiveTint
+            }
+            val posCount = selectedPreferredHexKeys.count { !RideStorage.isSpHexExclusion(it) }
+            tvCount.text = if (posCount == 1) "1 região marcada" else "$posCount regiões marcadas"
+        }
+
+        btnBrush0.setOnClickListener {
+            selectedHexBrush = 0
+            updateFsControls()
+            updateHexToolbarUi()
+            fsMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        btnBrush1.setOnClickListener {
+            selectedHexBrush = 1
+            updateFsControls()
+            updateHexToolbarUi()
+            fsMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        btnBrush2.setOnClickListener {
+            selectedHexBrush = 2
+            updateFsControls()
+            updateHexToolbarUi()
+            fsMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        btnMode.setOnClickListener {
+            selectedHexPaintAdd = !selectedHexPaintAdd
+            if (selectedHexPaintAdd && selectedPreferredHexKeys.isNotEmpty()) {
+                selectedPreferredHexKeys = RideStorage.healAndJoinSpHexKeys(selectedPreferredHexKeys)
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+            updateFsControls()
+            updateHexToolbarUi()
+            fsMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        }
+        for ((modeKey, btn) in scaleButtons) {
+            btn.setOnClickListener {
+                selectedHexGridMode = modeKey
+                updateFsControls()
+                updateHexToolbarUi()
+                fsMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+                binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+            }
+        }
+
+        fsMap.onPreferredKeysChanged = { keys ->
+            selectedPreferredHexKeys = keys
+            updateFsControls()
+            updateHexToolbarUi()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+
+        updateFsControls()
+        dialog.setContentView(root)
+        dialog.window?.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT
+        )
+
+        fsMap.ensureInitialized()
+        fsMap.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+        fsMap.jumpTo(startLat, startLng, startZoom)
+        fsMap.onResume()
+
+        dialog.setOnDismissListener {
+            val (endLat, endLng, endZoom) = fsMap.getViewport()
+            fsMap.onPause()
+            binding.spHexPickerMapView.setState(selectedHexGridMode, selectedPreferredHexKeys, selectedHexBrush, selectedHexPaintAdd)
+            binding.spHexPickerMapView.jumpTo(endLat, endLng, endZoom)
+            updateHexToolbarUi()
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+
+        dialog.show()
+    }
+
+    private fun openFullscreenHeatmapDialog() {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B0F17"))
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+
+        val tvTitle = TextView(this).apply {
+            text = if (selectedHeatmapHour == null) {
+                "Mapa de Calor (Grade 500 m)"
+            } else {
+                String.format(Locale("pt", "BR"), "Mapa de Calor · %02dh", selectedHeatmapHour)
+            }
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        }
+        topBar.addView(
+            tvTitle,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+
+        val btnClose = Button(this).apply {
+            text = "Fechar ✕"
+            isAllCaps = false
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            minimumWidth = 0
+            minWidth = 0
+            minimumHeight = dp(34)
+            minHeight = dp(34)
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener { dialog.dismiss() }
+        }
+        topBar.addView(btnClose, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)))
+        root.addView(
+            topBar,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        val fsHeat = RealHexMapView(this)
+        root.addView(
+            fsHeat,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+
+        val tvZoneInfo = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            text = "Toque em qualquer hexágono colorido para ver detalhes da região."
+        }
+        root.addView(
+            tvZoneInfo,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        fun renderZoneInfo(zone: HeatmapHexZone) {
+            val nextHour = (zone.peakHour + 1) % 24
+            val peakStr = String.format(Locale("pt", "BR"), "%02dh–%02dh", zone.peakHour, nextHour)
+            tvZoneInfo.text = "${zone.region} · Aceite ${zone.acceptRatePct}% (${zone.acceptedCount}/${zone.totalOffers}) · " +
+                "${RideCalculator.formatBRL(zone.avgPerHour)}/h · ${RideCalculator.formatBRL(zone.avgPerKm)}/km · Pico $peakStr"
+            showSelectedHexZoneDetail(zone)
+        }
+
+        fsHeat.onZoneSelected = { zone ->
+            renderZoneInfo(zone)
+        }
+
+        dialog.setContentView(root)
+        dialog.window?.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT
+        )
+
+        val zones = RideStorage.buildHeatmapHexZonesFromCards(cachedHeatmapCards, selectedHeatmapHour)
+        fsHeat.ensureInitialized()
+        fsHeat.onResume()
+        fsHeat.setZones(zones, keepSelection = false)
+        fsHeat.getSelectedZone()?.let { renderZoneInfo(it) }
+        fsHeat.post { fsHeat.centerOnDriverOrZones() }
+
+        dialog.setOnDismissListener {
+            fsHeat.onPause()
+        }
+
+        dialog.show()
     }
 
     private fun normalizeSpSearch(input: String): String {

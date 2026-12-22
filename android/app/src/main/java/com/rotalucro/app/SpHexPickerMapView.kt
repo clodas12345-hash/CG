@@ -298,6 +298,13 @@ class SpHexPickerMapView @JvmOverloads constructor(
         }
     }
 
+    fun getViewport(): Triple<Double, Double, Double> {
+        val mv = mapView
+        val center = if (mv != null) currentSafeCenter() else desiredCenter
+        val zoom = mv?.zoomLevelDouble ?: desiredZoom
+        return Triple(center.latitude, center.longitude, zoom)
+    }
+
     private fun handleMapTap(point: GeoPoint) {
         val mv = mapView ?: return
         // Evita gravar toques fantasmas em (0, 0) antes do mapa centralizar

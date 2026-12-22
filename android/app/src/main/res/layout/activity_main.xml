@@ -1868,21 +1868,51 @@
                         android:orientation="vertical"
                         android:padding="14dp">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Mapa de Calor Hexagonal (500 m)"
-                            android:textColor="#FFFFFF"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Hexágonos de 500 metros de distância. Toque para ver o índice de aceite."
-                            android:textColor="#94A3B8"
-                            android:textSize="11.5sp" />
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Mapa de Calor Hexagonal (500 m)"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="16sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="Hexágonos de 500 metros de distância. Toque para ver o índice de aceite."
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11.5sp" />
+                            </LinearLayout>
+
+                            <Button
+                                android:id="@+id/btnExpandHeatmap"
+                                android:layout_width="wrap_content"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="8dp"
+                                android:backgroundTint="#1E293B"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="Tela cheia ⤢"
+                                android:textAllCaps="false"
+                                android:textColor="#6EE7B7"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <HorizontalScrollView
                             android:layout_width="match_parent"
@@ -1901,7 +1931,7 @@
                         <com.rotalucro.app.RealHexMapView
                             android:id="@+id/hexHeatmapView"
                             android:layout_width="match_parent"
-                            android:layout_height="340dp"
+                            android:layout_height="520dp"
                             android:layout_marginTop="10dp" />
 
                         <LinearLayout
@@ -2298,21 +2328,51 @@
                         android:orientation="vertical"
                         android:padding="14dp">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Mapa Hexagonal de São Paulo"
-                            android:textColor="#FFFFFF"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Toque em um hexágono verde para marcar e toque de novo para desmarcar. Afaste o zoom para regiões inteiras ou aproxime até 500 m²."
-                            android:textColor="#94A3B8"
-                            android:textSize="11.5sp" />
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Mapa Hexagonal de São Paulo"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="16sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="Toque em um hexágono verde para marcar e toque de novo para desmarcar. Use Tela cheia para ampliar ainda mais."
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11.5sp" />
+                            </LinearLayout>
+
+                            <Button
+                                android:id="@+id/btnExpandSpHexMap"
+                                android:layout_width="wrap_content"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="8dp"
+                                android:backgroundTint="#047857"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="Tela cheia ⤢"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <!-- Scale Mode: Auto (Zoom) | Macro 6km | Bairro 500m | Micro 500m² -->
                         <LinearLayout
@@ -2475,7 +2535,7 @@
                         <com.rotalucro.app.SpHexPickerMapView
                             android:id="@+id/spHexPickerMapView"
                             android:layout_width="match_parent"
-                            android:layout_height="340dp"
+                            android:layout_height="560dp"
                             android:layout_marginTop="8dp" />
 
                         <TextView
