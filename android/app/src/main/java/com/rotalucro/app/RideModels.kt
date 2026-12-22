@@ -3,8 +3,11 @@ package com.rotalucro.app
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -65,6 +68,13 @@ data class DriverSettings(
     val fuelPricePerLiter: Double = 5.89,
     val consumptionKmPerLiter: Double = 11.5,
     val maintenancePerKm: Double = 0.14,
+    val vehicleType: String = VEHICLE_COMBUSTION, // "combustion" | "hybrid" | "electric"
+    val hybridConsumptionKmPerLiter: Double = 18.5,
+    val hybridMaintenancePerKm: Double = 0.11,
+    val hybridElectricSharePct: Int = 0, // 0 = HEV auto-recarregável, 1..100 = PHEV plug-in
+    val electricityPricePerKwh: Double = 0.85,
+    val electricEfficiencyKmPerKwh: Double = 6.8,
+    val electricMaintenancePerKm: Double = 0.07,
     val clickerEnabled: Boolean = false,
     val clickerTargetPackage: String = PACKAGE_INDRIVE,
     val clickerMode: ClickerMode = ClickerMode.ALTERNATE,
@@ -107,19 +117,51 @@ data class DriverSettings(
     val preferredHexKeys: Set<String> = emptySet()
 ) {
     companion object {
+        const val VEHICLE_COMBUSTION = "combustion"
+        const val VEHICLE_HYBRID = "hybrid"
+        const val VEHICLE_ELECTRIC = "electric"
+
         const val PACKAGE_UBER = "com.ubercab.driver"
         const val PACKAGE_99 = "com.app99.driver"
         const val PACKAGE_99_LEGACY = "com.taxis99.driver"
         const val PACKAGE_99_DIDI = "com.didiglobal.driver"
         const val PACKAGE_INDRIVE = "sinet.startup.inDriver"
 
-        val PACKAGES_99 = setOf(PACKAGE_99, PACKAGE_99_LEGACY, PACKAGE_99_DIDI)
+        val PACKAGES_99 = setOf(
+            PACKAGE_99,
+            PACKAGE_99_LEGACY,
+            PACKAGE_99_DIDI,
+            "com.app99",
+            "com.taxis99",
+            "com.app99.motorista",
+            "com.taxis99.motorista",
+            "com.didi.global.driver",
+            "com.didi.brazil.driver",
+            "com.didi.driver",
+            "com.didichuxing.driver",
+            "com.nine9.driver",
+            "com.xiaojukeji.didi.global.driver",
+            "com.xiaojukeji.didi.brazil.driver"
+        )
+
+        private fun isIgnoredSystemOrSelfPackage(lowerPkg: String): Boolean {
+            return lowerPkg.isBlank() ||
+                lowerPkg.contains("rotalucro") ||
+                lowerPkg.startsWith("com.android.") ||
+                lowerPkg == "android" ||
+                lowerPkg.startsWith("com.google.android.") ||
+                lowerPkg.startsWith("com.samsung.android.")
+        }
+
+        fun isUberPackage(pkg: String): Boolean {
+            val p = pkg.lowercase(Locale.ROOT).trim()
+            if (isIgnoredSystemOrSelfPackage(p)) return false
+            return p == PACKAGE_UBER || p.contains("ubercab")
+        }
 
         fun is99Package(pkg: String): Boolean {
-            val p = pkg.lowercase(Locale.ROOT)
-            if (p.isBlank() || p.contains("rotalucro") || p.startsWith("com.android.") || p == "android") {
-                return false
-            }
+            val p = pkg.lowercase(Locale.ROOT).trim()
+            if (isIgnoredSystemOrSelfPackage(p)) return false
             return p in PACKAGES_99 ||
                 p.contains("taxis99") ||
                 p.contains("app99") ||
@@ -128,14 +170,37 @@ data class DriverSettings(
                 p.contains("xiaojukeji") ||
                 p.contains("nine9") ||
                 p.contains("ninenine") ||
-                (p.contains("didi") && p.contains("driver")) ||
-                Regex("(?:^|\\.)99(?:$|\\.|driver|motorista|taxi)").containsMatchIn(p)
+                p.contains("99motorista") ||
+                p.contains("motorista99") ||
+                p.contains("driver99") ||
+                p.contains("99pop") ||
+                (p.contains("didi") && (p.contains("driver") || p.contains("motorista") || p.contains("taxi"))) ||
+                Regex("(?:^|[._\\-])99(?:$|[._\\-]|driver|motorista|taxi|app|pop)").containsMatchIn(p)
+        }
+
+        fun isInDrivePackage(pkg: String): Boolean {
+            val p = pkg.lowercase(Locale.ROOT).trim()
+            if (isIgnoredSystemOrSelfPackage(p)) return false
+            return p == PACKAGE_INDRIVE.lowercase(Locale.ROOT) ||
+                p.contains("indriver") ||
+                p.contains("indrive")
+        }
+
+        fun isMonitoredPackage(pkg: String): Boolean {
+            return isUberPackage(pkg) || is99Package(pkg) || isInDrivePackage(pkg)
+        }
+
+        fun appSlotKey(pkg: String): String = when {
+            isUberPackage(pkg) -> PACKAGE_UBER
+            is99Package(pkg) -> PACKAGE_99
+            isInDrivePackage(pkg) -> PACKAGE_INDRIVE
+            else -> pkg
         }
 
         fun appNameFromPackage(pkg: String): String = when {
-            pkg == PACKAGE_UBER -> "Uber"
+            isUberPackage(pkg) -> "Uber"
             is99Package(pkg) -> "99"
-            pkg == PACKAGE_INDRIVE -> "InDrive"
+            isInDrivePackage(pkg) -> "InDrive"
             else -> "Outro"
         }
     }
@@ -180,6 +245,12 @@ data class SavedRideCard(
 )
 
 object RideCalculator {
+    fun normalizeVehicleType(raw: String?): String = when (raw?.trim()?.lowercase(Locale.ROOT)) {
+        DriverSettings.VEHICLE_HYBRID, "hibrido", "híbrido" -> DriverSettings.VEHICLE_HYBRID
+        DriverSettings.VEHICLE_ELECTRIC, "eletrico", "elétrico", "bev", "ev" -> DriverSettings.VEHICLE_ELECTRIC
+        else -> DriverSettings.VEHICLE_COMBUSTION
+    }
+
     fun computeCostPerKm(
         fuelPricePerLiter: Double,
         consumptionKmPerLiter: Double,
@@ -189,6 +260,73 @@ object RideCalculator {
         val raw = (fuelPricePerLiter.coerceAtLeast(0.0) / safeCons) + maintenancePerKm.coerceAtLeast(0.0)
         return Math.round(raw * 100.0) / 100.0
     }
+
+    fun vehicleEnergyCostPerKm(
+        vehicleType: String,
+        fuelPricePerLiter: Double,
+        consumptionKmPerLiter: Double,
+        hybridConsumptionKmPerLiter: Double = 18.5,
+        hybridElectricSharePct: Int = 0,
+        electricityPricePerKwh: Double = 0.85,
+        electricEfficiencyKmPerKwh: Double = 6.8
+    ): Double {
+        val safeFuel = fuelPricePerLiter.coerceAtLeast(0.0)
+        val safeKwhPrice = electricityPricePerKwh.coerceAtLeast(0.0)
+        val safeElecEff = electricEfficiencyKmPerKwh.coerceAtLeast(0.5)
+        return when (normalizeVehicleType(vehicleType)) {
+            DriverSettings.VEHICLE_ELECTRIC -> safeKwhPrice / safeElecEff
+            DriverSettings.VEHICLE_HYBRID -> {
+                val safeHybridKmL = hybridConsumptionKmPerLiter.coerceAtLeast(0.5)
+                val fuelPerKm = safeFuel / safeHybridKmL
+                val elecPerKm = safeKwhPrice / safeElecEff
+                val share = hybridElectricSharePct.coerceIn(0, 100) / 100.0
+                (share * elecPerKm) + ((1.0 - share) * fuelPerKm)
+            }
+            else -> safeFuel / consumptionKmPerLiter.coerceAtLeast(0.5)
+        }
+    }
+
+    fun computeVehicleCostPerKm(
+        vehicleType: String,
+        fuelPricePerLiter: Double,
+        consumptionKmPerLiter: Double,
+        maintenancePerKm: Double,
+        hybridConsumptionKmPerLiter: Double = 18.5,
+        hybridMaintenancePerKm: Double = 0.11,
+        hybridElectricSharePct: Int = 0,
+        electricityPricePerKwh: Double = 0.85,
+        electricEfficiencyKmPerKwh: Double = 6.8,
+        electricMaintenancePerKm: Double = 0.07
+    ): Double {
+        val energyKm = vehicleEnergyCostPerKm(
+            vehicleType = vehicleType,
+            fuelPricePerLiter = fuelPricePerLiter,
+            consumptionKmPerLiter = consumptionKmPerLiter,
+            hybridConsumptionKmPerLiter = hybridConsumptionKmPerLiter,
+            hybridElectricSharePct = hybridElectricSharePct,
+            electricityPricePerKwh = electricityPricePerKwh,
+            electricEfficiencyKmPerKwh = electricEfficiencyKmPerKwh
+        )
+        val maint = when (normalizeVehicleType(vehicleType)) {
+            DriverSettings.VEHICLE_ELECTRIC -> electricMaintenancePerKm.coerceAtLeast(0.0)
+            DriverSettings.VEHICLE_HYBRID -> hybridMaintenancePerKm.coerceAtLeast(0.0)
+            else -> maintenancePerKm.coerceAtLeast(0.0)
+        }
+        return Math.round((energyKm + maint) * 100.0) / 100.0
+    }
+
+    fun computeVehicleCostPerKm(settings: DriverSettings): Double = computeVehicleCostPerKm(
+        vehicleType = settings.vehicleType,
+        fuelPricePerLiter = settings.fuelPricePerLiter,
+        consumptionKmPerLiter = settings.consumptionKmPerLiter,
+        maintenancePerKm = settings.maintenancePerKm,
+        hybridConsumptionKmPerLiter = settings.hybridConsumptionKmPerLiter,
+        hybridMaintenancePerKm = settings.hybridMaintenancePerKm,
+        hybridElectricSharePct = settings.hybridElectricSharePct,
+        electricityPricePerKwh = settings.electricityPricePerKwh,
+        electricEfficiencyKmPerKwh = settings.electricEfficiencyKmPerKwh,
+        electricMaintenancePerKm = settings.electricMaintenancePerKm
+    )
 
     fun calculate(offer: RideOffer, settings: DriverSettings): RideCalculation {
         val totalDist = (offer.pickupDistanceKm + offer.tripDistanceKm).coerceAtLeast(0.1)
@@ -343,11 +481,31 @@ object RideStorage {
             } catch (_: Exception) {
                 PopupPosition.LEFT
             }
-            val fuelPrice = json.optDouble("fuelPricePerLiter", 5.89)
-            val consumption = json.optDouble("consumptionKmPerLiter", 11.5)
-            val maintenance = json.optDouble("maintenancePerKm", 0.14)
-            val computedCost = RideCalculator.computeCostPerKm(fuelPrice, consumption, maintenance)
-            val storedCost = if (json.has("fuelPricePerLiter")) {
+            val vehicleType = RideCalculator.normalizeVehicleType(
+                json.optString("vehicleType", DriverSettings.VEHICLE_COMBUSTION)
+            )
+            val fuelPrice = json.optDouble("fuelPricePerLiter", 5.89).coerceAtLeast(0.0)
+            val consumption = json.optDouble("consumptionKmPerLiter", 11.5).coerceAtLeast(0.5)
+            val maintenance = json.optDouble("maintenancePerKm", 0.14).coerceAtLeast(0.0)
+            val hybridConsumption = json.optDouble("hybridConsumptionKmPerLiter", 18.5).coerceAtLeast(0.5)
+            val hybridMaintenance = json.optDouble("hybridMaintenancePerKm", 0.11).coerceAtLeast(0.0)
+            val hybridElectricShare = json.optInt("hybridElectricSharePct", 0).coerceIn(0, 100)
+            val electricityPrice = json.optDouble("electricityPricePerKwh", 0.85).coerceAtLeast(0.0)
+            val electricEfficiency = json.optDouble("electricEfficiencyKmPerKwh", 6.8).coerceAtLeast(0.5)
+            val electricMaintenance = json.optDouble("electricMaintenancePerKm", 0.07).coerceAtLeast(0.0)
+            val computedCost = RideCalculator.computeVehicleCostPerKm(
+                vehicleType = vehicleType,
+                fuelPricePerLiter = fuelPrice,
+                consumptionKmPerLiter = consumption,
+                maintenancePerKm = maintenance,
+                hybridConsumptionKmPerLiter = hybridConsumption,
+                hybridMaintenancePerKm = hybridMaintenance,
+                hybridElectricSharePct = hybridElectricShare,
+                electricityPricePerKwh = electricityPrice,
+                electricEfficiencyKmPerKwh = electricEfficiency,
+                electricMaintenancePerKm = electricMaintenance
+            )
+            val storedCost = if (json.has("fuelPricePerLiter") || json.has("vehicleType") || json.has("electricityPricePerKwh")) {
                 computedCost
             } else {
                 json.optDouble("costPerKm", computedCost)
@@ -361,6 +519,13 @@ object RideStorage {
                 fuelPricePerLiter = fuelPrice,
                 consumptionKmPerLiter = consumption,
                 maintenancePerKm = maintenance,
+                vehicleType = vehicleType,
+                hybridConsumptionKmPerLiter = hybridConsumption,
+                hybridMaintenancePerKm = hybridMaintenance,
+                hybridElectricSharePct = hybridElectricShare,
+                electricityPricePerKwh = electricityPrice,
+                electricEfficiencyKmPerKwh = electricEfficiency,
+                electricMaintenancePerKm = electricMaintenance,
                 clickerEnabled = json.optBoolean("clickerEnabled", false),
                 clickerTargetPackage = json.optString("clickerTargetPackage", DriverSettings.PACKAGE_INDRIVE),
                 clickerMode = clickerMode,
@@ -460,10 +625,17 @@ object RideStorage {
             put("minPerKmYellow", settings.minPerKmYellow)
             put("minPerHourGreen", settings.minPerHourGreen)
             put("minPerHourYellow", settings.minPerHourYellow)
-            put("costPerKm", settings.costPerKm)
+            put("costPerKm", RideCalculator.computeVehicleCostPerKm(settings))
             put("fuelPricePerLiter", settings.fuelPricePerLiter)
             put("consumptionKmPerLiter", settings.consumptionKmPerLiter)
             put("maintenancePerKm", settings.maintenancePerKm)
+            put("vehicleType", RideCalculator.normalizeVehicleType(settings.vehicleType))
+            put("hybridConsumptionKmPerLiter", settings.hybridConsumptionKmPerLiter)
+            put("hybridMaintenancePerKm", settings.hybridMaintenancePerKm)
+            put("hybridElectricSharePct", settings.hybridElectricSharePct.coerceIn(0, 100))
+            put("electricityPricePerKwh", settings.electricityPricePerKwh)
+            put("electricEfficiencyKmPerKwh", settings.electricEfficiencyKmPerKwh)
+            put("electricMaintenancePerKm", settings.electricMaintenancePerKm)
             put("clickerEnabled", settings.clickerEnabled)
             put("clickerTargetPackage", settings.clickerTargetPackage)
             put("clickerMode", settings.clickerMode.name)
@@ -629,10 +801,78 @@ object RideStorage {
             .apply()
     }
 
+    private fun isPlaceholderAddr(addr: String): Boolean {
+        val lower = addr.trim().lowercase(Locale.ROOT)
+        return lower.length < 5 ||
+            lower.startsWith("embarque detectado") ||
+            lower.startsWith("destino detectado") ||
+            lower.startsWith("endereço não") ||
+            lower.startsWith("endereco nao") ||
+            lower.startsWith("destino não") ||
+            lower.startsWith("destino nao")
+    }
+
+    private fun isNearDuplicateCard(a: SavedRideCard, b: SavedRideCard): Boolean {
+        if (DriverSettings.appSlotKey(a.offer.packageName) != DriverSettings.appSlotKey(b.offer.packageName)) {
+            return false
+        }
+        if (abs(a.offer.timestamp - b.offer.timestamp) > 90_000L) return false
+        if (abs(a.offer.fareBRL - b.offer.fareBRL) > 0.15) return false
+
+        val aOrigin = a.offer.originAddress.trim().lowercase(Locale.ROOT)
+        val bOrigin = b.offer.originAddress.trim().lowercase(Locale.ROOT)
+        val aDest = a.offer.destinationAddress.trim().lowercase(Locale.ROOT)
+        val bDest = b.offer.destinationAddress.trim().lowercase(Locale.ROOT)
+        if (!isPlaceholderAddr(aOrigin) && !isPlaceholderAddr(bOrigin) && aOrigin == bOrigin) {
+            if (isPlaceholderAddr(aDest) || isPlaceholderAddr(bDest) || aDest == bDest) return true
+        }
+        return abs(a.calc.totalDistanceKm - b.calc.totalDistanceKm) <= 0.25 &&
+            abs(a.calc.totalTimeMin - b.calc.totalTimeMin) <= 1
+    }
+
+    private fun decisionPriority(decision: String): Int = when (decision) {
+        "ACCEPTED" -> 3
+        "REJECTED" -> 2
+        else -> 1
+    }
+
+    private fun mergeDuplicateCard(existing: SavedRideCard, incoming: SavedRideCard): SavedRideCard {
+        val bestDecision = if (decisionPriority(incoming.decision) >= decisionPriority(existing.decision)) {
+            incoming.decision
+        } else {
+            existing.decision
+        }
+        val bestOrigin = if (!isPlaceholderAddr(incoming.offer.originAddress)) incoming.offer.originAddress else existing.offer.originAddress
+        val bestDest = if (!isPlaceholderAddr(incoming.offer.destinationAddress)) incoming.offer.destinationAddress else existing.offer.destinationAddress
+        val bestRegion = if (!isPlaceholderAddr(bestOrigin)) RideCalculator.extractRegion(bestOrigin) else existing.offer.originRegion
+        val bestOffer = existing.offer.copy(
+            id = existing.offer.id,
+            timestamp = maxOf(existing.offer.timestamp, incoming.offer.timestamp),
+            originAddress = bestOrigin,
+            destinationAddress = bestDest,
+            originRegion = bestRegion,
+            originLat = incoming.offer.originLat ?: existing.offer.originLat,
+            originLng = incoming.offer.originLng ?: existing.offer.originLng,
+            passengerRating = if (incoming.offer.passengerRating != "—") incoming.offer.passengerRating else existing.offer.passengerRating,
+            category = if (incoming.offer.category != "Padrão") incoming.offer.category else existing.offer.category
+        )
+        val bestCalc = if (incoming.calc.totalDistanceKm > existing.calc.totalDistanceKm) incoming.calc else existing.calc
+        return SavedRideCard(offer = bestOffer, calc = bestCalc, decision = bestDecision)
+    }
+
     private fun upsertHeatmapArchive(context: Context, card: SavedRideCard) {
         val archive = loadHeatmapCards(context).toMutableList()
-        archive.removeAll { it.offer.id == card.offer.id }
-        archive.add(0, card)
+        val exactIdx = archive.indexOfFirst { it.offer.id == card.offer.id }
+        if (exactIdx >= 0) {
+            archive[exactIdx] = mergeDuplicateCard(archive[exactIdx], card)
+        } else {
+            val dupIdx = archive.indexOfFirst { isNearDuplicateCard(it, card) }
+            if (dupIdx >= 0) {
+                archive[dupIdx] = mergeDuplicateCard(archive[dupIdx], card)
+            } else {
+                archive.add(0, card)
+            }
+        }
         persistHeatmapArchive(context, archive)
     }
 
@@ -648,8 +888,19 @@ object RideStorage {
 
     fun saveCard(context: Context, card: SavedRideCard) {
         val existing = loadCards(context).toMutableList()
-        existing.removeAll { it.offer.id == card.offer.id }
-        existing.add(0, card)
+        val exactIdx = existing.indexOfFirst { it.offer.id == card.offer.id }
+        if (exactIdx >= 0) {
+            existing[exactIdx] = mergeDuplicateCard(existing[exactIdx], card)
+        } else {
+            val dupIdx = existing.indexOfFirst { isNearDuplicateCard(it, card) }
+            if (dupIdx >= 0) {
+                val merged = mergeDuplicateCard(existing[dupIdx], card)
+                existing.removeAt(dupIdx)
+                existing.add(0, merged)
+            } else {
+                existing.add(0, card)
+            }
+        }
         persistCards(context, existing.take(150))
         // Arquivo independente para que o mapa de calor fique salvo mesmo após excluir corridas
         upsertHeatmapArchive(context, card)
@@ -735,64 +986,242 @@ object RideStorage {
         return archive
     }
 
-    fun buildHeatmapSummary(context: Context): List<String> =
-        buildHeatmapSummaryFromCards(loadCards(context))
+    fun isRealisticRideCard(card: SavedRideCard): Boolean {
+        val fare = card.offer.fareBRL
+        val dist = card.calc.totalDistanceKm
+        val mins = card.calc.totalTimeMin
+        if (fare < 4.0 || fare > 1500.0) return false
+        if (dist < 0.35 || mins < 2) return false
+        if (card.calc.grossPerHour > 240.0 || card.calc.grossPerKm > 15.0) return false
+        return true
+    }
 
-    fun buildHeatmapSummaryFromCards(cards: List<SavedRideCard>): List<String> {
-        val invalidRegions = listOf(
-            "embarque detectado",
-            "destino detectado",
-            "endereço não",
-            "destino não",
-            "origem não",
-            "entrada manual",
-            "simulação",
-            "hoje",
-            "amanhã",
-            "amanha",
-            "ontem"
+    fun dedupeCardsForStats(cards: List<SavedRideCard>): List<SavedRideCard> {
+        if (cards.size <= 1) return cards
+        val ordered = cards.sortedByDescending { it.offer.timestamp }
+        val result = mutableListOf<SavedRideCard>()
+        for (card in ordered) {
+            val dupIdx = result.indexOfFirst { isNearDuplicateCard(it, card) }
+            if (dupIdx >= 0) {
+                result[dupIdx] = mergeDuplicateCard(result[dupIdx], card)
+            } else {
+                result.add(card)
+            }
+        }
+        return result
+    }
+
+    fun computeWeightedPerHourAndKm(cards: List<SavedRideCard>): Pair<Double, Double> {
+        if (cards.isEmpty()) return Pair(0.0, 0.0)
+        val valid = cards.filter { isRealisticRideCard(it) }.ifEmpty { cards }
+        val totalFare = valid.sumOf { it.offer.fareBRL }
+        val totalMin = valid.sumOf { it.calc.totalTimeMin }
+        val totalKm = valid.sumOf { it.calc.totalDistanceKm }
+        val avgPerHour = if (totalMin > 0) (totalFare / totalMin) * 60.0 else 0.0
+        val avgPerKm = if (totalKm > 0.0) totalFare / totalKm else 0.0
+        return Pair(avgPerHour, avgPerKm)
+    }
+
+    fun dayKeyFromTimestamp(ts: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = ts }
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
         )
+    }
 
-        // Somente corridas efetivamente ACEITAS entram no mapa de calor
-        val acceptedCards = cards.filter { it.decision == "ACCEPTED" }
-        if (acceptedCards.isEmpty()) return emptyList()
+    fun todayDayKey(nowMs: Long = System.currentTimeMillis()): String = dayKeyFromTimestamp(nowMs)
 
-        // Agrupa de hora em hora (00h–01h, 01h–02h, ..., 23h–00h)
-        val byHour = acceptedCards.groupBy { card ->
+    fun yesterdayDayKey(nowMs: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return dayKeyFromTimestamp(cal.timeInMillis)
+    }
+
+    fun formatDayLabel(dayKey: String, nowMs: Long = System.currentTimeMillis()): String {
+        val today = todayDayKey(nowMs)
+        val yesterday = yesterdayDayKey(nowMs)
+        val parts = dayKey.split("-")
+        val shortDate = if (parts.size == 3) "${parts[2]}/${parts[1]}" else dayKey
+        if (dayKey == today) return "Hoje ($shortDate)"
+        if (dayKey == yesterday) return "Ontem ($shortDate)"
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dayKey)
+            if (parsed != null) {
+                val dow = SimpleDateFormat("EEE", Locale("pt", "BR")).format(parsed)
+                    .replace(".", "")
+                    .replaceFirstChar { it.uppercase() }
+                "$dow ($shortDate)"
+            } else {
+                shortDate
+            }
+        } catch (_: Exception) {
+            shortDate
+        }
+    }
+
+    fun filterCardsByPeriod(
+        cards: List<SavedRideCard>,
+        period: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<SavedRideCard> {
+        val clean = dedupeCardsForStats(cards)
+        return when (period.uppercase(Locale.ROOT)) {
+            "TODAY" -> {
+                val key = todayDayKey(nowMs)
+                clean.filter { dayKeyFromTimestamp(it.offer.timestamp) == key }
+            }
+            "YESTERDAY" -> {
+                val key = yesterdayDayKey(nowMs)
+                clean.filter { dayKeyFromTimestamp(it.offer.timestamp) == key }
+            }
+            "7D" -> {
+                val cal = Calendar.getInstance().apply {
+                    timeInMillis = nowMs
+                    add(Calendar.DAY_OF_YEAR, -6)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val cutoff = cal.timeInMillis
+                clean.filter { it.offer.timestamp >= cutoff }
+            }
+            else -> clean
+        }
+    }
+
+    fun getAvailableDayKeysFromCards(
+        cards: List<SavedRideCard>,
+        acceptedOnly: Boolean = false
+    ): List<String> {
+        val clean = dedupeCardsForStats(cards)
+        val filtered = if (acceptedOnly) clean.filter { it.decision == "ACCEPTED" } else clean
+        return filtered
+            .map { dayKeyFromTimestamp(it.offer.timestamp) }
+            .distinct()
+            .sortedDescending()
+    }
+
+    fun buildDayComparisonSummariesFromCards(
+        cards: List<SavedRideCard>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<DayComparisonSummary> {
+        val clean = dedupeCardsForStats(cards)
+        if (clean.isEmpty()) return emptyList()
+        val byDay = clean.groupBy { dayKeyFromTimestamp(it.offer.timestamp) }
+        return byDay.entries
+            .sortedByDescending { it.key }
+            .map { (key, dayCards) ->
+                val accepted = dayCards.filter { it.decision == "ACCEPTED" }
+                val rejected = dayCards.filter { it.decision == "REJECTED" }
+                val greenCount = dayCards.count { it.calc.verdict == RideVerdict.GREEN }
+                val greenPct = ((greenCount * 100.0) / dayCards.size.coerceAtLeast(1)).roundToInt().coerceIn(0, 100)
+                val (avgHour, avgKm) = computeWeightedPerHourAndKm(dayCards)
+                val (accHour, accKm) = computeWeightedPerHourAndKm(accepted)
+                val accGross = accepted.sumOf { it.offer.fareBRL }
+                val accNet = accepted.sumOf { it.calc.netProfitBRL }
+                DayComparisonSummary(
+                    dayKey = key,
+                    label = formatDayLabel(key, nowMs),
+                    analyzedCount = dayCards.size,
+                    acceptedCount = accepted.size,
+                    rejectedCount = rejected.size,
+                    greenCount = greenCount,
+                    greenRatePct = greenPct,
+                    avgPerHourBRL = avgHour,
+                    avgPerKmBRL = avgKm,
+                    acceptedAvgPerHourBRL = accHour,
+                    acceptedAvgPerKmBRL = accKm,
+                    acceptedGrossBRL = accGross,
+                    acceptedNetBRL = accNet
+                )
+            }
+    }
+
+    fun buildHourlyBreakdownForDayFromCards(
+        cards: List<SavedRideCard>,
+        dayKey: String,
+        acceptedOnly: Boolean = true
+    ): List<HourlyBreakdownEntry> {
+        val clean = dedupeCardsForStats(cards)
+            .filter { dayKeyFromTimestamp(it.offer.timestamp) == dayKey }
+        if (clean.isEmpty()) return emptyList()
+
+        val allByHour = clean.groupBy { card ->
             Calendar.getInstance().apply { timeInMillis = card.offer.timestamp }.get(Calendar.HOUR_OF_DAY)
         }
 
-        return byHour.entries
-            .sortedBy { it.key }
+        val targetCards = if (acceptedOnly) clean.filter { it.decision == "ACCEPTED" } else clean
+        if (targetCards.isEmpty()) return emptyList()
+
+        val grouped = targetCards.groupBy { card ->
+            Calendar.getInstance().apply { timeInMillis = card.offer.timestamp }.get(Calendar.HOUR_OF_DAY)
+        }
+
+        return grouped.entries
+            .sortedByDescending { it.key }
             .map { (hour, list) ->
                 val nextHour = (hour + 1) % 24
                 val slotLabel = String.format(Locale("pt", "BR"), "%02dh–%02dh", hour, nextHour)
-                val countLabel = if (list.size == 1) "1 aceita" else "${list.size} aceitas"
-                val avgPerHour = list.map { it.calc.grossPerHour }.average()
-                val avgPerKm = list.map { it.calc.grossPerKm }.average()
+                val (avgPerHour, avgPerKm) = computeWeightedPerHourAndKm(list)
+                val totalGross = list.sumOf { it.offer.fareBRL }
                 val totalNet = list.sumOf { it.calc.netProfitBRL }
-
+                val allInHour = allByHour[hour].orEmpty()
+                val greenCount = allInHour.count { it.calc.verdict == RideVerdict.GREEN }
                 val topRegions = list
-                    .map { it.offer.originRegion.trim() }
-                    .filter { r ->
-                        val rl = r.lowercase(Locale.ROOT)
-                        rl.length >= 3 && invalidRegions.none { rl.startsWith(it) }
-                    }
+                    .mapNotNull { resolveHeatmapRegion(it) }
                     .groupingBy { it }
                     .eachCount()
                     .entries
                     .sortedByDescending { it.value }
                     .take(3)
-                    .joinToString(", ") { (name, cnt) -> "$name ($cnt)" }
-
-                val baseLine = "$slotLabel · $countLabel · ${RideCalculator.formatBRL(avgPerHour)}/h · " +
-                    "${RideCalculator.formatBRL(avgPerKm)}/km · Líq. ${RideCalculator.formatBRL(totalNet)}"
-                if (topRegions.isNotEmpty()) {
-                    "$baseLine\n  Regiões: $topRegions"
-                } else {
-                    baseLine
-                }
+                    .map { "${it.key} (${it.value})" }
+                HourlyBreakdownEntry(
+                    dayKey = dayKey,
+                    hour = hour,
+                    slotLabel = slotLabel,
+                    acceptedCount = list.count { it.decision == "ACCEPTED" },
+                    analyzedCount = allInHour.size,
+                    greenCount = greenCount,
+                    avgPerHourBRL = avgPerHour,
+                    avgPerKmBRL = avgPerKm,
+                    totalGrossBRL = totalGross,
+                    totalNetBRL = totalNet,
+                    topRegions = topRegions
+                )
             }
+    }
+
+    fun buildHeatmapSummary(context: Context): List<String> =
+        buildHeatmapSummaryFromCards(loadCards(context))
+
+    fun buildHeatmapSummaryFromCards(cards: List<SavedRideCard>): List<String> {
+        val clean = dedupeCardsForStats(cards)
+        val acceptedCards = clean.filter { it.decision == "ACCEPTED" }
+        if (acceptedCards.isEmpty()) return emptyList()
+
+        val targetDay = todayDayKey().let { today ->
+            if (acceptedCards.any { dayKeyFromTimestamp(it.offer.timestamp) == today }) today
+            else getAvailableDayKeysFromCards(acceptedCards, acceptedOnly = true).firstOrNull() ?: today
+        }
+        val entries = buildHourlyBreakdownForDayFromCards(clean, targetDay, acceptedOnly = true)
+        return entries.map { entry ->
+            val countLabel = if (entry.acceptedCount == 1) "1 aceita" else "${entry.acceptedCount} aceitas"
+            val offersLabel = if (entry.analyzedCount > entry.acceptedCount) " de ${entry.analyzedCount} ofertas" else ""
+            val baseLine = "${entry.slotLabel} · $countLabel$offersLabel · ${RideCalculator.formatBRL(entry.avgPerHourBRL)}/h · " +
+                "${RideCalculator.formatBRL(entry.avgPerKmBRL)}/km · Líq. ${RideCalculator.formatBRL(entry.totalNetBRL)}"
+            if (entry.topRegions.isNotEmpty()) {
+                "$baseLine\n  Regiões: ${entry.topRegions.joinToString(", ")}"
+            } else {
+                baseLine
+            }
+        }
     }
 
     private val invalidHeatmapRegions = listOf(
@@ -1709,21 +2138,27 @@ object RideStorage {
     fun buildSummaryKpis(context: Context): RideSummaryKpis =
         buildSummaryKpisFromCards(loadCards(context))
 
-    fun buildSummaryKpisFromCards(cards: List<SavedRideCard>): RideSummaryKpis {
-        if (cards.isEmpty()) {
+    fun buildSummaryKpisFromCards(
+        cards: List<SavedRideCard>,
+        period: String = "ALL",
+        nowMs: Long = System.currentTimeMillis()
+    ): RideSummaryKpis {
+        val scoped = filterCardsByPeriod(cards, period, nowMs)
+        if (scoped.isEmpty()) {
             return RideSummaryKpis(
                 totalAnalyzed = 0,
+                acceptedCount = 0,
                 greenRatePct = 0,
                 avgPerHourBRL = 0.0,
                 avgPerKmBRL = 0.0
             )
         }
-        val greenCount = cards.count { it.calc.verdict == RideVerdict.GREEN }
-        val greenPct = ((greenCount * 100.0) / cards.size).roundToInt().coerceIn(0, 100)
-        val avgHour = cards.map { it.calc.grossPerHour }.average()
-        val avgKm = cards.map { it.calc.grossPerKm }.average()
+        val greenCount = scoped.count { it.calc.verdict == RideVerdict.GREEN }
+        val greenPct = ((greenCount * 100.0) / scoped.size).roundToInt().coerceIn(0, 100)
+        val (avgHour, avgKm) = computeWeightedPerHourAndKm(scoped)
         return RideSummaryKpis(
-            totalAnalyzed = cards.size,
+            totalAnalyzed = scoped.size,
+            acceptedCount = scoped.count { it.decision == "ACCEPTED" },
             greenRatePct = greenPct,
             avgPerHourBRL = avgHour,
             avgPerKmBRL = avgKm
@@ -1734,7 +2169,7 @@ object RideStorage {
         buildHeatmapHexZonesFromCards(loadCards(context), filterHour)
 
     fun buildHeatmapHexZonesFromCards(cardsInput: List<SavedRideCard>, filterHour: Int? = null): List<HeatmapHexZone> {
-        val allCards = cardsInput.filter { card ->
+        val allCards = dedupeCardsForStats(cardsInput).filter { card ->
             if (filterHour == null) true
             else Calendar.getInstance().apply { timeInMillis = card.offer.timestamp }.get(Calendar.HOUR_OF_DAY) == filterHour
         }
@@ -1770,8 +2205,7 @@ object RideStorage {
                 val totalOffers = cards.size
                 val acceptedCount = accepted.size
                 val acceptRatePct = ((acceptedCount * 100.0) / totalOffers.coerceAtLeast(1)).toInt().coerceIn(1, 100)
-                val avgPerHour = accepted.map { it.calc.grossPerHour }.average()
-                val avgPerKm = accepted.map { it.calc.grossPerKm }.average()
+                val (avgPerHour, avgPerKm) = computeWeightedPerHourAndKm(accepted)
                 val totalNet = accepted.sumOf { it.calc.netProfitBRL }
                 val peakHour = accepted
                     .map { Calendar.getInstance().apply { timeInMillis = it.offer.timestamp }.get(Calendar.HOUR_OF_DAY) }
@@ -1842,8 +2276,7 @@ object RideStorage {
             val totalOffers = cards.size
             val acceptedCount = accepted.size
             val acceptRatePct = ((acceptedCount * 100.0) / totalOffers.coerceAtLeast(1)).toInt().coerceIn(1, 100)
-            val avgPerHour = accepted.map { it.calc.grossPerHour }.average()
-            val avgPerKm = accepted.map { it.calc.grossPerKm }.average()
+            val (avgPerHour, avgPerKm) = computeWeightedPerHourAndKm(accepted)
             val totalNet = accepted.sumOf { it.calc.netProfitBRL }
             val peakHour = accepted
                 .map { Calendar.getInstance().apply { timeInMillis = it.offer.timestamp }.get(Calendar.HOUR_OF_DAY) }
@@ -1899,7 +2332,38 @@ data class RideSummaryKpis(
     val totalAnalyzed: Int,
     val greenRatePct: Int,
     val avgPerHourBRL: Double,
-    val avgPerKmBRL: Double
+    val avgPerKmBRL: Double,
+    val acceptedCount: Int = 0
+)
+
+data class DayComparisonSummary(
+    val dayKey: String,
+    val label: String,
+    val analyzedCount: Int,
+    val acceptedCount: Int,
+    val rejectedCount: Int,
+    val greenCount: Int,
+    val greenRatePct: Int,
+    val avgPerHourBRL: Double,
+    val avgPerKmBRL: Double,
+    val acceptedAvgPerHourBRL: Double,
+    val acceptedAvgPerKmBRL: Double,
+    val acceptedGrossBRL: Double,
+    val acceptedNetBRL: Double
+)
+
+data class HourlyBreakdownEntry(
+    val dayKey: String,
+    val hour: Int,
+    val slotLabel: String,
+    val acceptedCount: Int,
+    val analyzedCount: Int,
+    val greenCount: Int,
+    val avgPerHourBRL: Double,
+    val avgPerKmBRL: Double,
+    val totalGrossBRL: Double,
+    val totalNetBRL: Double,
+    val topRegions: List<String>
 )
 
 data class HeatmapHexZone(

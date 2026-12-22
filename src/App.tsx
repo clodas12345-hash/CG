@@ -1,5 +1,6 @@
 import {
   Activity,
+  CalendarDays,
   Flame,
   History,
   Moon,
@@ -8,6 +9,7 @@ import {
   Smartphone,
   Sun,
   Tablet,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutGiroCertoModal } from './components/AboutGiroCertoModal';
@@ -34,6 +36,17 @@ import type {
   SplitZoneId,
 } from './types/ride';
 import { DEFAULT_AUTO_ACCEPT_CONFIG } from './types/ride';
+import {
+  buildDayComparisonSummaries,
+  computeWeightedStats,
+  dedupeRideRecords,
+  filterRecordsByPeriod,
+  isNearDuplicateOffer,
+  mergeRideRecord,
+  todayDayKey,
+  yesterdayDayKey,
+  type KpiPeriod,
+} from './utils/rideAnalytics';
 import {
   calculateRideMetrics,
   createSimulatedRide,
@@ -82,7 +95,7 @@ function loadInitialHistory(): AnalyzedRideRecord[] {
     const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? dedupeRideRecords(parsed) : [];
   } catch {
     return [];
   }
@@ -153,6 +166,8 @@ export default function App() {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isLogoZoomOpen, setIsLogoZoomOpen] = useState(false);
   const [isDeviceSettingsOpen, setIsDeviceSettingsOpen] = useState(false);
+  const [kpiPeriod, setKpiPeriod] = useState<KpiPeriod>('today');
+  const [isAllDaysDialogOpen, setIsAllDaysDialogOpen] = useState(false);
 
   const cycleCounterRef = useRef(0);
   const gestureToggleRef = useRef<'tap' | 'swipe_down'>('tap');
@@ -164,8 +179,20 @@ export default function App() {
 
   // Espelha o comportamento do botão VOLTAR do Android no preview web:
   // fecha modais ou volta para a tela inicial ('simulator'); estando nela, não sai do app.
-  const navStateRef = useRef({ activeTab, isAboutOpen, isLogoZoomOpen, isDeviceSettingsOpen });
-  navStateRef.current = { activeTab, isAboutOpen, isLogoZoomOpen, isDeviceSettingsOpen };
+  const navStateRef = useRef({
+    activeTab,
+    isAboutOpen,
+    isLogoZoomOpen,
+    isDeviceSettingsOpen,
+    isAllDaysDialogOpen,
+  });
+  navStateRef.current = {
+    activeTab,
+    isAboutOpen,
+    isLogoZoomOpen,
+    isDeviceSettingsOpen,
+    isAllDaysDialogOpen,
+  };
 
   useEffect(() => {
     window.history.replaceState({ clickCertoRoot: true }, '', window.location.href);
@@ -173,7 +200,9 @@ export default function App() {
 
     const handlePopState = () => {
       const state = navStateRef.current;
-      if (state.isLogoZoomOpen) {
+      if (state.isAllDaysDialogOpen) {
+        setIsAllDaysDialogOpen(false);
+      } else if (state.isLogoZoomOpen) {
         setIsLogoZoomOpen(false);
       } else if (state.isAboutOpen) {
         setIsAboutOpen(false);
@@ -250,9 +279,15 @@ export default function App() {
       calc: RideCalculation,
       decision?: 'accepted' | 'rejected' | 'expired'
     ) => {
+      const incoming: AnalyzedRideRecord = { offer, calc, decision };
       setHistory((prev) => {
-        const filtered = prev.filter((item) => item.offer.id !== offer.id);
-        return [{ offer, calc, decision }, ...filtered].slice(0, 120);
+        const matchIdx = prev.findIndex((item) => isNearDuplicateOffer(item.offer, offer));
+        if (matchIdx >= 0) {
+          const merged = mergeRideRecord(prev[matchIdx], incoming);
+          const rest = prev.filter((_, idx) => idx !== matchIdx);
+          return [merged, ...rest].slice(0, 120);
+        }
+        return [incoming, ...prev].slice(0, 120);
       });
     },
     []
@@ -546,6 +581,7 @@ export default function App() {
     const now = new Date();
     const samples: Array<{
       app: Exclude<RideApp, 'Outro'>;
+      dayOffset: number;
       hour: number;
       origin: string;
       dest: string;
@@ -556,20 +592,21 @@ export default function App() {
       tMin: number;
       rating: string;
     }> = [
-      { app: 'Uber', hour: 7, origin: 'Av. Paulista, 1374 · Bela Vista', dest: 'Rua Funchal, 418 · Vila Olímpia', fare: 26.8, pKm: 0.8, pMin: 3, tKm: 6.4, tMin: 16, rating: '4.94' },
-      { app: '99', hour: 8, origin: 'Av. Paulista, 900 · Bela Vista', dest: 'Rua Augusta, 1900 · Jardins', fare: 17.5, pKm: 0.6, pMin: 2, tKm: 3.4, tMin: 11, rating: '4.89' },
-      { app: 'InDrive', hour: 8, origin: 'Av. Brigadeiro Luís Antônio · Bela Vista', dest: 'Shopping Eldorado · Pinheiros', fare: 24.0, pKm: 1.0, pMin: 4, tKm: 5.8, tMin: 15, rating: '4.91' },
-      { app: 'Uber', hour: 13, origin: 'Shopping Eldorado · Pinheiros', dest: 'Av. Faria Lima, 3477 · Itaim Bibi', fare: 21.9, pKm: 0.7, pMin: 3, tKm: 4.9, tMin: 13, rating: '4.96' },
-      { app: 'InDrive', hour: 17, origin: 'Av. Rebouças, 2400 · Pinheiros', dest: 'Av. Paulista, 1800 · Bela Vista', fare: 25.0, pKm: 0.9, pMin: 4, tKm: 5.2, tMin: 16, rating: '4.88' },
-      { app: '99', hour: 18, origin: 'Rua Funchal, 200 · Vila Olímpia', dest: 'Aeroporto de Congonhas · Congonhas', fare: 34.5, pKm: 1.1, pMin: 4, tKm: 8.6, tMin: 20, rating: '4.95' },
-      { app: 'Uber', hour: 18, origin: 'Rua Gomes de Carvalho · Vila Olímpia', dest: 'Parque Ibirapuera · Moema', fare: 22.4, pKm: 0.8, pMin: 3, tKm: 4.7, tMin: 13, rating: '4.92' },
-      { app: 'InDrive', hour: 19, origin: 'Aeroporto de Congonhas · Congonhas', dest: 'Alameda Santos, 960 · Jardins', fare: 36.0, pKm: 0.5, pMin: 2, tKm: 9.2, tMin: 21, rating: '4.97' },
-      { app: 'Uber', hour: 22, origin: 'Rua Augusta, 2100 · Jardins', dest: 'Estação Vila Mariana · Vila Mariana', fare: 24.5, pKm: 0.9, pMin: 3, tKm: 6.1, tMin: 14, rating: '4.90' },
-      { app: '99', hour: 23, origin: 'Rua Joaquim Floriano · Itaim Bibi', dest: 'Rua Vergueiro, 3100 · Vila Mariana', fare: 27.2, pKm: 1.0, pMin: 3, tKm: 7.2, tMin: 16, rating: '4.86' },
+      { app: 'Uber', dayOffset: 0, hour: 8, origin: 'Av. Paulista, 1374 · Bela Vista', dest: 'Rua Funchal, 418 · Vila Olímpia', fare: 26.8, pKm: 0.8, pMin: 3, tKm: 6.4, tMin: 16, rating: '4.94' },
+      { app: '99', dayOffset: 0, hour: 9, origin: 'Av. Paulista, 900 · Bela Vista', dest: 'Rua Augusta, 1900 · Jardins', fare: 17.5, pKm: 0.6, pMin: 2, tKm: 3.4, tMin: 11, rating: '4.89' },
+      { app: 'InDrive', dayOffset: 0, hour: 13, origin: 'Shopping Eldorado · Pinheiros', dest: 'Av. Faria Lima, 3477 · Itaim Bibi', fare: 21.9, pKm: 0.7, pMin: 3, tKm: 4.9, tMin: 13, rating: '4.96' },
+      { app: '99', dayOffset: 0, hour: 18, origin: 'Rua Funchal, 200 · Vila Olímpia', dest: 'Aeroporto de Congonhas · Congonhas', fare: 34.5, pKm: 1.1, pMin: 4, tKm: 8.6, tMin: 20, rating: '4.95' },
+      { app: 'Uber', dayOffset: 0, hour: 18, origin: 'Rua Gomes de Carvalho · Vila Olímpia', dest: 'Parque Ibirapuera · Moema', fare: 22.4, pKm: 0.8, pMin: 3, tKm: 4.7, tMin: 13, rating: '4.92' },
+      { app: 'InDrive', dayOffset: 0, hour: 19, origin: 'Aeroporto de Congonhas · Congonhas', dest: 'Alameda Santos, 960 · Jardins', fare: 36.0, pKm: 0.5, pMin: 2, tKm: 9.2, tMin: 21, rating: '4.97' },
+      { app: 'Uber', dayOffset: -1, hour: 7, origin: 'Rua Augusta, 2100 · Jardins', dest: 'Estação Vila Mariana · Vila Mariana', fare: 24.5, pKm: 0.9, pMin: 3, tKm: 6.1, tMin: 14, rating: '4.90' },
+      { app: '99', dayOffset: -1, hour: 17, origin: 'Av. Rebouças, 2400 · Pinheiros', dest: 'Av. Paulista, 1800 · Bela Vista', fare: 25.0, pKm: 0.9, pMin: 4, tKm: 5.2, tMin: 16, rating: '4.88' },
+      { app: 'InDrive', dayOffset: -1, hour: 21, origin: 'Av. Brigadeiro Luís Antônio · Bela Vista', dest: 'Shopping Eldorado · Pinheiros', fare: 24.0, pKm: 1.0, pMin: 4, tKm: 5.8, tMin: 15, rating: '4.91' },
+      { app: '99', dayOffset: -1, hour: 23, origin: 'Rua Joaquim Floriano · Itaim Bibi', dest: 'Rua Vergueiro, 3100 · Vila Mariana', fare: 27.2, pKm: 1.0, pMin: 3, tKm: 7.2, tMin: 16, rating: '4.86' },
     ];
 
     const generated: AnalyzedRideRecord[] = samples.map((s, idx) => {
       const ts = new Date(now);
+      ts.setDate(ts.getDate() + s.dayOffset);
       ts.setHours(s.hour, (idx * 11) % 55, 0, 0);
       const offer: RideOffer = {
         id: `sample_${Date.now()}_${idx}`,
@@ -601,23 +638,32 @@ export default function App() {
       };
     });
 
-    setHistory((prev) => [...generated, ...prev].slice(0, 120));
+    setHistory((prev) => dedupeRideRecords([...generated, ...prev]).slice(0, 120));
   }, [settings]);
 
-  const kpis = useMemo(() => {
-    if (history.length === 0) {
-      return { total: 0, greenRate: 0, avgPerHour: 0, avgPerKm: 0 };
-    }
-    const greenCount = history.filter((r) => r.calc.verdict === 'green').length;
-    const sumHour = history.reduce((acc, r) => acc + r.calc.grossPerHour, 0);
-    const sumKm = history.reduce((acc, r) => acc + r.calc.grossPerKm, 0);
-    return {
-      total: history.length,
-      greenRate: Math.round((greenCount / history.length) * 100),
-      avgPerHour: sumHour / history.length,
-      avgPerKm: sumKm / history.length,
-    };
-  }, [history]);
+  const periodRecords = useMemo(
+    () => filterRecordsByPeriod(history, kpiPeriod),
+    [history, kpiPeriod]
+  );
+
+  const kpis = useMemo(
+    () => computeWeightedStats(periodRecords),
+    [periodRecords]
+  );
+
+  const daySummaries = useMemo(
+    () => buildDayComparisonSummaries(history),
+    [history]
+  );
+
+  const todaySummary = useMemo(
+    () => daySummaries.find((d) => d.dayKey === todayDayKey()) ?? null,
+    [daySummaries]
+  );
+  const yesterdaySummary = useMemo(
+    () => daySummaries.find((d) => d.dayKey === yesterdayDayKey()) ?? null,
+    [daySummaries]
+  );
 
   const navItems: Array<{ id: WorkspaceTab; label: string }> = [
     { id: 'simulator', label: 'Simulador' },
@@ -907,47 +953,154 @@ export default function App() {
               </div>
             )}
 
-            {/* Full-Width 4-Column KPI Strip */}
-            <section
-              aria-label="Resumo da sessão"
-              className="grid grid-cols-2 lg:grid-cols-4 gap-4"
-            >
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Corridas Analisadas
-                </p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                  {kpis.total}
-                </p>
+            {/* Real Weighted Analytics Strip + Day Comparisons */}
+            <section aria-label="Comparações do dia e resumo real" className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Comparações do Dia · Dados Reais
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Médias ponderadas por soma de ganhos ÷ tempo e km totais (sem repetições).
+                  </p>
+                </div>
+
+                <div
+                  className="inline-flex p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                  role="tablist"
+                  aria-label="Período das comparações"
+                >
+                  {(
+                    [
+                      { id: 'today', label: 'Hoje' },
+                      { id: 'yesterday', label: 'Ontem' },
+                      { id: '7d', label: '7 dias' },
+                      { id: 'all', label: 'Tudo' },
+                    ] as Array<{ id: KpiPeriod; label: string }>
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={kpiPeriod === tab.id}
+                      onClick={() => setKpiPeriod(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        kpiPeriod === tab.id
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Taxa Semáforo Verde
-                </p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
-                  {kpis.greenRate}%
-                </p>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Corridas Analisadas
+                  </p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                    {kpis.analyzedCount}
+                  </p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
+                    {kpis.acceptedCount} aceitas ·{' '}
+                    {kpiPeriod === 'today'
+                      ? 'Hoje'
+                      : kpiPeriod === 'yesterday'
+                        ? 'Ontem'
+                        : kpiPeriod === '7d'
+                          ? '7 dias'
+                          : 'Total'}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Taxa Semáforo Verde
+                  </p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
+                    {kpis.greenRate}%
+                  </p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
+                    {kpis.greenCount} verdes de {kpis.analyzedCount}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Média real por Hora
+                  </p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                    {formatBRL(kpis.avgPerHour)}
+                    <span className="text-xs font-normal text-slate-400">/h</span>
+                  </p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
+                    {Math.round(kpis.totalTimeMin)} min somados
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Média real por km
+                  </p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                    {formatBRL(kpis.avgPerKm)}
+                    <span className="text-xs font-normal text-slate-400">/km</span>
+                  </p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
+                    {kpis.totalKm.toFixed(1).replace('.', ',')} km · Bruto {formatBRL(kpis.totalFareBRL)}
+                  </p>
+                </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Média por Hora
-                </p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                  {formatBRL(kpis.avgPerHour)}
-                  <span className="text-xs font-normal text-slate-400">/h</span>
-                </p>
-              </div>
+              {/* Side-by-side Hoje vs Ontem real comparison + All Days dialog button */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                      Hoje
+                    </p>
+                    {todaySummary ? (
+                      <p className="text-xs font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                        {todaySummary.analyzedCount} corridas ·{' '}
+                        <strong>{formatBRL(todaySummary.avgPerHour)}/h</strong> ·{' '}
+                        {formatBRL(todaySummary.avgPerKm)}/km · {todaySummary.greenRate}% verde
+                      </p>
+                    ) : (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Nenhuma corrida registrada hoje ainda.
+                      </p>
+                    )}
+                  </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Média por km
-                </p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                  {formatBRL(kpis.avgPerKm)}
-                  <span className="text-xs font-normal text-slate-400">/km</span>
-                </p>
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Ontem
+                    </p>
+                    {yesterdaySummary ? (
+                      <p className="text-xs font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                        {yesterdaySummary.analyzedCount} corridas ·{' '}
+                        <strong>{formatBRL(yesterdaySummary.avgPerHour)}/h</strong> ·{' '}
+                        {formatBRL(yesterdaySummary.avgPerKm)}/km · {yesterdaySummary.greenRate}% verde
+                      </p>
+                    ) : (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Sem registros salvos ontem.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsAllDaysDialogOpen(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <CalendarDays className="w-3.5 h-3.5 text-emerald-500" />
+                  Comparar todos os dias ({daySummaries.length})
+                </button>
               </div>
             </section>
           </div>
@@ -1064,6 +1217,73 @@ export default function App() {
         onOpenLogoZoom={() => setIsLogoZoomOpen(true)}
         onCloseLogoZoom={() => setIsLogoZoomOpen(false)}
       />
+
+      {isAllDaysDialogOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+          onClick={() => setIsAllDaysDialogOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Comparativo entre dias"
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 max-h-[82vh] flex flex-col shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Comparativo Dia a Dia (Dados Reais)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Totais reais ponderados e sem corridas duplicadas em cada dia.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAllDaysDialogOpen(false)}
+                className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                aria-label="Fechar comparativo entre dias"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto space-y-2.5 pr-1">
+              {daySummaries.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                  Ainda não há corridas registradas para comparar os dias.
+                </p>
+              ) : (
+                daySummaries.map((day) => (
+                  <div
+                    key={day.dayKey}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        {day.label}
+                      </p>
+                      <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {day.analyzedCount} corridas ({day.acceptedCount} aceitas) ·{' '}
+                        {day.greenRate}% verde · {day.totalKm.toFixed(1).replace('.', ',')} km
+                      </p>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                        {formatBRL(day.avgPerHour)}/h · {formatBRL(day.avgPerKm)}/km
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Bruto {formatBRL(day.totalFareBRL)} · Líq. {formatBRL(day.totalNetBRL)}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

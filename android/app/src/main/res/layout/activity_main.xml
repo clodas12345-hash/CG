@@ -384,6 +384,56 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- Tipo de motorização: Combustão | Híbrido | Elétrico -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_segmented_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp">
+
+                        <TextView
+                            android:id="@+id/btnVehicleCombustion"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_segmented_active"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Combustão"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnVehicleHybrid"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Híbrido"
+                            android:textColor="#94A3B8"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnVehicleElectric"
+                            android:layout_width="0dp"
+                            android:layout_height="32dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Elétrico"
+                            android:textColor="#94A3B8"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -399,6 +449,7 @@
                             android:orientation="vertical">
 
                             <TextView
+                                android:id="@+id/tvFuelPriceLabel"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="Combustível (R$/L)"
@@ -429,6 +480,7 @@
                             android:orientation="vertical">
 
                             <TextView
+                                android:id="@+id/tvConsumptionLabel"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="Consumo (km/L)"
@@ -459,6 +511,7 @@
                             android:orientation="vertical">
 
                             <TextView
+                                android:id="@+id/tvMaintenanceLabel"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:text="Manutenção\n(R$/km)"
@@ -481,13 +534,204 @@
                                 android:textStyle="bold" />
                         </LinearLayout>
                     </LinearLayout>
+
+                    <!-- Opcional para Híbrido Plug-in (PHEV): % no modo elétrico -->
+                    <LinearLayout
+                        android:id="@+id/llHybridPhevRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="bottom"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="5dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Plug-in % elét. (0=HEV)"
+                                android:textColor="#94A3B8"
+                                android:textSize="10.5sp" />
+
+                            <EditText
+                                android:id="@+id/etHybridElectricShare"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
+                                android:hint="0"
+                                android:inputType="number"
+                                android:paddingHorizontal="10dp"
+                                android:textColor="#FFFFFF"
+                                android:textColorHint="#64748B"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginHorizontal="3dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Tarifa kWh (R$)"
+                                android:textColor="#94A3B8"
+                                android:textSize="10.5sp" />
+
+                            <EditText
+                                android:id="@+id/etHybridKwhPrice"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
+                                android:hint="0,85"
+                                android:inputType="numberDecimal"
+                                android:paddingHorizontal="10dp"
+                                android:textColor="#FFFFFF"
+                                android:textColorHint="#64748B"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="5dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Cons. (km/kWh)"
+                                android:textColor="#94A3B8"
+                                android:textSize="10.5sp" />
+
+                            <EditText
+                                android:id="@+id/etHybridElecEff"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/bg_dark_input"
+                                android:fontFamily="monospace"
+                                android:hint="6,8"
+                                android:inputType="numberDecimal"
+                                android:paddingHorizontal="10dp"
+                                android:textColor="#FFFFFF"
+                                android:textColorHint="#64748B"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvVehicleCostFormula"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:fontFamily="monospace"
+                        android:text="Combustão · Energia R$ 0,51/km + Manut. R$ 0,14/km"
+                        android:textColor="#94A3B8"
+                        android:textSize="10.5sp" />
                 </LinearLayout>
 
-                <!-- 2x2 KPI Summary Grid (exact match to preview screenshot) -->
+                <!-- Filtro por Dia & Comparações Separadas -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvKpiSectionTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Comparações do Dia"
+                        android:textColor="#E2E8F0"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_segmented_container"
+                        android:orientation="horizontal"
+                        android:padding="2dp">
+
+                        <TextView
+                            android:id="@+id/btnKpiPeriodToday"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:background="@drawable/bg_segmented_active"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="Hoje"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnKpiPeriodYesterday"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="Ontem"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnKpiPeriod7d"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="7 dias"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnKpiPeriodAll"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="Tudo"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 2x2 KPI Summary Grid (médias reais ponderadas por tempo e distância) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
                     android:orientation="horizontal">
 
                     <LinearLayout
@@ -516,6 +760,16 @@
                             android:textColor="#FFFFFF"
                             android:textSize="24sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvKpiAnalyzedSub"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:fontFamily="monospace"
+                            android:text="0 aceitas"
+                            android:textColor="#64748B"
+                            android:textSize="10.5sp" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -544,6 +798,16 @@
                             android:textColor="#34D399"
                             android:textSize="24sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvKpiPeriodLabel"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:fontFamily="monospace"
+                            android:text="Hoje"
+                            android:textColor="#64748B"
+                            android:textSize="10.5sp" />
                     </LinearLayout>
                 </LinearLayout>
 
@@ -565,7 +829,7 @@
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Média por Hora"
+                            android:text="Média real por Hora"
                             android:textColor="#94A3B8"
                             android:textSize="12sp" />
 
@@ -608,7 +872,7 @@
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Média por km"
+                            android:text="Média real por km"
                             android:textColor="#94A3B8"
                             android:textSize="12sp" />
 
@@ -638,6 +902,59 @@
                                 android:textSize="12sp" />
                         </LinearLayout>
                     </LinearLayout>
+                </LinearLayout>
+
+                <!-- Card de Comparativo Diário Separado (Hoje vs Ontem / Dias anteriores) -->
+                <LinearLayout
+                    android:id="@+id/llDayComparisonCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_dark_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Comparativo por Dia (Dados Reais)"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnOpenAllDaysComparison"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:backgroundTint="#1E293B"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="10dp"
+                            android:text="Ver todos os dias"
+                            android:textAllCaps="false"
+                            android:textColor="#6EE7B7"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvDayComparisonSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:fontFamily="monospace"
+                        android:lineSpacingExtra="4dp"
+                        android:text="Ainda não há corridas suficientes para comparar os dias."
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Assistente de Metas (styled cleanly in preview emerald palette) -->
@@ -2013,13 +2330,45 @@
                         android:orientation="vertical"
                         android:padding="14dp">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Resumo Hora a Hora (Aceitas)"
-                            android:textColor="#FFFFFF"
-                            android:textSize="14.5sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvHourlyCardTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Hora a Hora · Última Hora"
+                                android:textColor="#FFFFFF"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHourlyDayBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
+                                android:text="Hoje"
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:overScrollMode="never"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/llHourlyDayChips"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
 
                         <TextView
                             android:id="@+id/tvHeatmapSummary"
@@ -2030,6 +2379,20 @@
                             android:lineSpacingExtra="4dp"
                             android:textColor="#34D399"
                             android:textSize="11.5sp" />
+
+                        <Button
+                            android:id="@+id/btnShowAllHoursDialog"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="10dp"
+                            android:backgroundTint="#1E293B"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Analisar outras horas do dia"
+                            android:textAllCaps="false"
+                            android:textColor="#6EE7B7"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
                 </LinearLayout>
 

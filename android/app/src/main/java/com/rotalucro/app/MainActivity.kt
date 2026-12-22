@@ -87,6 +87,23 @@ class MainActivity : AppCompatActivity() {
     private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
     private var historyDecisionFilter: String = "ALL" // ALL | ACCEPTED | REJECTED
 
+    // Day comparison & hourly analysis state
+    private var selectedKpiPeriod: String = "TODAY" // "TODAY" | "YESTERDAY" | "7D" | "ALL"
+    private var selectedHourlyDayKey: String? = null
+
+    // Vehicle powertrain cost state (Combustão | Híbrido | Elétrico)
+    private var selectedVehicleType: String = DriverSettings.VEHICLE_COMBUSTION
+    private var isProgrammaticVehicleFill: Boolean = false
+    private var cachedFuelPricePerLiter: Double = 5.89
+    private var cachedCombustionKmPerL: Double = 11.5
+    private var cachedCombustionMaint: Double = 0.14
+    private var cachedHybridKmPerL: Double = 18.5
+    private var cachedHybridMaint: Double = 0.11
+    private var cachedHybridElecSharePct: Int = 0
+    private var cachedElectricityPriceKwh: Double = 0.85
+    private var cachedElectricKmPerKwh: Double = 6.8
+    private var cachedElectricMaint: Double = 0.07
+
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
@@ -154,14 +171,23 @@ class MainActivity : AppCompatActivity() {
         binding.btnResetDefaults.setOnClickListener {
             val defaults = DriverSettings()
             selectedEvaluateOn = defaults.evaluateOn
+            selectedVehicleType = defaults.vehicleType
+            cachedFuelPricePerLiter = defaults.fuelPricePerLiter
+            cachedCombustionKmPerL = defaults.consumptionKmPerLiter
+            cachedCombustionMaint = defaults.maintenancePerKm
+            cachedHybridKmPerL = defaults.hybridConsumptionKmPerLiter
+            cachedHybridMaint = defaults.hybridMaintenancePerKm
+            cachedHybridElecSharePct = defaults.hybridElectricSharePct
+            cachedElectricityPriceKwh = defaults.electricityPricePerKwh
+            cachedElectricKmPerKwh = defaults.electricEfficiencyKmPerKwh
+            cachedElectricMaint = defaults.electricMaintenancePerKm
             binding.etMinPerKm.setText(formatCompactDecimal(defaults.minPerKmGreen))
             binding.etMinPerKmYellow.setText(formatCompactDecimal(defaults.minPerKmYellow))
             binding.etMinPerHour.setText(formatCompactDecimal(defaults.minPerHourGreen))
             binding.etMinPerHourYellow.setText(formatCompactDecimal(defaults.minPerHourYellow))
-            binding.etFuelPrice.setText(formatCompactDecimal(defaults.fuelPricePerLiter))
-            binding.etConsumptionKmL.setText(formatCompactDecimal(defaults.consumptionKmPerLiter))
-            binding.etMaintenancePerKm.setText(formatCompactDecimal(defaults.maintenancePerKm))
+            applyVehicleInputsForType(selectedVehicleType)
             updateEvalModeButtons()
+            updateVehicleTypeButtons()
             updateComputedCostPerKmLabel()
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
@@ -274,6 +300,19 @@ class MainActivity : AppCompatActivity() {
             selectedEvaluateOn = "net"
             updateEvalModeButtons()
         }
+
+        // Tipo de veículo (Combustão | Híbrido | Elétrico)
+        binding.btnVehicleCombustion.setOnClickListener { switchVehicleType(DriverSettings.VEHICLE_COMBUSTION) }
+        binding.btnVehicleHybrid.setOnClickListener { switchVehicleType(DriverSettings.VEHICLE_HYBRID) }
+        binding.btnVehicleElectric.setOnClickListener { switchVehicleType(DriverSettings.VEHICLE_ELECTRIC) }
+
+        // Comparações do Dia (Hoje | Ontem | 7 dias | Tudo)
+        binding.btnKpiPeriodToday.setOnClickListener { selectKpiPeriod("TODAY") }
+        binding.btnKpiPeriodYesterday.setOnClickListener { selectKpiPeriod("YESTERDAY") }
+        binding.btnKpiPeriod7d.setOnClickListener { selectKpiPeriod("7D") }
+        binding.btnKpiPeriodAll.setOnClickListener { selectKpiPeriod("ALL") }
+        binding.btnOpenAllDaysComparison.setOnClickListener { showAllDaysComparisonDialog() }
+        binding.btnShowAllHoursDialog.setOnClickListener { showAllHoursOfDayDialog() }
 
         // Salva imediatamente ao marcar/desmarcar apps de leitura ou voz (sem depender do botão Salvar)
         val autoSaveReadPrefs = android.widget.CompoundButton.OnCheckedChangeListener { _, _ ->
@@ -2173,12 +2212,151 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun selectKpiPeriod(period: String) {
+        selectedKpiPeriod = period
+        updateKpiPeriodButtons()
+        renderSummaryKpis(cachedCards)
+    }
+
+    private fun updateKpiPeriodButtons() {
+        styleSegmented(binding.btnKpiPeriodToday, selectedKpiPeriod == "TODAY")
+        styleSegmented(binding.btnKpiPeriodYesterday, selectedKpiPeriod == "YESTERDAY")
+        styleSegmented(binding.btnKpiPeriod7d, selectedKpiPeriod == "7D")
+        styleSegmented(binding.btnKpiPeriodAll, selectedKpiPeriod == "ALL")
+    }
+
+    private fun syncActiveVehicleFieldsToCache() {
+        when (selectedVehicleType) {
+            DriverSettings.VEHICLE_ELECTRIC -> {
+                cachedElectricityPriceKwh = parseBrazilianNumber(binding.etFuelPrice.text.toString(), cachedElectricityPriceKwh).coerceAtLeast(0.0)
+                cachedElectricKmPerKwh = parseBrazilianNumber(binding.etConsumptionKmL.text.toString(), cachedElectricKmPerKwh).coerceAtLeast(0.5)
+                cachedElectricMaint = parseBrazilianNumber(binding.etMaintenancePerKm.text.toString(), cachedElectricMaint).coerceAtLeast(0.0)
+            }
+            DriverSettings.VEHICLE_HYBRID -> {
+                cachedFuelPricePerLiter = parseBrazilianNumber(binding.etFuelPrice.text.toString(), cachedFuelPricePerLiter).coerceAtLeast(0.0)
+                cachedHybridKmPerL = parseBrazilianNumber(binding.etConsumptionKmL.text.toString(), cachedHybridKmPerL).coerceAtLeast(0.5)
+                cachedHybridMaint = parseBrazilianNumber(binding.etMaintenancePerKm.text.toString(), cachedHybridMaint).coerceAtLeast(0.0)
+                cachedHybridElecSharePct = (binding.etHybridElectricShare.text.toString().toIntOrNull() ?: cachedHybridElecSharePct).coerceIn(0, 100)
+                cachedElectricityPriceKwh = parseBrazilianNumber(binding.etHybridKwhPrice.text.toString(), cachedElectricityPriceKwh).coerceAtLeast(0.0)
+                cachedElectricKmPerKwh = parseBrazilianNumber(binding.etHybridElecEff.text.toString(), cachedElectricKmPerKwh).coerceAtLeast(0.5)
+            }
+            else -> {
+                cachedFuelPricePerLiter = parseBrazilianNumber(binding.etFuelPrice.text.toString(), cachedFuelPricePerLiter).coerceAtLeast(0.0)
+                cachedCombustionKmPerL = parseBrazilianNumber(binding.etConsumptionKmL.text.toString(), cachedCombustionKmPerL).coerceAtLeast(0.5)
+                cachedCombustionMaint = parseBrazilianNumber(binding.etMaintenancePerKm.text.toString(), cachedCombustionMaint).coerceAtLeast(0.0)
+            }
+        }
+    }
+
+    private fun applyVehicleInputsForType(type: String) {
+        isProgrammaticVehicleFill = true
+        try {
+            when (RideCalculator.normalizeVehicleType(type)) {
+                DriverSettings.VEHICLE_ELECTRIC -> {
+                    binding.tvFuelPriceLabel.text = "Energia (R$/kWh)"
+                    binding.tvConsumptionLabel.text = "Eficiência (km/kWh)"
+                    binding.tvMaintenanceLabel.text = "Manutenção\n(R$/km)"
+                    binding.etFuelPrice.hint = "0,85"
+                    binding.etConsumptionKmL.hint = "6,8"
+                    binding.etMaintenancePerKm.hint = "0,07"
+                    binding.etFuelPrice.setText(formatCompactDecimal(cachedElectricityPriceKwh))
+                    binding.etConsumptionKmL.setText(formatCompactDecimal(cachedElectricKmPerKwh))
+                    binding.etMaintenancePerKm.setText(formatCompactDecimal(cachedElectricMaint))
+                    binding.llHybridPhevRow.visibility = View.GONE
+                }
+                DriverSettings.VEHICLE_HYBRID -> {
+                    binding.tvFuelPriceLabel.text = "Combustível (R$/L)"
+                    binding.tvConsumptionLabel.text = "Consumo (km/L)"
+                    binding.tvMaintenanceLabel.text = "Manutenção\n(R$/km)"
+                    binding.etFuelPrice.hint = "5,89"
+                    binding.etConsumptionKmL.hint = "18,5"
+                    binding.etMaintenancePerKm.hint = "0,11"
+                    binding.etFuelPrice.setText(formatCompactDecimal(cachedFuelPricePerLiter))
+                    binding.etConsumptionKmL.setText(formatCompactDecimal(cachedHybridKmPerL))
+                    binding.etMaintenancePerKm.setText(formatCompactDecimal(cachedHybridMaint))
+                    binding.etHybridElectricShare.setText(cachedHybridElecSharePct.toString())
+                    binding.etHybridKwhPrice.setText(formatCompactDecimal(cachedElectricityPriceKwh))
+                    binding.etHybridElecEff.setText(formatCompactDecimal(cachedElectricKmPerKwh))
+                    binding.llHybridPhevRow.visibility = View.VISIBLE
+                }
+                else -> {
+                    binding.tvFuelPriceLabel.text = "Combustível (R$/L)"
+                    binding.tvConsumptionLabel.text = "Consumo (km/L)"
+                    binding.tvMaintenanceLabel.text = "Manutenção\n(R$/km)"
+                    binding.etFuelPrice.hint = "5,89"
+                    binding.etConsumptionKmL.hint = "11,5"
+                    binding.etMaintenancePerKm.hint = "0,14"
+                    binding.etFuelPrice.setText(formatCompactDecimal(cachedFuelPricePerLiter))
+                    binding.etConsumptionKmL.setText(formatCompactDecimal(cachedCombustionKmPerL))
+                    binding.etMaintenancePerKm.setText(formatCompactDecimal(cachedCombustionMaint))
+                    binding.llHybridPhevRow.visibility = View.GONE
+                }
+            }
+        } finally {
+            isProgrammaticVehicleFill = false
+        }
+    }
+
+    private fun updateVehicleTypeButtons() {
+        styleSegmented(binding.btnVehicleCombustion, selectedVehicleType == DriverSettings.VEHICLE_COMBUSTION)
+        styleSegmented(binding.btnVehicleHybrid, selectedVehicleType == DriverSettings.VEHICLE_HYBRID)
+        styleSegmented(binding.btnVehicleElectric, selectedVehicleType == DriverSettings.VEHICLE_ELECTRIC)
+    }
+
+    private fun switchVehicleType(nextType: String) {
+        val normalized = RideCalculator.normalizeVehicleType(nextType)
+        if (normalized == selectedVehicleType) return
+        syncActiveVehicleFieldsToCache()
+        selectedVehicleType = normalized
+        applyVehicleInputsForType(normalized)
+        updateVehicleTypeButtons()
+        updateComputedCostPerKmLabel()
+        RideStorage.saveSettings(this, collectSettingsFromUi())
+        refreshHistoryAndHeatmap()
+    }
+
     private fun updateComputedCostPerKmLabel() {
-        val fuel = parseBrazilianNumber(binding.etFuelPrice.text.toString(), 5.89)
-        val cons = parseBrazilianNumber(binding.etConsumptionKmL.text.toString(), 11.5)
-        val maint = parseBrazilianNumber(binding.etMaintenancePerKm.text.toString(), 0.14)
-        val computed = RideCalculator.computeCostPerKm(fuel, cons, maint)
-        binding.tvComputedCostPerKm.text = "${RideCalculator.formatBRL(computed)}/km"
+        syncActiveVehicleFieldsToCache()
+        val energyKm = RideCalculator.vehicleEnergyCostPerKm(
+            vehicleType = selectedVehicleType,
+            fuelPricePerLiter = cachedFuelPricePerLiter,
+            consumptionKmPerLiter = cachedCombustionKmPerL,
+            hybridConsumptionKmPerLiter = cachedHybridKmPerL,
+            hybridElectricSharePct = cachedHybridElecSharePct,
+            electricityPricePerKwh = cachedElectricityPriceKwh,
+            electricEfficiencyKmPerKwh = cachedElectricKmPerKwh
+        )
+        val maintKm = when (selectedVehicleType) {
+            DriverSettings.VEHICLE_ELECTRIC -> cachedElectricMaint
+            DriverSettings.VEHICLE_HYBRID -> cachedHybridMaint
+            else -> cachedCombustionMaint
+        }
+        val total = RideCalculator.computeVehicleCostPerKm(
+            vehicleType = selectedVehicleType,
+            fuelPricePerLiter = cachedFuelPricePerLiter,
+            consumptionKmPerLiter = cachedCombustionKmPerL,
+            maintenancePerKm = cachedCombustionMaint,
+            hybridConsumptionKmPerLiter = cachedHybridKmPerL,
+            hybridMaintenancePerKm = cachedHybridMaint,
+            hybridElectricSharePct = cachedHybridElecSharePct,
+            electricityPricePerKwh = cachedElectricityPriceKwh,
+            electricEfficiencyKmPerKwh = cachedElectricKmPerKwh,
+            electricMaintenancePerKm = cachedElectricMaint
+        )
+        binding.tvComputedCostPerKm.text = "${RideCalculator.formatBRL(total)}/km"
+        val typeTag = when (selectedVehicleType) {
+            DriverSettings.VEHICLE_ELECTRIC -> {
+                val kwh100 = 100.0 / cachedElectricKmPerKwh.coerceAtLeast(0.5)
+                String.format(Locale("pt", "BR"), "Elétrico (≈%.1f kWh/100km)", kwh100)
+            }
+            DriverSettings.VEHICLE_HYBRID -> {
+                if (cachedHybridElecSharePct > 0) "Híbrido PHEV (${cachedHybridElecSharePct}% elét.)"
+                else "Híbrido (HEV)"
+            }
+            else -> "Combustão"
+        }
+        val energyWord = if (selectedVehicleType == DriverSettings.VEHICLE_ELECTRIC) "Energia" else if (selectedVehicleType == DriverSettings.VEHICLE_HYBRID && cachedHybridElecSharePct > 0) "Misto" else "Combustível"
+        binding.tvVehicleCostFormula.text = "$typeTag · $energyWord ${RideCalculator.formatBRL(energyKm)}/km + Manut. ${RideCalculator.formatBRL(maintKm)}/km"
     }
 
     private fun setupCostBreakdownWatchers() {
@@ -2186,25 +2364,41 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                updateComputedCostPerKmLabel()
+                if (!isProgrammaticVehicleFill) {
+                    updateComputedCostPerKmLabel()
+                }
             }
         }
         binding.etFuelPrice.addTextChangedListener(watcher)
         binding.etConsumptionKmL.addTextChangedListener(watcher)
         binding.etMaintenancePerKm.addTextChangedListener(watcher)
+        binding.etHybridElectricShare.addTextChangedListener(watcher)
+        binding.etHybridKwhPrice.addTextChangedListener(watcher)
+        binding.etHybridElecEff.addTextChangedListener(watcher)
     }
 
     private fun loadCurrentSettings() {
         val s = RideStorage.loadSettings(this)
         selectedEvaluateOn = if (s.evaluateOn == "net") "net" else "gross"
+        selectedVehicleType = RideCalculator.normalizeVehicleType(s.vehicleType)
+        cachedFuelPricePerLiter = s.fuelPricePerLiter
+        cachedCombustionKmPerL = s.consumptionKmPerLiter
+        cachedCombustionMaint = s.maintenancePerKm
+        cachedHybridKmPerL = s.hybridConsumptionKmPerLiter
+        cachedHybridMaint = s.hybridMaintenancePerKm
+        cachedHybridElecSharePct = s.hybridElectricSharePct.coerceIn(0, 100)
+        cachedElectricityPriceKwh = s.electricityPricePerKwh
+        cachedElectricKmPerKwh = s.electricEfficiencyKmPerKwh
+        cachedElectricMaint = s.electricMaintenancePerKm
+
         binding.etMinPerKm.setText(formatCompactDecimal(s.minPerKmGreen))
         binding.etMinPerKmYellow.setText(formatCompactDecimal(s.minPerKmYellow))
         binding.etMinPerHour.setText(formatCompactDecimal(s.minPerHourGreen))
         binding.etMinPerHourYellow.setText(formatCompactDecimal(s.minPerHourYellow))
-        binding.etFuelPrice.setText(formatCompactDecimal(s.fuelPricePerLiter))
-        binding.etConsumptionKmL.setText(formatCompactDecimal(s.consumptionKmPerLiter))
-        binding.etMaintenancePerKm.setText(formatCompactDecimal(s.maintenancePerKm))
+        applyVehicleInputsForType(selectedVehicleType)
         updateEvalModeButtons()
+        updateVehicleTypeButtons()
+        updateKpiPeriodButtons()
         updateComputedCostPerKmLabel()
 
         selectedClickerEnabled = s.clickerEnabled
@@ -2288,6 +2482,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun collectSettingsFromUi(): DriverSettings {
         val current = RideStorage.loadSettings(this)
+        syncActiveVehicleFieldsToCache()
         val pos = when (binding.spinnerPopupPosition.selectedItemPosition) {
             1 -> PopupPosition.CENTER
             2 -> PopupPosition.RIGHT
@@ -2297,10 +2492,18 @@ class MainActivity : AppCompatActivity() {
         val minKmYellowRaw = parseBrazilianNumber(binding.etMinPerKmYellow.text.toString(), 1.5)
         val minHourGreen = parseBrazilianNumber(binding.etMinPerHour.text.toString(), 45.0)
         val minHourYellowRaw = parseBrazilianNumber(binding.etMinPerHourYellow.text.toString(), 32.0)
-        val fuelPrice = parseBrazilianNumber(binding.etFuelPrice.text.toString(), 5.89).coerceAtLeast(0.0)
-        val consumption = parseBrazilianNumber(binding.etConsumptionKmL.text.toString(), 11.5).coerceAtLeast(0.1)
-        val maintenance = parseBrazilianNumber(binding.etMaintenancePerKm.text.toString(), 0.14).coerceAtLeast(0.0)
-        val computedCost = RideCalculator.computeCostPerKm(fuelPrice, consumption, maintenance)
+        val computedCost = RideCalculator.computeVehicleCostPerKm(
+            vehicleType = selectedVehicleType,
+            fuelPricePerLiter = cachedFuelPricePerLiter,
+            consumptionKmPerLiter = cachedCombustionKmPerL,
+            maintenancePerKm = cachedCombustionMaint,
+            hybridConsumptionKmPerLiter = cachedHybridKmPerL,
+            hybridMaintenancePerKm = cachedHybridMaint,
+            hybridElectricSharePct = cachedHybridElecSharePct,
+            electricityPricePerKwh = cachedElectricityPriceKwh,
+            electricEfficiencyKmPerKwh = cachedElectricKmPerKwh,
+            electricMaintenancePerKm = cachedElectricMaint
+        )
 
         return current.copy(
             minPerKmGreen = minKmGreen,
@@ -2308,9 +2511,16 @@ class MainActivity : AppCompatActivity() {
             minPerHourGreen = minHourGreen,
             minPerHourYellow = minOf(minHourYellowRaw, minHourGreen),
             costPerKm = computedCost,
-            fuelPricePerLiter = fuelPrice,
-            consumptionKmPerLiter = consumption,
-            maintenancePerKm = maintenance,
+            fuelPricePerLiter = cachedFuelPricePerLiter,
+            consumptionKmPerLiter = cachedCombustionKmPerL,
+            maintenancePerKm = cachedCombustionMaint,
+            vehicleType = selectedVehicleType,
+            hybridConsumptionKmPerLiter = cachedHybridKmPerL,
+            hybridMaintenancePerKm = cachedHybridMaint,
+            hybridElectricSharePct = cachedHybridElecSharePct,
+            electricityPricePerKwh = cachedElectricityPriceKwh,
+            electricEfficiencyKmPerKwh = cachedElectricKmPerKwh,
+            electricMaintenancePerKm = cachedElectricMaint,
             intervalSec = selectedIntervalSec.coerceIn(1, 20),
             pauseOnRideSec = selectedPauseSec.coerceIn(5, 30),
             clickerPauseOnTouchSec = binding.etPauseOnTouchSec.text.toString().toIntOrNull()?.coerceIn(0, 120) ?: 10,
@@ -2630,11 +2840,268 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderSummaryKpis(cards: List<SavedRideCard>) {
-        val kpis = RideStorage.buildSummaryKpisFromCards(cards)
+        val nowMs = System.currentTimeMillis()
+        val kpis = RideStorage.buildSummaryKpisFromCards(cards, selectedKpiPeriod, nowMs)
         binding.tvKpiAnalyzed.text = kpis.totalAnalyzed.toString()
+        binding.tvKpiAnalyzedSub.text = if (kpis.acceptedCount == 1) {
+            "1 aceita no período"
+        } else {
+            "${kpis.acceptedCount} aceitas no período"
+        }
         binding.tvKpiGreenRate.text = "${kpis.greenRatePct}%"
+        binding.tvKpiPeriodLabel.text = when (selectedKpiPeriod) {
+            "TODAY" -> "Somente Hoje"
+            "YESTERDAY" -> "Somente Ontem"
+            "7D" -> "Últimos 7 dias"
+            else -> "Histórico completo"
+        }
         binding.tvKpiAvgHour.text = RideCalculator.formatBRL(kpis.avgPerHourBRL)
         binding.tvKpiAvgKm.text = RideCalculator.formatBRL(kpis.avgPerKmBRL)
+
+        val daySummaries = RideStorage.buildDayComparisonSummariesFromCards(cards, nowMs)
+        if (daySummaries.isEmpty()) {
+            binding.tvDayComparisonSummary.text = "Ainda não há corridas registradas para comparar os dias."
+            binding.btnOpenAllDaysComparison.visibility = View.GONE
+            return
+        }
+        binding.btnOpenAllDaysComparison.visibility = View.VISIBLE
+        val todayKey = RideStorage.todayDayKey(nowMs)
+        val yesterdayKey = RideStorage.yesterdayDayKey(nowMs)
+        val todaySummary = daySummaries.firstOrNull { it.dayKey == todayKey }
+        val yesterdaySummary = daySummaries.firstOrNull { it.dayKey == yesterdayKey }
+            ?: daySummaries.firstOrNull { it.dayKey != todayKey }
+
+        binding.tvDayComparisonSummary.text = buildString {
+            if (todaySummary != null) {
+                appendLine(
+                    "${todaySummary.label}: ${todaySummary.analyzedCount} lidas (${todaySummary.acceptedCount} aceitas) · " +
+                        "${todaySummary.greenRatePct}% verdes"
+                )
+                appendLine(
+                    "  Real: ${RideCalculator.formatBRL(todaySummary.avgPerHourBRL)}/h · " +
+                        "${RideCalculator.formatBRL(todaySummary.avgPerKmBRL)}/km · Líq. aceitas ${RideCalculator.formatBRL(todaySummary.acceptedNetBRL)}"
+                )
+            } else {
+                appendLine("Hoje: 0 corridas registradas ainda.")
+            }
+            if (yesterdaySummary != null) {
+                appendLine(
+                    "${yesterdaySummary.label}: ${yesterdaySummary.analyzedCount} lidas (${yesterdaySummary.acceptedCount} aceitas) · " +
+                        "${yesterdaySummary.greenRatePct}% verdes"
+                )
+                append(
+                    "  Real: ${RideCalculator.formatBRL(yesterdaySummary.avgPerHourBRL)}/h · " +
+                        "${RideCalculator.formatBRL(yesterdaySummary.avgPerKmBRL)}/km · Líq. aceitas ${RideCalculator.formatBRL(yesterdaySummary.acceptedNetBRL)}"
+                )
+            }
+        }.trimEnd()
+    }
+
+    private fun showAllDaysComparisonDialog() {
+        val summaries = RideStorage.buildDayComparisonSummariesFromCards(cachedCards)
+        if (summaries.isEmpty()) {
+            Toast.makeText(this, "Ainda não há corridas registradas para comparar.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val scroll = android.widget.ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0F17"))
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+        }
+
+        for (day in summaries) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_dark_card_inner)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            val title = TextView(this).apply {
+                text = "${day.label} · ${day.analyzedCount} lidas · ${day.acceptedCount} aceitas (${day.greenRatePct}% verdes)"
+                textSize = 12.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            }
+            val metrics = TextView(this).apply {
+                text = "Ofertas: ${RideCalculator.formatBRL(day.avgPerHourBRL)}/h · ${RideCalculator.formatBRL(day.avgPerKmBRL)}/km\n" +
+                    "Aceitas: ${RideCalculator.formatBRL(day.acceptedAvgPerHourBRL)}/h · ${RideCalculator.formatBRL(day.acceptedAvgPerKmBRL)}/km · " +
+                    "Bruto ${RideCalculator.formatBRL(day.acceptedGrossBRL)} · Líq. ${RideCalculator.formatBRL(day.acceptedNetBRL)}"
+                textSize = 11.5f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextColor(Color.parseColor("#34D399"))
+                setPadding(0, dp(4), 0, 0)
+            }
+            row.addView(title)
+            row.addView(metrics)
+            container.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            )
+        }
+        scroll.addView(container)
+
+        AlertDialog.Builder(this)
+            .setTitle("Comparativo de Todos os Dias")
+            .setView(scroll)
+            .setPositiveButton("Fechar", null)
+            .show()
+    }
+
+    private fun showAllHoursOfDayDialog() {
+        val cards = cachedHeatmapCards.ifEmpty { cachedCards }
+        val dayKeys = RideStorage.getAvailableDayKeysFromCards(cards, acceptedOnly = true)
+            .ifEmpty { RideStorage.getAvailableDayKeysFromCards(cards, acceptedOnly = false) }
+        if (dayKeys.isEmpty()) {
+            Toast.makeText(this, "Ainda não há corridas registradas para analisar por hora.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+        var dialogDayKey = selectedHourlyDayKey?.takeIf { it in dayKeys } ?: dayKeys.first()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B0F17"))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+
+        val dayScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val dayChipsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        dayScroll.addView(dayChipsRow)
+        root.addView(dayScroll)
+
+        val listScroll = android.widget.ScrollView(this)
+        val hoursContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        listScroll.addView(hoursContainer)
+        root.addView(
+            listScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(360)
+            ).apply { topMargin = dp(8) }
+        )
+
+        val footerSummary = TextView(this).apply {
+            textSize = 11.5f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(8), 0, 0)
+        }
+        root.addView(footerSummary)
+
+        fun renderDialogBody() {
+            dayChipsRow.removeAllViews()
+            val activeBg = ColorStateList.valueOf(Color.parseColor("#059669"))
+            val inactiveBg = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+            for (dKey in dayKeys.take(10)) {
+                val isSel = dKey == dialogDayKey
+                val btn = Button(this).apply {
+                    text = RideStorage.formatDayLabel(dKey)
+                    isAllCaps = false
+                    textSize = 11.5f
+                    setTextColor(Color.parseColor(if (isSel) "#FFFFFF" else "#CBD5E1"))
+                    backgroundTintList = if (isSel) activeBg else inactiveBg
+                    minimumWidth = 0
+                    minWidth = 0
+                    minimumHeight = dp(34)
+                    minHeight = dp(34)
+                    setPadding(dp(10), 0, dp(10), 0)
+                    setOnClickListener {
+                        dialogDayKey = dKey
+                        renderDialogBody()
+                    }
+                }
+                dayChipsRow.addView(
+                    btn,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        dp(34)
+                    ).apply { marginEnd = dp(6) }
+                )
+            }
+
+            hoursContainer.removeAllViews()
+            val entries = RideStorage.buildHourlyBreakdownForDayFromCards(cards, dialogDayKey, acceptedOnly = true)
+            if (entries.isEmpty()) {
+                val emptyTv = TextView(this).apply {
+                    text = "Nenhuma corrida aceita em ${RideStorage.formatDayLabel(dialogDayKey)}."
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(dp(4), dp(12), dp(4), dp(12))
+                }
+                hoursContainer.addView(emptyTv)
+                footerSummary.text = ""
+                return
+            }
+
+            entries.forEachIndexed { idx, entry ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(R.drawable.bg_dark_card_inner)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                val latestBadge = if (idx == 0) " · ÚLTIMA HORA" else ""
+                val headerTv = TextView(this).apply {
+                    val countWord = if (entry.acceptedCount == 1) "1 aceita" else "${entry.acceptedCount} aceitas"
+                    text = "${entry.slotLabel}$latestBadge · $countWord (${entry.analyzedCount} ofertas · ${entry.greenCount} verdes)"
+                    textSize = 12f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(if (idx == 0) Color.parseColor("#34D399") else Color.WHITE)
+                }
+                val statsTv = TextView(this).apply {
+                    val regionPart = if (entry.topRegions.isNotEmpty()) "\nRegiões: ${entry.topRegions.joinToString(", ")}" else ""
+                    text = "${RideCalculator.formatBRL(entry.avgPerHourBRL)}/h · ${RideCalculator.formatBRL(entry.avgPerKmBRL)}/km · " +
+                        "Bruto ${RideCalculator.formatBRL(entry.totalGrossBRL)} · Líq. ${RideCalculator.formatBRL(entry.totalNetBRL)}$regionPart"
+                    textSize = 11f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setPadding(0, dp(3), 0, 0)
+                }
+                row.addView(headerTv)
+                row.addView(statsTv)
+                hoursContainer.addView(
+                    row,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) }
+                )
+            }
+
+            val daySummary = RideStorage.buildDayComparisonSummariesFromCards(cards)
+                .firstOrNull { it.dayKey == dialogDayKey }
+            footerSummary.text = if (daySummary != null) {
+                "Total ${daySummary.label}: ${daySummary.acceptedCount} aceitas · " +
+                    "${RideCalculator.formatBRL(daySummary.acceptedAvgPerHourBRL)}/h · " +
+                    "${RideCalculator.formatBRL(daySummary.acceptedAvgPerKmBRL)}/km · " +
+                    "Líq. ${RideCalculator.formatBRL(daySummary.acceptedNetBRL)}"
+            } else {
+                ""
+            }
+        }
+
+        renderDialogBody()
+
+        AlertDialog.Builder(this)
+            .setTitle("Análise Hora a Hora do Dia")
+            .setView(root)
+            .setPositiveButton("Fechar", null)
+            .show()
     }
 
     private fun showSelectedHexZoneDetail(zone: HeatmapHexZone) {
@@ -2645,7 +3112,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvHexZoneDetail.text = buildString {
             appendLine("${zone.region} · $gridTag")
             appendLine("Índice de aceite: ${zone.acceptRatePct}% (${zone.acceptedCount}/${zone.totalOffers})")
-            append("Média: ${RideCalculator.formatBRL(zone.avgPerHour)}/h · ")
+            append("Média real: ${RideCalculator.formatBRL(zone.avgPerHour)}/h · ")
             append("${RideCalculator.formatBRL(zone.avgPerKm)}/km · ")
             append("Líq. ${RideCalculator.formatBRL(zone.totalNetBRL)} · Pico $peakStr")
         }
@@ -2705,11 +3172,86 @@ class MainActivity : AppCompatActivity() {
             binding.tvHexZoneDetail.visibility = View.GONE
         }
 
-        val heatmap = RideStorage.buildHeatmapSummaryFromCards(cards)
-        binding.tvHeatmapSummary.text = if (heatmap.isEmpty()) {
-            "Nenhuma corrida aceita ainda. Ao tocar em Aceitar na Uber, 99 ou InDrive, ela é salva automaticamente aqui e acende o mapa real."
+        // Hora a Hora separado por dia: mostra na tela apenas a ÚLTIMA HORA;
+        // as demais horas do dia ficam acessíveis na caixa de diálogo logo abaixo.
+        val acceptedDays = RideStorage.getAvailableDayKeysFromCards(cards, acceptedOnly = true)
+        if (selectedHourlyDayKey == null || selectedHourlyDayKey !in acceptedDays) {
+            val todayKey = RideStorage.todayDayKey()
+            selectedHourlyDayKey = if (todayKey in acceptedDays) todayKey else acceptedDays.firstOrNull()
+        }
+
+        val dayChipsContainer = binding.llHourlyDayChips
+        dayChipsContainer.removeAllViews()
+        for (dKey in acceptedDays.take(7)) {
+            val isSel = dKey == selectedHourlyDayKey
+            val chip = Button(this).apply {
+                text = RideStorage.formatDayLabel(dKey)
+                isAllCaps = false
+                textSize = 11f
+                setTextColor(Color.parseColor(if (isSel) "#FFFFFF" else "#CBD5E1"))
+                backgroundTintList = if (isSel) activeBg else inactiveBg
+                minimumWidth = 0
+                minWidth = 0
+                minimumHeight = (30 * density).toInt()
+                minHeight = (30 * density).toInt()
+                setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+                setOnClickListener {
+                    selectedHourlyDayKey = dKey
+                    renderHeatmapSection(cachedHeatmapCards)
+                }
+            }
+            dayChipsContainer.addView(
+                chip,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (30 * density).toInt()
+                ).apply { marginEnd = (6 * density).toInt() }
+            )
+        }
+
+        val activeDay = selectedHourlyDayKey
+        val dayEntries = if (activeDay != null) {
+            RideStorage.buildHourlyBreakdownForDayFromCards(cards, activeDay, acceptedOnly = true)
         } else {
-            heatmap.joinToString("\n\n")
+            emptyList()
+        }
+
+        if (dayEntries.isEmpty() || activeDay == null) {
+            binding.tvHourlyDayBadge.text = "Sem aceitas"
+            binding.tvHeatmapSummary.text =
+                "Nenhuma corrida aceita ainda. Ao aceitar na Uber, 99 ou InDrive, a última hora aparece aqui."
+            binding.btnShowAllHoursDialog.visibility = View.GONE
+        } else {
+            binding.tvHourlyDayBadge.text = RideStorage.formatDayLabel(activeDay)
+            val latest = dayEntries.first()
+            val prev = dayEntries.getOrNull(1)
+            val countLabel = if (latest.acceptedCount == 1) "1 aceita" else "${latest.acceptedCount} aceitas"
+            val offersPart = if (latest.analyzedCount > latest.acceptedCount) " de ${latest.analyzedCount} ofertas" else ""
+            val regionsPart = if (latest.topRegions.isNotEmpty()) {
+                "\nRegiões: ${latest.topRegions.joinToString(", ")}"
+            } else {
+                ""
+            }
+            val vsPrevPart = if (prev != null) {
+                val diff = latest.avgPerHourBRL - prev.avgPerHourBRL
+                val sign = if (diff >= 0) "+" else ""
+                "\nVs. hora anterior (${prev.slotLabel}): $sign${RideCalculator.formatBRL(diff)}/h"
+            } else {
+                ""
+            }
+            binding.tvHeatmapSummary.text =
+                "${latest.slotLabel} · $countLabel$offersPart\n" +
+                    "${RideCalculator.formatBRL(latest.avgPerHourBRL)}/h · " +
+                    "${RideCalculator.formatBRL(latest.avgPerKmBRL)}/km · " +
+                    "Líq. ${RideCalculator.formatBRL(latest.totalNetBRL)}$regionsPart$vsPrevPart"
+
+            val otherHoursCount = (dayEntries.size - 1).coerceAtLeast(0)
+            binding.btnShowAllHoursDialog.visibility = View.VISIBLE
+            binding.btnShowAllHoursDialog.text = if (otherHoursCount > 0) {
+                "Analisar outras horas do dia (+$otherHoursCount faixa${if (otherHoursCount == 1) "" else "s"})"
+            } else {
+                "Analisar horas e comparações do dia"
+            }
         }
     }
 }

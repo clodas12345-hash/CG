@@ -190,9 +190,32 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     )
 
     private val acceptFalsePositiveRegex = Regex(
-        "\\b(?:termos|pol[íi]tica|privacidade|n[ãa]o\\s+aceitar|recusar|rejeitar|ignorar|dispensar|pular|passar|fechar|cancelar|voltar|sair|cookie|ofere[çc]a|oferecer|ofertar|enviar\\s+oferta|outro\\s+valor|propor|negociar|endere[çc]o|parada|embarque|destino|cancelamento|avalia[çc][ãa]o)\\b",
+        "\\b(?:termos|pol[íi]tica|privacidade|n[ãa]o\\s+aceitar|recusar|rejeitar|ignorar|dispensar|pular|passar|fechar|cancelar|voltar|sair|cookie|ofere[çc]a|oferecer|ofertar|enviar\\s+oferta|outro\\s+valor|propor|negociar|cancelamento|avalia[çc][ãa]o)\\b",
         RegexOption.IGNORE_CASE
     )
+
+    private val acceptAddressInfoRegex = Regex(
+        "\\b(?:endere[çc]o|parada|embarque|destino)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val acceptVerbStartRegex = Regex(
+        "^(?:aceitar|aceita|aceito|escolher|tenho\\s+interesse|confirmar|corresponder)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun isBlockedAcceptLabel(rawLabel: String, normalized: String): Boolean {
+        if (acceptFalsePositiveRegex.containsMatchIn(rawLabel) ||
+            acceptFalsePositiveRegex.containsMatchIn(normalized)
+        ) {
+            return true
+        }
+        val hasAddrInfo = acceptAddressInfoRegex.containsMatchIn(rawLabel) ||
+            acceptAddressInfoRegex.containsMatchIn(normalized)
+        if (!hasAddrInfo) return false
+        val startsWithAcceptVerb = acceptVerbStartRegex.containsMatchIn(normalized)
+        return !(startsWithAcceptVerb && normalized.length <= 42)
+    }
 
     private val rejectClickRegex = Regex(
         "\\b(?:recusar|ignorar|rejeitar|dispensar|pular|passar|fechar)\\b",
@@ -230,8 +253,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         "concluir viagem"
     )
 
-    @Volatile
-    private var last99DiagMs: Long = 0L
     private val lastDiagByAppMs = ConcurrentHashMap<String, Long>()
     private val burstScanFast = Runnable { scheduleBackgroundScan(force = true) }
     private val burstScanFollow = Runnable { scheduleBackgroundScan(force = true) }
@@ -265,40 +286,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
-    private val monitoredPackages = setOf(
-        DriverSettings.PACKAGE_UBER,
-        DriverSettings.PACKAGE_99,
-        DriverSettings.PACKAGE_99_LEGACY,
-        DriverSettings.PACKAGE_99_DIDI,
-        "com.app99",
-        "com.taxis99",
-        "com.didi.global.driver",
-        "com.didi.brazil.driver",
-        "com.didi.driver",
-        "com.didichuxing.driver",
-        "com.nine9.driver",
-        "com.xiaojukeji.didi.global.driver",
-        "com.xiaojukeji.didi.brazil.driver",
-        DriverSettings.PACKAGE_INDRIVE
-    )
-
     private fun isMonitoredPackage(pkg: String): Boolean {
-        if (pkg in monitoredPackages) return true
-        val lower = pkg.lowercase(Locale.ROOT)
-        return lower.contains("ubercab") ||
-            DriverSettings.is99Package(pkg) ||
-            lower.contains("indriver") ||
-            lower.contains("indrive")
+        return DriverSettings.isMonitoredPackage(pkg)
     }
 
     private fun appSlotKey(pkg: String): String {
-        val lower = pkg.lowercase(Locale.ROOT)
-        return when {
-            pkg == DriverSettings.PACKAGE_UBER || lower.contains("ubercab") -> DriverSettings.PACKAGE_UBER
-            DriverSettings.is99Package(pkg) || lower.contains("99") -> DriverSettings.PACKAGE_99
-            pkg == DriverSettings.PACKAGE_INDRIVE || lower.contains("indriver") || lower.contains("indrive") -> DriverSettings.PACKAGE_INDRIVE
-            else -> pkg
-        }
+        return DriverSettings.appSlotKey(pkg)
     }
 
     private fun updateCombinedDiagStatus(prefixError: String? = null) {
@@ -321,11 +314,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun isPackageEnabledForReading(pkg: String, settings: DriverSettings): Boolean {
-        val lower = pkg.lowercase(Locale.ROOT)
         return when {
-            pkg == DriverSettings.PACKAGE_UBER || lower.contains("ubercab") -> settings.readUberEnabled
-            DriverSettings.is99Package(pkg) || lower.contains("99") -> settings.read99Enabled
-            pkg == DriverSettings.PACKAGE_INDRIVE || lower.contains("indriver") || lower.contains("indrive") -> settings.readInDriveEnabled
+            DriverSettings.isUberPackage(pkg) -> settings.readUberEnabled
+            DriverSettings.is99Package(pkg) -> settings.read99Enabled
+            DriverSettings.isInDrivePackage(pkg) -> settings.readInDriveEnabled
             else -> false
         }
     }
@@ -520,22 +512,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         cachedSettings = RideStorage.loadSettings(this)
         lastSettingsLoadMs = SystemClock.elapsedRealtime()
         settingsCacheDirty = false
-        val targetPackages = arrayOf(
-            DriverSettings.PACKAGE_UBER,
-            DriverSettings.PACKAGE_99,
-            DriverSettings.PACKAGE_99_LEGACY,
-            DriverSettings.PACKAGE_99_DIDI,
-            "com.app99",
-            "com.taxis99",
-            "com.didi.global.driver",
-            "com.didi.brazil.driver",
-            "com.didi.driver",
-            "com.didichuxing.driver",
-            "com.nine9.driver",
-            "com.xiaojukeji.didi.global.driver",
-            "com.xiaojukeji.didi.brazil.driver",
-            DriverSettings.PACKAGE_INDRIVE
-        )
         try {
             val info = (serviceInfo ?: AccessibilityServiceInfo()).apply {
                 eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
@@ -544,13 +520,15 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     AccessibilityEvent.TYPE_VIEW_CLICKED
                 feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
                 notificationTimeout = 0L
-                packageNames = targetPackages
+                // Não restringe packageNames no SO para não perder eventos de 99 clonada/perfil de trabalho/DiDi;
+                // a filtragem imediata para Uber, 99 e InDrive ocorre em < 0.1 ms via isMonitoredPackage().
+                packageNames = null
                 flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                     AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
                     AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
             }
             serviceInfo = info
-            lastScanStatus = "Leitor conectado (${targetPackages.size} pacotes · Uber/99/InDrive)"
+            lastScanStatus = "Leitor conectado (Uber / 99 / InDrive)"
         } catch (e: Throwable) {
             lastScanStatus = "Erro ao configurar leitor: ${e.javaClass.simpleName}"
         }
@@ -756,11 +734,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun isAppAllowedForAutoAccept(pkg: String, settings: DriverSettings): Boolean {
-        val lower = pkg.lowercase(Locale.ROOT)
         return when {
-            pkg == DriverSettings.PACKAGE_UBER || lower.contains("ubercab") -> settings.autoAcceptUber
+            DriverSettings.isUberPackage(pkg) -> settings.autoAcceptUber
             DriverSettings.is99Package(pkg) -> settings.autoAccept99
-            pkg == DriverSettings.PACKAGE_INDRIVE || lower.contains("indriver") || lower.contains("indrive") -> settings.autoAcceptInDrive
+            DriverSettings.isInDrivePackage(pkg) -> settings.autoAcceptInDrive
             else -> false
         }
     }
@@ -886,7 +863,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private fun isSameMonitoredApp(a: String?, b: String): Boolean {
         if (a.isNullOrBlank()) return false
         if (a == b) return true
-        return DriverSettings.is99Package(a) && DriverSettings.is99Package(b)
+        return DriverSettings.isMonitoredPackage(a) && DriverSettings.appSlotKey(a) == DriverSettings.appSlotKey(b)
     }
 
     private fun normalizeButtonText(raw: String): String {
@@ -926,9 +903,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 normalized.startsWith("rodovia ") ||
                 normalized.startsWith("alameda ") ||
                 normalized.startsWith("travessa ")
-            val blocked = looksLikeStreet ||
-                acceptFalsePositiveRegex.containsMatchIn(rawLabel) ||
-                acceptFalsePositiveRegex.containsMatchIn(normalized)
+            val blocked = looksLikeStreet || isBlockedAcceptLabel(rawLabel, normalized)
             if (!blocked && (acceptClickRegex.containsMatchIn(rawLabel) || acceptClickRegex.containsMatchIn(normalized))) {
                 val rect = Rect()
                 try {
@@ -941,11 +916,25 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     var clickableTarget: AccessibilityNodeInfo? = null
                     var cur: AccessibilityNodeInfo? = node
                     var up = 0
+                    val maxContainerH = maxOf(rect.height() * 4, 240)
+                    val maxWinFractionH = if (windowBounds.height() > 0) (windowBounds.height() * 0.25f).toInt() else Int.MAX_VALUE
                     while (cur != null && up <= 7) {
                         val cClickable = try { cur.isClickable } catch (_: Exception) { false }
                         val cEnabled = try { cur.isEnabled } catch (_: Exception) { true }
                         if (cClickable && cEnabled) {
-                            clickableTarget = cur
+                            if (up == 0) {
+                                clickableTarget = cur
+                                break
+                            }
+                            val cRect = Rect()
+                            try {
+                                cur.getBoundsInScreen(cRect)
+                            } catch (_: Exception) {
+                            }
+                            // Evita clicar no card inteiro da 99 quando apenas um ancestral grande é clickable
+                            if (cRect.height() <= 0 || (cRect.height() <= maxContainerH && cRect.height() <= maxWinFractionH)) {
+                                clickableTarget = cur
+                            }
                             break
                         }
                         cur = try { cur.parent } catch (_: Exception) { null }
@@ -957,7 +946,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     if (acceptPrimaryRegex.containsMatchIn(rawLabel) || acceptPrimaryRegex.containsMatchIn(normalized)) {
                         score += 50
                     }
-                    if (normalized == "aceitar" || normalized == "tenho interesse" || normalized == "confirmar" || normalized == "corresponder") {
+                    if (normalized == "aceitar" || normalized == "tenho interesse" || normalized == "confirmar" || normalized == "corresponder" || normalized == "escolher") {
                         score += 30
                     }
                     if (normalized != "escolher" && windowBounds.height() > 0 && rect.centerY() >= windowBounds.top + (windowBounds.height() * 0.42f)) {
@@ -1011,14 +1000,21 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if ((now - lastAutoAcceptMs) < 3_000L) return
 
         val roots = mutableListOf<AccessibilityNodeInfo>()
+        val seenRootHashes = mutableSetOf<Int>()
         try {
-            rootInActiveWindow?.let { if (isSameMonitoredApp(it.packageName?.toString(), pkg)) roots.add(it) }
+            rootInActiveWindow?.let {
+                if (isSameMonitoredApp(it.packageName?.toString(), pkg) && seenRootHashes.add(System.identityHashCode(it))) {
+                    roots.add(it)
+                }
+            }
         } catch (_: Exception) {
         }
         try {
             windows?.forEach { w ->
                 val r = try { w.root } catch (_: Exception) { null }
-                if (r != null && isSameMonitoredApp(r.packageName?.toString(), pkg)) roots.add(r)
+                if (r != null && isSameMonitoredApp(r.packageName?.toString(), pkg) && seenRootHashes.add(System.identityHashCode(r))) {
+                    roots.add(r)
+                }
             }
         } catch (_: Exception) {
         }
@@ -1038,21 +1034,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         var clicked = false
-        var cur: AccessibilityNodeInfo? = bestCandidate.clickableTarget ?: bestCandidate.node
-        var up = 0
-        while (cur != null && up <= 7) {
-            val cClickable = try { cur.isClickable } catch (_: Exception) { false }
-            val cEnabled = try { cur.isEnabled } catch (_: Exception) { true }
-            if (cClickable && cEnabled) {
+        val actionTarget = bestCandidate.clickableTarget
+        if (actionTarget != null) {
+            val cEnabled = try { actionTarget.isEnabled } catch (_: Exception) { true }
+            if (cEnabled) {
                 clicked = try {
-                    cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    actionTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 } catch (_: Exception) {
                     false
                 }
-                if (clicked) break
             }
-            cur = try { cur.parent } catch (_: Exception) { null }
-            up++
         }
 
         if (!clicked) {
@@ -1279,7 +1270,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val isAcceptClick = labels.any { raw ->
-            raw.length <= 60 && acceptClickRegex.containsMatchIn(raw) && !acceptFalsePositiveRegex.containsMatchIn(raw)
+            raw.length <= 60 &&
+                acceptClickRegex.containsMatchIn(raw) &&
+                !isBlockedAcceptLabel(raw, normalizeButtonText(raw))
         }
         val isRejectClick = labels.any { raw ->
             raw.length <= 40 && rejectClickRegex.containsMatchIn(raw)
@@ -1446,7 +1439,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     private fun eventLooksLikeOfferCue(event: AccessibilityEvent): Boolean {
         val desc = event.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
-        if (desc.contains("r$") || desc.contains("aceitar") || desc.contains("escolher") || desc.contains("tenho interesse")) {
+        if (desc.contains("r$") ||
+            desc.contains("aceitar") ||
+            desc.contains("escolher") ||
+            desc.contains("tenho interesse") ||
+            desc.contains("solicitaç") ||
+            desc.contains("negocia")
+        ) {
             return true
         }
         val texts = event.text ?: return false
@@ -1458,7 +1457,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 s.contains("tenho interesse") ||
                 s.contains("corresponder") ||
                 s.contains("solicitaç") ||
-                s.contains("pedido de viagem")
+                s.contains("pedido de viagem") ||
+                s.contains("negocia") ||
+                s.contains("não afeta") ||
+                s.contains("nao afeta") ||
+                s.contains("tarifa") ||
+                s.contains("prioritário") ||
+                s.contains("prioritario") ||
+                s.contains("corridas") ||
+                s.contains("pop ·") ||
+                s.contains("plus ·")
             ) {
                 return true
             }

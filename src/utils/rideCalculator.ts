@@ -11,12 +11,51 @@ export const DEFAULT_DRIVER_SETTINGS: DriverSettings = {
   minPerKmYellow: 1.5,
   minPerHourGreen: 45.0,
   minPerHourYellow: 32.0,
+  vehicleType: 'combustion',
   costPerKm: 0.65,
   fuelPricePerLiter: 5.89,
   kmPerLiter: 11.5,
   maintenancePerKm: 0.14,
+  hybridKmPerLiter: 18.5,
+  hybridMaintenancePerKm: 0.11,
+  hybridElectricSharePct: 0,
+  electricityPricePerKwh: 0.85,
+  electricKmPerKwh: 6.8,
+  electricMaintenancePerKm: 0.07,
   evaluateOn: 'gross',
 };
+
+export function computeVehicleBreakdown(settings: DriverSettings): {
+  vehicleType: 'combustion' | 'hybrid' | 'electric';
+  energyPerKm: number;
+  maintenancePerKm: number;
+  totalPerKm: number;
+} {
+  const vType = settings.vehicleType ?? 'combustion';
+  const fuelPrice = Math.max(0, Number(settings.fuelPricePerLiter) || 0);
+  const combKmL = Math.max(0.5, Number(settings.kmPerLiter) || 11.5);
+  const hybKmL = Math.max(0.5, Number(settings.hybridKmPerLiter ?? 18.5) || 18.5);
+  const kwhPrice = Math.max(0, Number(settings.electricityPricePerKwh ?? 0.85) || 0);
+  const elecEff = Math.max(0.5, Number(settings.electricKmPerKwh ?? 6.8) || 6.8);
+
+  let energyPerKm = 0;
+  let maintenancePerKm = 0;
+
+  if (vType === 'electric') {
+    energyPerKm = kwhPrice / elecEff;
+    maintenancePerKm = Math.max(0, Number(settings.electricMaintenancePerKm ?? 0.07) || 0);
+  } else if (vType === 'hybrid') {
+    const share = Math.max(0, Math.min(100, Number(settings.hybridElectricSharePct ?? 0) || 0)) / 100;
+    energyPerKm = share * (kwhPrice / elecEff) + (1 - share) * (fuelPrice / hybKmL);
+    maintenancePerKm = Math.max(0, Number(settings.hybridMaintenancePerKm ?? 0.11) || 0);
+  } else {
+    energyPerKm = fuelPrice / combKmL;
+    maintenancePerKm = Math.max(0, Number(settings.maintenancePerKm) || 0);
+  }
+
+  const totalPerKm = Math.round((energyPerKm + maintenancePerKm) * 100) / 100;
+  return { vehicleType: vType, energyPerKm, maintenancePerKm, totalPerKm };
+}
 
 export function calculateRideMetrics(
   offer: Pick<
@@ -38,7 +77,10 @@ export function calculateRideMetrics(
   const tripOnlyPerKm = tripKm > 0 ? safeFare / tripKm : 0;
   const grossPerHour = totalTimeMin > 0 ? (safeFare / totalTimeMin) * 60 : 0;
 
-  const estimatedCostBRL = totalDistanceKm * Math.max(0, settings.costPerKm);
+  const activeCostPerKm = settings.vehicleType
+    ? computeVehicleBreakdown(settings).totalPerKm
+    : Math.max(0, settings.costPerKm);
+  const estimatedCostBRL = totalDistanceKm * activeCostPerKm;
   const netProfitBRL = safeFare - estimatedCostBRL;
   const netPerKm = totalDistanceKm > 0 ? netProfitBRL / totalDistanceKm : 0;
   const netPerHour = totalTimeMin > 0 ? (netProfitBRL / totalTimeMin) * 60 : 0;
@@ -184,6 +226,8 @@ export const APP_CATEGORIES: Record<Exclude<RideApp, 'Outro'>, string[]> = {
     'Pop Express',
     'Plus',
     'Negocia',
+    '99 Turbo',
+    '99 Poupa',
     '99 Eletric Pro',
     '99 Moto',
     '99 Entrega',
@@ -200,6 +244,8 @@ export const ALL_MAIN_CATEGORIES: string[] = [
   'Pop Express',
   'Plus',
   'Negocia',
+  '99 Turbo',
+  '99 Poupa',
   '99 Eletric Pro',
   '99 Moto',
   '99 Entrega',

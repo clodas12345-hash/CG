@@ -7,8 +7,12 @@ import {
   type DeviceLayoutMode,
   type DriverSettings,
   type SplitZoneId,
+  type VehicleType,
 } from '../types/ride';
-import { DEFAULT_DRIVER_SETTINGS } from '../utils/rideCalculator';
+import {
+  computeVehicleBreakdown,
+  DEFAULT_DRIVER_SETTINGS,
+} from '../utils/rideCalculator';
 
 interface AutomationSettingsPanelProps {
   deviceLayout: DeviceLayoutMode;
@@ -34,15 +38,19 @@ export function AutomationSettingsPanel({
   onOpenSpRegionsMap,
 }: AutomationSettingsPanelProps) {
 
-  const updateFuelCost = (fuelPrice: number, kmPerL: number, maint: number) => {
-    const fuelPerKm = kmPerL > 0 ? fuelPrice / kmPerL : 0;
-    const totalCost = Math.round((fuelPerKm + maint) * 100) / 100;
-    onChangeSettings({
+  const activeVehicleType: VehicleType = settings.vehicleType ?? 'combustion';
+  const vehicleBreakdown = computeVehicleBreakdown(settings);
+
+  const applyVehiclePatch = (patch: Partial<DriverSettings>) => {
+    const merged: DriverSettings = {
+      ...DEFAULT_DRIVER_SETTINGS,
       ...settings,
-      fuelPricePerLiter: fuelPrice,
-      kmPerLiter: kmPerL,
-      maintenancePerKm: maint,
-      costPerKm: totalCost,
+      ...patch,
+    };
+    const breakdown = computeVehicleBreakdown(merged);
+    onChangeSettings({
+      ...merged,
+      costPerKm: breakdown.totalPerKm,
     });
   };
 
@@ -718,78 +726,285 @@ export function AutomationSettingsPanel({
           </div>
         </div>
 
-        {/* Vehicle Cost Breakdown */}
+        {/* Vehicle Powertrain & Operational Cost Breakdown */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-slate-700 dark:text-slate-300">
               Custo operacional do carro
             </span>
             <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
-              R$ {settings.costPerKm.toFixed(2)}/km
+              R$ {vehicleBreakdown.totalPerKm.toFixed(2).replace('.', ',')}/km
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            <div>
-              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Combustível (R$/L)
-              </label>
-              <input
-                type="number"
-                step="0.05"
-                min="1"
-                value={settings.fuelPricePerLiter}
-                onChange={(e) =>
-                  updateFuelCost(
-                    Number(e.target.value) || 0,
-                    settings.kmPerLiter,
-                    settings.maintenancePerKm
-                  )
-                }
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Consumo (km/L)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                min="1"
-                value={settings.kmPerLiter}
-                onChange={(e) =>
-                  updateFuelCost(
-                    settings.fuelPricePerLiter,
-                    Number(e.target.value) || 1,
-                    settings.maintenancePerKm
-                  )
-                }
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                Manutenção (R$/km)
-              </label>
-              <input
-                type="number"
-                step="0.02"
-                min="0"
-                value={settings.maintenancePerKm}
-                onChange={(e) =>
-                  updateFuelCost(
-                    settings.fuelPricePerLiter,
-                    settings.kmPerLiter,
-                    Number(e.target.value) || 0
-                  )
-                }
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
-              />
-            </div>
+          <div
+            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800"
+            role="radiogroup"
+            aria-label="Tipo de motorização do veículo"
+          >
+            {(
+              [
+                { id: 'combustion', label: 'Combustão' },
+                { id: 'hybrid', label: 'Híbrido' },
+                { id: 'electric', label: 'Elétrico' },
+              ] as Array<{ id: VehicleType; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={activeVehicleType === opt.id}
+                onClick={() => applyVehiclePatch({ vehicleType: opt.id })}
+                className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  activeVehicleType === opt.id
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
+
+          {activeVehicleType === 'electric' ? (
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  Energia (R$/kWh)
+                </label>
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0.1"
+                  value={settings.electricityPricePerKwh ?? 0.85}
+                  onChange={(e) =>
+                    applyVehiclePatch({
+                      electricityPricePerKwh: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  Eficiência (km/kWh)
+                </label>
+                <input
+                  type="number"
+                  step="0.2"
+                  min="1"
+                  value={settings.electricKmPerKwh ?? 6.8}
+                  onChange={(e) =>
+                    applyVehiclePatch({
+                      electricKmPerKwh: Math.max(0.5, Number(e.target.value) || 6.8),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  Manutenção (R$/km)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={settings.electricMaintenancePerKm ?? 0.07}
+                  onChange={(e) =>
+                    applyVehiclePatch({
+                      electricMaintenancePerKm: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+          ) : activeVehicleType === 'hybrid' ? (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    Combustível (R$/L)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="1"
+                    value={settings.fuelPricePerLiter}
+                    onChange={(e) =>
+                      applyVehiclePatch({
+                        fuelPricePerLiter: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    Consumo (km/L)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    value={settings.hybridKmPerLiter ?? 18.5}
+                    onChange={(e) =>
+                      applyVehiclePatch({
+                        hybridKmPerLiter: Math.max(0.5, Number(e.target.value) || 18.5),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    Manutenção (R$/km)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={settings.hybridMaintenancePerKm ?? 0.11}
+                    onChange={(e) =>
+                      applyVehiclePatch({
+                        hybridMaintenancePerKm: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-2.5">
+                <div>
+                  <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                    Plug-in % elét.
+                  </label>
+                  <input
+                    type="number"
+                    step="5"
+                    min="0"
+                    max="100"
+                    value={settings.hybridElectricSharePct ?? 0}
+                    onChange={(e) =>
+                      applyVehiclePatch({
+                        hybridElectricSharePct: Math.max(
+                          0,
+                          Math.min(100, Number(e.target.value) || 0)
+                        ),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                    Tarifa (R$/kWh)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.1"
+                    value={settings.electricityPricePerKwh ?? 0.85}
+                    onChange={(e) =>
+                      applyVehiclePatch({
+                        electricityPricePerKwh: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                    Cons. (km/kWh)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.2"
+                    min="1"
+                    value={settings.electricKmPerKwh ?? 6.8}
+                    onChange={(e) =>
+                      applyVehiclePatch({
+                        electricKmPerKwh: Math.max(0.5, Number(e.target.value) || 6.8),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  Combustível (R$/L)
+                </label>
+                <input
+                  type="number"
+                  step="0.05"
+                  min="1"
+                  value={settings.fuelPricePerLiter}
+                  onChange={(e) =>
+                    applyVehiclePatch({
+                      fuelPricePerLiter: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  Consumo (km/L)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="1"
+                  value={settings.kmPerLiter}
+                  onChange={(e) =>
+                    applyVehiclePatch({
+                      kmPerLiter: Math.max(0.5, Number(e.target.value) || 11.5),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  Manutenção (R$/km)
+                </label>
+                <input
+                  type="number"
+                  step="0.02"
+                  min="0"
+                  value={settings.maintenancePerKm}
+                  onChange={(e) =>
+                    applyVehiclePatch({
+                      maintenancePerKm: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+          )}
+
+          <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            {activeVehicleType === 'electric'
+              ? `Energia R$ ${vehicleBreakdown.energyPerKm.toFixed(2).replace('.', ',')}/km + Manut. R$ ${vehicleBreakdown.maintenancePerKm.toFixed(2).replace('.', ',')}/km · ${(100 / Math.max(0.5, settings.electricKmPerKwh ?? 6.8)).toFixed(1).replace('.', ',')} kWh/100km`
+              : activeVehicleType === 'hybrid'
+                ? `${Math.round(settings.hybridElectricSharePct ?? 0) > 0 ? `Misto (${Math.round(settings.hybridElectricSharePct ?? 0)}% elét.): ` : 'Híbrido (HEV): '}Energia R$ ${vehicleBreakdown.energyPerKm.toFixed(2).replace('.', ',')}/km + Manut. R$ ${vehicleBreakdown.maintenancePerKm.toFixed(2).replace('.', ',')}/km`
+                : `Combustível R$ ${vehicleBreakdown.energyPerKm.toFixed(2).replace('.', ',')}/km + Manut. R$ ${vehicleBreakdown.maintenancePerKm.toFixed(2).replace('.', ',')}/km`}
+          </p>
         </div>
       </section>
     </div>

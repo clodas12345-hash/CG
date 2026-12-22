@@ -1,7 +1,16 @@
-import { Flame, Hexagon, TrendingUp } from 'lucide-react';
+import { Clock, Flame, Hexagon, TrendingUp, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { AnalyzedRideRecord, AutoAcceptConfig, RideApp } from '../types/ride';
 import { DEFAULT_AUTO_ACCEPT_CONFIG } from '../types/ride';
+import {
+  buildHourlyBreakdownForDay,
+  computeWeightedStats,
+  dedupeRideRecords,
+  formatDayLabel,
+  getAvailableDayKeys,
+  isRealisticRideRecord,
+  todayDayKey,
+} from '../utils/rideAnalytics';
 import { extractRegion, formatBRL } from '../utils/rideCalculator';
 import { SpPreferredHexMap } from './SpPreferredHexMap';
 
@@ -44,18 +53,39 @@ export function HeatmapPanel({
   const [scope, setScope] = useState<'accepted' | 'all'>('accepted');
   const [appFilter, setAppFilter] = useState<'Todas' | RideApp>('Todas');
   const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(() => todayDayKey());
+  const [isHoursModalOpen, setIsHoursModalOpen] = useState(false);
 
   const filteredRecords = useMemo(() => {
-    return records.filter((item) => {
+    const deduped = dedupeRideRecords(records);
+    return deduped.filter((item) => {
+      if (!isRealisticRideRecord(item)) return false;
       if (scope === 'accepted' && item.decision !== 'accepted') return false;
       if (appFilter !== 'Todas' && item.offer.app !== appFilter) return false;
       return true;
     });
   }, [records, scope, appFilter]);
 
+  const availableDayKeys = useMemo(
+    () => getAvailableDayKeys(filteredRecords),
+    [filteredRecords]
+  );
+
+  const activeDayKey = availableDayKeys.includes(selectedDayKey)
+    ? selectedDayKey
+    : availableDayKeys[0];
+
+  const hourlyEntries = useMemo(
+    () => buildHourlyBreakdownForDay(filteredRecords, activeDayKey, scope),
+    [filteredRecords, activeDayKey, scope]
+  );
+
+  const latestHourEntry = hourlyEntries[0] ?? null;
+  const previousHourEntry = hourlyEntries[1] ?? null;
+
   const { regions, cellMap, maxCount, topHotspots, regionTotals } = useMemo(() => {
     const map = new Map<string, AnalyzedRideRecord[]>();
-    const regionCounts = new Map<string, { count: number; totalNet: number; sumHour: number }>();
+    const regionCounts = new Map<string, { count: number; totalNet: number }>();
 
     for (const item of filteredRecords) {
       const region =
@@ -68,10 +98,9 @@ export function HeatmapPanel({
       list.push(item);
       map.set(key, list);
 
-      const cur = regionCounts.get(region) ?? { count: 0, totalNet: 0, sumHour: 0 };
+      const cur = regionCounts.get(region) ?? { count: 0, totalNet: 0 };
       cur.count += 1;
       cur.totalNet += item.calc.netProfitBRL;
-      cur.sumHour += item.calc.grossPerHour;
       regionCounts.set(region, cur);
     }
 
@@ -88,23 +117,16 @@ export function HeatmapPanel({
       const count = list.length;
       if (count > peak) peak = count;
 
-      const avgPerHour =
-        list.reduce((acc, r) => acc + r.calc.grossPerHour, 0) / count;
-      const avgPerKm =
-        list.reduce((acc, r) => acc + r.calc.grossPerKm, 0) / count;
-      const totalNetBRL = list.reduce(
-        (acc, r) => acc + r.calc.netProfitBRL,
-        0
-      );
+      const weighted = computeWeightedStats(list);
 
       statsMap.set(key, {
         region,
         slotIndex,
         slotLabel: TIME_SLOTS[slotIndex]?.label ?? '',
         count,
-        avgPerHour,
-        avgPerKm,
-        totalNetBRL,
+        avgPerHour: weighted.avgPerHour,
+        avgPerKm: weighted.avgPerKm,
+        totalNetBRL: weighted.totalNetBRL,
         records: list,
       });
     }
@@ -257,6 +279,82 @@ export function HeatmapPanel({
           </div>
         ) : (
           <div className="space-y-6">
+            {/* Hora a Hora · Última Hora + Dia + Botão Analisar outras horas */}
+            <div className="rounded-xl border border-emerald-500/35 dark:border-emerald-500/25 bg-slate-50 dark:bg-slate-950 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Hora a Hora · Última Hora
+                  </h3>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {availableDayKeys.map((dk) => (
+                    <button
+                      key={dk}
+                      type="button"
+                      onClick={() => setSelectedDayKey(dk)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        activeDayKey === dk
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {formatDayLabel(dk)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {latestHourEntry ? (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
+                      {formatDayLabel(activeDayKey)} · Faixa {latestHourEntry.hourLabel}
+                    </p>
+                    <p className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                      {latestHourEntry.count}{' '}
+                      {latestHourEntry.count === 1 ? 'corrida' : 'corridas'} ·{' '}
+                      {latestHourEntry.greenRate}% verde · {latestHourEntry.totalKm.toFixed(1).replace('.', ',')} km
+                    </p>
+                    {previousHourEntry && (
+                      <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {(() => {
+                          const diff = latestHourEntry.avgPerHour - previousHourEntry.avgPerHour;
+                          const sign = diff >= 0 ? '+' : '';
+                          return `${sign}${formatBRL(diff)}/h vs ${previousHourEntry.hourLabel} (${formatBRL(previousHourEntry.avgPerHour)}/h)`;
+                        })()}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="text-right font-mono tabular-nums">
+                    <p className="text-base font-bold text-slate-900 dark:text-white">
+                      {formatBRL(latestHourEntry.avgPerHour)}/h · {formatBRL(latestHourEntry.avgPerKm)}/km
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Bruto {formatBRL(latestHourEntry.totalFareBRL)} · Líq.{' '}
+                      {formatBRL(latestHourEntry.totalNetBRL)}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Nenhuma corrida encontrada em {formatDayLabel(activeDayKey)}.
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setIsHoursModalOpen(true)}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                Analisar outras horas do dia ({hourlyEntries.length})
+              </button>
+            </div>
+
             {/* Top 3 Hotspots Summary */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {topHotspots.map((spot, idx) => (
@@ -430,6 +528,95 @@ export function HeatmapPanel({
           </div>
         )}
       </section>
+      )}
+
+      {isHoursModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+          onClick={() => setIsHoursModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Análise hora a hora do dia"
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 max-h-[82vh] flex flex-col shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Análise Hora a Hora · {formatDayLabel(activeDayKey)}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Todas as horas do dia escolhido com média real (soma ÷ tempo e km).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsHoursModalOpen(false)}
+                className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                aria-label="Fechar análise hora a hora"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {availableDayKeys.map((dk) => (
+                <button
+                  key={dk}
+                  type="button"
+                  onClick={() => setSelectedDayKey(dk)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    activeDayKey === dk
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {formatDayLabel(dk)}
+                </button>
+              ))}
+            </div>
+
+            <div className="overflow-y-auto space-y-2 pr-1">
+              {hourlyEntries.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                  Nenhuma hora registrada para este dia com os filtros atuais.
+                </p>
+              ) : (
+                hourlyEntries.map((entry, idx) => (
+                  <div
+                    key={`${entry.dayKey}_${entry.hour}`}
+                    className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-2 ${
+                      idx === 0
+                        ? 'border-emerald-500/50 bg-emerald-500/10'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                        {entry.hourLabel}
+                        {idx === 0 ? ' · Última hora' : ''}
+                      </p>
+                      <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {entry.count} {entry.count === 1 ? 'corrida' : 'corridas'} ·{' '}
+                        {entry.greenRate}% verde · {entry.totalKm.toFixed(1).replace('.', ',')} km
+                      </p>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                        {formatBRL(entry.avgPerHour)}/h · {formatBRL(entry.avgPerKm)}/km
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Bruto {formatBRL(entry.totalFareBRL)} · Líq. {formatBRL(entry.totalNetBRL)}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

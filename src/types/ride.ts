@@ -16,15 +16,24 @@ export interface SplitZoneAssignment {
   right: SplitApp;
 }
 
+export type VehicleType = 'combustion' | 'hybrid' | 'electric';
+
 export interface DriverSettings {
   minPerKmGreen: number;
   minPerKmYellow: number;
   minPerHourGreen: number;
   minPerHourYellow: number;
+  vehicleType?: VehicleType;
   costPerKm: number;
   fuelPricePerLiter: number;
   kmPerLiter: number;
   maintenancePerKm: number;
+  hybridKmPerLiter?: number;
+  hybridMaintenancePerKm?: number;
+  hybridElectricSharePct?: number;
+  electricityPricePerKwh?: number;
+  electricKmPerKwh?: number;
+  electricMaintenancePerKm?: number;
   evaluateOn: 'gross' | 'net';
 }
 

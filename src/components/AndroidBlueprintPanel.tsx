@@ -18,7 +18,9 @@ class TabletSplitAutomationService : AccessibilityService() {
     // Apps monitorados em tela dividida no tablet
     private val monitoredPackages = setOf(
         "com.ubercab.driver",
+        "com.app99.driver",
         "com.taxis99.driver",
+        "com.didiglobal.driver",
         "sinet.startup.inDriver"
     )
 
