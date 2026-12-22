@@ -1,0 +1,31 @@
+================================================================================
+AUDITORIA TÉCNICA: INTEGRAÇÃO UBER MOTORISTA (CLICK CERTO)
+================================================================================
+
+1. IDENTIFICAÇÃO DE PACOTE E EVENTOS:
+- Package Name: "com.ubercab.driver"
+- Event Types: TYPE_WINDOW_CONTENT_CHANGED, TYPE_WINDOW_STATE_CHANGED
+- Service Flag: FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+
+2. CAPTURA E RECONHECIMENTO DE OFERTAS:
+- O Uber Motorista dispara eventos de acessibilidade com nós contendo texto de valor ("R$"), distância ("km"), duração ("min") e botões de ação ("Aceitar", "Confirmar").
+- A classe RideParser.kt analisa o texto bruto da árvore de nós da janela direita (em modo de tela dividida no tablet).
+
+3. EXTRAÇÃO DE DADOS (RideParser.kt):
+- Valor bruto (BRL): Regex "R\$\\s?(\\d+[,.]\\d{2})"
+- Distância (km): Regex "(\\d+[,.]\\d+)\\s?(km|m)"
+- Duração (min): Regex "(\\d+)\\s?min"
+- Endereços de coleta e destino extraídos por heurística de nós filhos e rótulos de acessibilidade.
+
+4. CÁLCULO DE INDICADORES (rideCalculator.ts / RideParser.kt):
+- R$/km bruto e líquido (considerando custo por km cadastrado).
+- R$/hora bruto e líquido.
+- Verdict (Aceitar / Recusar / Avaliar) baseado nos parâmetros do motorista.
+
+5. LEITURA AUTOMÁTICA POR VOZ (RideVoiceSpeaker.kt):
+- Anúncio personalizado: "Uber: corrida de X reais. Valor por quilômetro de Y. Recomendo [aceitar/recusar]."
+- Ganho de volume de 50% via KEY_PARAM_VOLUME e seleção de perfil de voz neural humana.
+
+6. POSICIONAMENTO DO POP-UP (FloatingOverlayManager.kt):
+- Janela flutuante posicionada especificamente no LADO DIREITO da tela dividida do tablet (coordenadas x correspondentes à metade direita da tela).
+- Fecha com 1 toque para liberar o clique na corrida.

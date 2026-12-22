@@ -1,0 +1,7 @@
+        var lastScanStatus: String = "Aguardando abrir 99, Uber ou InDrive"
+        val order = listOf("99", "Uber", "InDrive")
+            DriverSettings.isUberPackage(pkg) -> settings.readUberEnabled
+            lastScanStatus = "Leitor conectado (Uber / 99 / InDrive)"
+            DriverSettings.isUberPackage(pkg) -> settings.autoAcceptUber
+        // Só inspeciona subárvore para achar pacotes da 99/Uber/InDrive quando a raiz é neutra ("android") ou nula
+        // Varre apenas janelas relevantes (99, Uber, InDrive) e prioriza overlays/popups sobre o mapa

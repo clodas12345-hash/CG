@@ -1,0 +1,19 @@
+================================================================================
+RELATÓRIO TÉCNICO COMPARATIVO: UBER VS 99 (CLICK CERTO)
+================================================================================
+
+1. DIAGNÓSTICO DO PROBLEMA DE FUNCIONAMENTO DA 99:
+- Enquanto o Uber Motorista (`com.ubercab.driver`) envia eventos de acessibilidade com o nome de pacote preenchido e nós estruturados de forma previsível pelo framework de acessibilidade do Android, o aplicativo 99 Motorista (`com.app99.driver` / `com.taxis99.driver`) em modo de tela dividida em tablets Android apresenta comportamentos específicos:
+  1. Pacote nulo ou genérico (`null` ou `"android"`): O evento do sistema aciona o AccessibilityService mas o `event.packageName` não corresponde diretamente à string esperada, fazendo com que filtros estritos descartem o evento antes da leitura dos nós.
+  2. Árvore de nós assíncrona: Os elementos da oferta da 99 podem ser renderizados com atraso após a mudança de estado da janela (`TYPE_WINDOW_STATE_CHANGED`), exigindo uma varredura recursiva na árvore de nós raiz da janela esquerda.
+  3. Título da Janela (`window.title`): Em modo multitela/split-screen, o identificador de pacotes pode falhar, mas a árvore de nós ou o título da janela (`window.title`) contêm referências à 99 ("99", "99Motorista").
+
+2. DIFERENÇAS CRITICAS ENTRE OS MÓDULOS:
+- Identificação de pacotes: Uber possui um pacote principal estável. 99 possui múltiplos pacotes (`com.app99.driver`, `com.taxis99.driver`, `com.didiglobal.driver`).
+- Tratamento de nulos: A implementação corrigida adicionou `resolveWindowPackageName()` para inspecionar nós e títulos quando o pacote do evento é nulo.
+- Coordenadas de Split-Screen: A 99 opera obrigatoriamente no lado esquerdo do tablet, enquanto o Uber opera na direita e o Waze no centro. O cálculo de limites (`Rect`) deve respeitar rigorosamente essas três áreas independentes.
+
+3. RECOMENDAÇÕES PARA VALIDAÇÃO NO TABLET REAL:
+- Verificar se o serviço de acessibilidade está com a flag `FLAG_RETRIEVE_INTERACTIVE_WINDOWS` ativa.
+- Confirmar se o pacote exibido nos logs ao abrir a 99 é capturado pela varredura de nós (`resolveWindowPackageName`).
+- Validar a fila de voz e o posicionamento do pop-up no lado esquerdo da tela.

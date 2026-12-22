@@ -1,0 +1,23 @@
+================================================================================
+AUDITORIA TÉCNICA: CONFIGURAÇÕES E PERMISSÕES (CLICK CERTO)
+================================================================================
+
+1. ANDROID MANIFEST (AndroidManifest.xml):
+- Package Name: com.rotalucro.app
+- Permissões essenciais declaradas:
+  - `android.permission.SYSTEM_ALERT_WINDOW` (Janela flutuante / Overlay)
+  - `android.permission.FOREGROUND_SERVICE`
+  - `android.permission.FOREGROUND_SERVICE_SPECIAL_USE` (Persistência em segundo plano / Keep-Alive)
+  - `android.permission.BIND_ACCESSIBILITY_SERVICE` (Serviço de acessibilidade)
+  - `android.permission.WAKE_LOCK`
+  - `android.permission.INTERNET`
+  - `android.permission.ACCESS_NETWORK_STATE`
+
+2. SERVIÇOS REGISTRADOS:
+- `TabletSplitAccessibilityService` (Acessibilidade com FLAG_RETRIEVE_INTERACTIVE_WINDOWS)
+- `KeepAliveAutomationService` (Serviço de primeiro plano com stopWithTask="false")
+
+3. CONFIGURAÇÃO DE BUILD (build.gradle.kts):
+- MinSdk: 26 (Android 8.0)
+- TargetSdk: 34+
+- Assinatura Keystore fixa configurada para `com.rotalucro.app`.

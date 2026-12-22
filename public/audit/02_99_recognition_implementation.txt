@@ -1,0 +1,39 @@
+        var lastScanStatus: String = "Aguardando abrir 99, Uber ou InDrive"
+                packageName = DriverSettings.PACKAGE_99,
+                appName = "99",
+    private var last99InForeground: Boolean = false
+        val order = listOf("99", "Uber", "InDrive")
+            DriverSettings.is99Package(pkg) -> settings.read99Enabled
+        if (last99InForeground) {
+            last99InForeground = false
+            ClickCertoDiagLog.log("99", "Usuário saiu da 99 -> proteção bancária ativada")
+                // Mantém compatibilidade com clones/perfis da 99; filtra imediatamente em <0.1ms e nunca inspeciona apps bancários.
+            lastScanStatus = "Leitor conectado (Uber / 99 / InDrive)"
+            if (appName == "99") "99" else "OFERTA",
+            DriverSettings.is99Package(pkg) -> settings.autoAccept99
+                            // Evita clicar no card inteiro da 99 quando apenas um ancestral grande é clickable
+        // Na lista "< Solicitações" da 99 ("Escolher"), prioriza sempre o 1º cartão do TOPO da tela (menor rect.top)
+        // Em Compose/99 o clique pode cair no filho interno; checa até 2 pais acima
+        // Só inspeciona subárvore para achar pacotes da 99/Uber/InDrive quando a raiz é neutra ("android") ou nula
+        if (title.contains("99") || title.contains("didi")) {
+            return DriverSettings.PACKAGE_99
+        var any99Visible = false
+        // Varre apenas janelas relevantes (99, Uber, InDrive) e prioriza overlays/popups sobre o mapa
+            if (DriverSettings.is99Package(pkg)) {
+                any99Visible = true
+                    ClickCertoDiagLog.logThrottled("99_float_win", "JANELA", "Janela flutuante da 99 identificada (${bounds.width()}x${bounds.height()})", 4000L)
+            if (DriverSettings.is99Package(activePkg)) {
+                any99Visible = true
+        if (any99Visible && !last99InForeground) {
+            last99InForeground = true
+            ClickCertoDiagLog.log("99", "99 reconhecida em primeiro plano")
+        } else if (!any99Visible && last99InForeground) {
+            last99InForeground = false
+            ClickCertoDiagLog.log("99", "Usuário saiu da 99 -> leitura encerrada")
+        // Resolve pacote pelo evento ou pelo nó fonte (diálogos/overlays da 99 podem vir com packageName nulo ou "android")
+                    (hasVisibleMonitoredInLastScan || last99InForeground || isAnyClickerActive())
+        if (DriverSettings.is99Package(eventPkg)) {
+                key = "evt_99",
+                message = "99 evento recebido (${AccessibilityEvent.eventTypeToString(eventType)})",
+        last99InForeground = false
+        last99InForeground = false

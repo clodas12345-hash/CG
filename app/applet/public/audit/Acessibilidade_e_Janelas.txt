@@ -1,0 +1,21 @@
+================================================================================
+AUDITORIA TÉCNICA: ACESSIBILIDADE E JANELAS EM TELA DIVIDIDA (CLICK CERTO)
+================================================================================
+
+1. CONFIGURAÇÃO DO SERVIÇO DE ACESSIBILIDADE (accessibility_service_config.xml):
+- accessibilityEventTypes: typeWindowContentChanged | typeWindowStateChanged | typeNotificationStateChanged
+- accessibilityFeedbackType: feedbackGeneric
+- accessibilityFlags: flagRetrieveInteractiveWindows | flagReportViewIds
+- canPerformGestures: true
+- canRetrieveWindowContent: true
+
+2. GESTÃO DE TELA DIVIDIDA EM TRÊS ÁREAS (Tablet / Multitela):
+- O tablet opera com 3 aplicativos simultâneos:
+  - LADO ESQUERDO: 99 Motorista
+  - CENTRO: Waze (Navegação sem interferência de clique)
+  - LADO DIREITO: Uber Driver
+- Captura de limites de tela (`getBoundsInScreen`) para cada janela de forma independente, garantindo que os pop-ups apareçam estritamente na área correspondente ao aplicativo de origem.
+
+3. PROTEÇÃO DE SEGURANÇA BANCÁRIA:
+- Verificação rigorosa (`isBankingOrSensitivePackage`) para impedir qualquer interação, leitura de nós ou sobreposição de pop-ups em aplicativos bancários, telas de login, autenticação ou senhas.
+- O serviço desativa imediatamente o clique autônomo ao detectar pacotes financeiros.

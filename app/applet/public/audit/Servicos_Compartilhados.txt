@@ -1,0 +1,16 @@
+================================================================================
+AUDITORIA TÉCNICA: SERVIÇOS E CLASSES COMPARTILHADAS (CLICK CERTO)
+================================================================================
+
+1. TABLET SPLIT ACCESSIBILITY SERVICE (TabletSplitAccessibilityService.kt):
+- Serviço central de acessibilidade que gerencia o monitoramento simultâneo das 3 janelas do tablet (Esquerda: 99, Centro: Waze, Direita: Uber).
+- Implementa `onAccessibilityEvent`, varredura de `windows`, resolução robusta de pacotes (`resolveWindowPackageName`), detecção de ofertas e acionamento de pop-ups e voz.
+
+2. KEEP ALIVE AUTOMATION SERVICE (KeepAliveAutomationService.kt):
+- Serviço em primeiro plano (`FOREGROUND_SERVICE_SPECIAL_USE` com `stopWithTask="false"`) que garante que o clique automático e o aceite automático permaneçam ativos em segundo plano mesmo quando o aplicativo principal é fechado ou removido dos Recentes.
+
+3. RIDE PARSER (RideParser.kt):
+- Analisador universal de ofertas de corrida para extração de valores em BRL, distâncias em km/m, durações em minutos e endereços de coleta/destino.
+
+4. MODELOS DE DADOS (RideModels.kt):
+- Estruturas de dados para `RideOffer`, `RideCalculation`, `DriverSettings`, `AutoAcceptConfig`, `SplitZoneId` e configurações de voz (`voiceGender`, `voiceVolumeBoost`).

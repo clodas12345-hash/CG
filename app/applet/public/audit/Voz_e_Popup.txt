@@ -1,0 +1,16 @@
+================================================================================
+AUDITORIA TÉCNICA: VOZ E POP-UP (CLICK CERTO)
+================================================================================
+
+1. LEITURA POR VOZ (RideVoiceSpeaker.kt):
+- Utiliza TextToSpeech (TTS) nativo do Android.
+- Perfil de voz humana customizável (seleção de gênero masculino/feminino e vozes neurais).
+- Ganho de volume de 50% via `Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }` (ou amplificação virtual de saída).
+- Fila de anúncios de voz (queue mode) para evitar sobreposições quando chegam corridas simultâneas de Uber e 99, identificando claramente a origem ("Uber: ...", "99: ...").
+
+2. GERENCIAMENTO DE POP-UPS FLUTUANTES (FloatingOverlayManager.kt / FloatingClickerController.kt):
+- Criação dinâmica de janelas flutuantes (`WindowManager.LayoutParams` com `TYPE_APPLICATION_OVERLAY`).
+- Posicionamento dinâmico calculado com base nos limites (`Rect`) da janela de cada aplicativo na tela dividida:
+  - Esquerda (99) -> Pop-up alinhado à esquerda.
+  - Direita (Uber) -> Pop-up alinhado à direita.
+- Fechamento com 1 toque para liberar o clique na corrida e pausa global de 10 segundos para decisão do motorista.

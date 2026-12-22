@@ -1,0 +1,12 @@
+CLICK CERTO - AUDITORIA DE DEPENDÊNCIAS E ÁRVORE DE ARQUIVOS
+===========================================================
+1. TabletSplitAccessibilityService.kt (Orquestrador principal de acessibilidade, eventos, detecção de pacotes e escaneamento)
+2. RideParser.kt (Extracao de cartazes, parsing de valores, distancias, duracoes e enderecos para Uber, 99 e InDrive)
+3. RideModels.kt (DriverSettings, RideOffer, RideCalculation, RideStorage, RideCalculator e helpers de pacotes)
+4. RideVoiceSpeaker.kt (TextToSpeech, perfis de voz humanoide feminina/masculina, volume boost e filas de anuncio)
+5. FloatingOverlayManager.kt (Gerenciamento, inflagem, cálculo geométrico de janelas em tela dividida e exibição de pop-ups)
+6. FloatingClickerController.kt (Barra flutuante de auto-clique e toques/arrastes multi-ponto)
+
+COMPARTILHAMENTO DE CÓDIGO:
+- O motor de extração (RideParser) e o gerenciador de pop-ups (FloatingOverlayManager) são COMPARTILHADOS entre Uber, 99 e InDrive.
+- As regras de validação de pacotes (DriverSettings.isUberPackage, is99Package, isInDrivePackage) diferenciam a lógica de rotas.

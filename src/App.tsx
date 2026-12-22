@@ -689,7 +689,7 @@ export default function App() {
     { id: 'ocr', label: 'Leitor IA' },
     { id: 'heatmap', label: 'Mapa de Calor' },
     { id: 'history', label: 'Histórico' },
-    { id: 'android', label: 'Módulo Android' },
+    { id: 'android', label: 'Auditoria & Android' },
   ];
 
   return (
@@ -1218,7 +1218,7 @@ export default function App() {
           }`}
         >
           <Smartphone className="w-4 h-4 mb-0.5" />
-          <span>Android</span>
+          <span>Auditoria</span>
         </button>
       </nav>
 

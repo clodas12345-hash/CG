@@ -1,0 +1,296 @@
+package com.rotalucro.app
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
+
+class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
+
+    companion object {
+        const val SAME_RIDE_SPEECH_COOLDOWN_MS = 30_000L
+        private const val SOFT_SPEECH_RATE = 0.94f
+        private const val SOFT_SPEECH_PITCH = 0.96f
+    }
+
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var tts: TextToSpeech? = TextToSpeech(appContext, this)
+
+    @Volatile
+    private var isReady = false
+
+    @Volatile
+    private var initFailed = false
+    private val pendingQueue = ArrayDeque<String>()
+    private val recentSpokenByKey = ConcurrentHashMap<String, Long>()
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val ptBr = Locale("pt", "BR")
+            val result = tts?.setLanguage(ptBr)
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts?.setLanguage(Locale.getDefault())
+            }
+            applySofterVoiceProfile(tts)
+            isReady = true
+            initFailed = false
+            val queued = synchronized(pendingQueue) {
+                val list = pendingQueue.toList()
+                pendingQueue.clear()
+                list
+            }
+            for ((idx, text) in queued.withIndex()) {
+                speakRaw(text, if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD)
+            }
+        } else {
+            isReady = false
+            initFailed = true
+        }
+    }
+
+    private fun applySofterVoiceProfile(engine: TextToSpeech?) {
+        if (engine == null) return
+        try {
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+        } catch (_: Throwable) {
+            try {
+                engine.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+            } catch (_: Throwable) {
+            }
+        }
+
+        try {
+            val settings = RideStorage.loadSettings(appContext)
+            val bestVoice = selectHumanPortugueseVoice(engine, settings.voiceGender)
+            if (bestVoice != null) {
+                engine.voice = bestVoice
+            }
+        } catch (_: Throwable) {
+        }
+
+        try {
+            engine.setSpeechRate(SOFT_SPEECH_RATE)
+            engine.setPitch(SOFT_SPEECH_PITCH)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun selectHumanPortugueseVoice(engine: TextToSystemTypeOrSpeech, genderPref: String): Voice? {
+        // Safe cast / handling for TextToSpeech engine
+        val ttsEngine = engine as? TextToSpeech ?: return null
+        val voices = try {
+            ttsEngine.voices
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        val ptVoices = voices.filter { voice ->
+            voice.locale?.language?.equals("pt", ignoreCase = true) == true
+        }
+        if (ptVoices.isEmpty()) return null
+
+        val wantFemale = genderPref != "male"
+
+        return ptVoices.maxByOrNull { voice ->
+            var score = 0
+            val loc = voice.locale
+            val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
+            val isFemaleVoice = nameLower.contains("female") ||
+                nameLower.contains("luciana") ||
+                nameLower.contains("francisca") ||
+                nameLower.contains("camila") ||
+                nameLower.contains("vitoria") ||
+                nameLower.contains("leticia") ||
+                nameLower.contains("mariana") ||
+                nameLower.contains("fernanda")
+
+            val isMaleVoice = nameLower.contains("male") ||
+                nameLower.contains("antonio") ||
+                nameLower.contains("felipe") ||
+                nameLower.contains("daniel") ||
+                nameLower.contains("carlos") ||
+                nameLower.contains("fabio") ||
+                nameLower.contains("marcelo")
+
+            if (wantFemale) {
+                if (isFemaleVoice) score += 200
+                if (isMaleVoice) score -= 150
+            } else {
+                if (isMaleVoice) score += 200
+                if (isFemaleVoice) score -= 150
+            }
+
+            if (loc != null && loc.country.equals("BR", ignoreCase = true)) score += 120
+            if (!voice.isNetworkConnectionRequired) score += 80
+            if (voice.quality >= Voice.QUALITY_HIGH) score += 60
+            else if (voice.quality >= Voice.QUALITY_NORMAL) score += 25
+
+            // Prioriza timbres mais naturais e humanos (Neural / Wavenet / Google / Samsung)
+            if (nameLower.contains("wavenet") || nameLower.contains("neural") || nameLower.contains("natural") || nameLower.contains("network")) {
+                score += 80
+            }
+            if (nameLower.contains("pt-br-x-") || nameLower.contains("local") || nameLower.contains("high")) {
+                score += 40
+            }
+            if (nameLower.contains("robot") || nameLower.contains("espeak") || nameLower.contains("compact")) {
+                score -= 80
+            }
+            score
+        }
+    }
+
+    private typealias SystemTypeOrSpeech = Any
+
+    @Volatile
+    private var lastSpokenMessage: String? = null
+
+    @Volatile
+    private var lastSpokenTimeMs: Long = 0L
+
+    fun buildVerdictSpeechMessage(
+        fareBRL: Double,
+        verdict: RideVerdict,
+        appName: String = ""
+    ): String {
+        val valueSpeech = formatFareForSpeech(fareBRL)
+        val phrase = when (verdict) {
+            RideVerdict.GREEN -> "aceitar corrida no valor de $valueSpeech"
+            RideVerdict.YELLOW -> "analisar corrida no valor de $valueSpeech"
+            RideVerdict.RED -> "recusar corrida no valor de $valueSpeech"
+        }
+        return if (appName.isNotBlank()) {
+            "$appName, $phrase"
+        } else {
+            phrase.replaceFirstChar { it.uppercase(Locale("pt", "BR")) }
+        }
+    }
+
+    fun speakRideVerdict(
+        fareBRL: Double,
+        verdict: RideVerdict,
+        appName: String = "",
+        rideKey: String = "",
+        bypassCooldown: Boolean = false
+    ) {
+        val message = buildVerdictSpeechMessage(fareBRL, verdict, appName)
+        val now = System.currentTimeMillis()
+        val effectiveKey = if (rideKey.isNotBlank()) {
+            rideKey
+        } else {
+            "${appName.lowercase(Locale.ROOT)}|${verdict.name}|${(fareBRL.coerceAtLeast(0.0) * 100.0).roundToInt()}"
+        }
+
+        if (!bypassCooldown) {
+            val it = recentSpokenByKey.entries.iterator()
+            while (it.hasNext()) {
+                if ((now - it.next().value) >= 60_000L) {
+                    it.remove()
+                }
+            }
+            val lastForRide = recentSpokenByKey[effectiveKey] ?: 0L
+            if (lastForRide > 0L && (now - lastForRide) < SAME_RIDE_SPEECH_COOLDOWN_MS) {
+                return
+            }
+            if (message == lastSpokenMessage && (now - lastSpokenTimeMs) < SAME_RIDE_SPEECH_COOLDOWN_MS) {
+                return
+            }
+            recentSpokenByKey[effectiveKey] = now
+        }
+
+        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 3_000L) {
+            TextToSpeech.QUEUE_ADD
+        } else {
+            TextToSpeech.QUEUE_FLUSH
+        }
+        lastSpokenMessage = message
+        lastSpokenTimeMs = now
+        speakRaw(message, queueMode)
+    }
+
+    private fun speakRaw(message: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.postAtFrontOfQueue { speakRaw(message, queueMode) }
+            return
+        }
+        if (!isReady || tts == null) {
+            synchronized(pendingQueue) {
+                if (pendingQueue.size >= 3) pendingQueue.removeFirst()
+                pendingQueue.addLast(message)
+            }
+            if (initFailed || tts == null) {
+                initFailed = false
+                try {
+                    tts?.shutdown()
+                } catch (_: Exception) {
+                }
+                tts = try {
+                    TextToSpeech(appContext, this)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            return
+        }
+        try {
+            val settings = RideStorage.loadSettings(appContext)
+            applySofterVoiceProfile(tts)
+            val boost = settings.voiceVolumeBoost.coerceIn(0.5f, 3.0f)
+            val params = Bundle().apply {
+                // KEY_PARAM_VOLUME: 1.0f is standard, 1.5f is +50% louder as requested
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, boost)
+            }
+            tts?.speak(message, queueMode, params, "ride_${System.currentTimeMillis()}")
+        } catch (_: Exception) {
+        }
+    }
+
+    fun formatFareForSpeech(value: Double): String {
+        val totalCents = (value.coerceAtLeast(0.0) * 100.0).roundToInt()
+        val reais = totalCents / 100
+        val centavos = totalCents % 100
+        val reaisLabel = if (reais == 1) "1 real" else "$reais reais"
+        return when {
+            centavos == 0 -> reaisLabel
+            centavos == 1 -> "$reaisLabel e 1 centavo"
+            else -> "$reaisLabel e $centavos centavos"
+        }
+    }
+
+    fun shutdown() {
+        val task = Runnable {
+            synchronized(pendingQueue) {
+                pendingQueue.clear()
+            }
+            recentSpokenByKey.clear()
+            isReady = false
+            try {
+                tts?.stop()
+                tts?.shutdown()
+            } catch (_: Exception) {
+            }
+            tts = null
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            mainHandler.post(task)
+        }
+    }
+}

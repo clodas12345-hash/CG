@@ -1,0 +1,2115 @@
+package com.rotalucro.app
+
+import android.Manifest
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import androidx.core.content.ContextCompat
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+class TabletSplitAccessibilityService : AccessibilityService() {
+
+    companion object {
+        @Volatile
+        var isServiceRunning: Boolean = false
+
+        @Volatile
+        var lastSeenAppPackage: String = "Nenhum"
+
+        @Volatile
+        var lastScanStatus: String = "Aguardando abrir 99, Uber ou InDrive"
+
+        @Volatile
+        private var currentService: TabletSplitAccessibilityService? = null
+
+        @Volatile
+        private var settingsCacheDirty: Boolean = true
+
+        fun invalidateSettingsCache() {
+            settingsCacheDirty = true
+        }
+
+        fun showTestPopup(settings: DriverSettings, onError: ((String) -> Unit)? = null): Boolean {
+            val svc = currentService ?: return false
+            if (!svc.isOverlayReady()) return false
+            val dm = svc.resources.displayMetrics
+            val sampleOffer = RideOffer(
+                id = "test_overlay_svc",
+                packageName = DriverSettings.PACKAGE_99,
+                appName = "99",
+                fareBRL = 24.50,
+                pickupDistanceKm = 1.4,
+                pickupTimeMin = 5,
+                tripDistanceKm = 7.2,
+                tripTimeMin = 17,
+                originAddress = "Teste de pop-up flutuante",
+                destinationAddress = "Toque em qualquer lugar para fechar",
+                originRegion = "Centro",
+                passengerRating = "4.95",
+                timestamp = System.currentTimeMillis(),
+                category = "Pop"
+            )
+            val sampleCalc = RideCalculator.calculate(sampleOffer, settings)
+            svc.overlayManager.showSemaphorePopup(
+                packageName = "test_overlay",
+                windowBounds = Rect(0, 0, dm.widthPixels, dm.heightPixels),
+                offer = sampleOffer,
+                calc = sampleCalc,
+                settings = settings,
+                onError = onError
+            )
+            return true
+        }
+
+        fun isFloatingBarVisible(): Boolean = currentService?.floatingClicker?.isVisible == true
+
+        fun isFloatingBarPlaying(): Boolean = currentService?.floatingClicker?.isPlaying == true
+
+        fun toggleFloatingBar(): Boolean {
+            val svc = currentService ?: return false
+            if (svc.isSensitiveAppActive) return false
+            val ctrl = svc.floatingClicker ?: return false
+            if (ctrl.isVisible) {
+                ctrl.hide(preserveSavedState = false)
+                ClickCertoDiagLog.log("JANELA", "Barra flutuante ocultada pelo usuário")
+            } else {
+                ctrl.show()
+            }
+            KeepAliveAutomationService.sync(svc.applicationContext)
+            return true
+        }
+
+        fun stopAndDisableClickerCompletely(): Boolean {
+            val svc = currentService
+            val ctx = svc ?: return false
+            val currentSettings = RideStorage.loadSettings(ctx)
+            if (currentSettings.clickerEnabled || currentSettings.floatingBarKeepOpen || currentSettings.floatingBarKeepPlaying) {
+                RideStorage.saveSettings(
+                    ctx,
+                    currentSettings.copy(
+                        clickerEnabled = false,
+                        floatingBarKeepOpen = false,
+                        floatingBarKeepPlaying = false
+                    )
+                )
+                invalidateSettingsCache()
+            }
+            svc.floatingClicker?.hide(preserveSavedState = false)
+            svc.cancelClickerLoop()
+            svc.removeTouchWatcherImmediate()
+            svc.lastTargetInForegroundForClicker = false
+            KeepAliveAutomationService.sync(ctx.applicationContext)
+            ClickCertoDiagLog.log("CLICADOR", "Clicador completamente pausado e desativado")
+            lastScanStatus = "Clicador pausado e desativado"
+            return true
+        }
+
+        fun disableServiceCompletely(): Boolean {
+            val svc = currentService ?: return false
+            stopAndDisableClickerCompletely()
+            KeepAliveAutomationService.stop(svc.applicationContext)
+            svc.handleSensitiveAppEntered("Modo Banco manual", updateStatus = false)
+            ClickCertoDiagLog.log("BANCO", "Serviço de Acessibilidade desativado via Modo Banco (disableSelf)")
+            lastScanStatus = "Serviço desativado pelo Modo Banco"
+            isServiceRunning = false
+            return try {
+                svc.disableSelf()
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        fun reloadClickerSteps() {
+            currentService?.floatingClicker?.reloadSteps()
+            currentService?.syncClickerStateFromSettings()
+        }
+
+        fun syncClickerState() {
+            currentService?.syncClickerStateFromSettings()
+        }
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val scanExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val scanInProgress = AtomicBoolean(false)
+    private val rescanRequested = AtomicBoolean(false)
+    @Volatile
+    private var pendingScanPriorityPkg: String? = null
+    @Volatile
+    private var pendingScanForce: Boolean = false
+    @Volatile
+    private var hasVisibleMonitoredInLastScan: Boolean = false
+    private lateinit var overlayManager: FloatingOverlayManager
+    private lateinit var voiceSpeaker: RideVoiceSpeaker
+    private var floatingClicker: FloatingClickerController? = null
+
+    private fun isOverlayReady(): Boolean = ::overlayManager.isInitialized
+
+    @Volatile
+    private var cachedSettings: DriverSettings = DriverSettings()
+    @Volatile
+    private var lastSettingsLoadMs: Long = 0L
+
+    private data class PendingOffer(
+        val id: String,
+        val timestampMs: Long,
+        val savedCard: SavedRideCard,
+        val rideIdentityKey: String = ""
+    )
+
+    @Volatile
+    private var pausedUntilMs: Long = 0L
+    @Volatile
+    private var touchPausedUntilMs: Long = 0L
+    @Volatile
+    private var syntheticDownIgnoreUntilMs: Long = 0L
+    @Volatile
+    private var syntheticUpIgnoreUntilMs: Long = 0L
+    @Volatile
+    private var lastClickerActiveState: Boolean = false
+    @Volatile
+    private var isSensitiveAppActive: Boolean = false
+    @Volatile
+    private var clickerLoopScheduled: Boolean = false
+    @Volatile
+    private var last99InForeground: Boolean = false
+    @Volatile
+    private var lastTargetInForegroundForClicker: Boolean = false
+    private var touchWatcherView: View? = null
+    private var touchWatcherWm: WindowManager? = null
+    private val lastOfferSignatures = ConcurrentHashMap<String, String>()
+    private val lastRideIdentityKeys = ConcurrentHashMap<String, String>()
+    private val lastOfferTimestamps = ConcurrentHashMap<String, Long>()
+    private val recentOfferShownMs = ConcurrentHashMap<String, Long>()
+    private val recentOfferSpokenMs = ConcurrentHashMap<String, Long>()
+    private val dismissedOfferSignatures = ConcurrentHashMap<String, String>()
+    private val dismissedOfferTimestamps = ConcurrentHashMap<String, Long>()
+    private val lastSpokenSignatureByPkg = ConcurrentHashMap<String, String>()
+    private val lastSpokenSignatureAtMs = ConcurrentHashMap<String, Long>()
+    private val pendingOffers = ConcurrentHashMap<String, PendingOffer>()
+    private val lastInTripCheckMs = ConcurrentHashMap<String, Long>()
+    private val lastScanByPackageMs = ConcurrentHashMap<String, Long>()
+    private val lastRefreshByPackageMs = ConcurrentHashMap<String, Long>()
+    private val dismissRunnables = ConcurrentHashMap<String, Runnable>()
+    private val dismissLock = Any()
+    private val activeOfferShownMs = ConcurrentHashMap<String, Long>()
+    private val activeOfferLastSeenMs = ConcurrentHashMap<String, Long>()
+    private val missedOfferScanCount = ConcurrentHashMap<String, Int>()
+    private val perAppDiagStatus = ConcurrentHashMap<String, String>()
+    @Volatile
+    private var lastOfferErrorToastMs: Long = 0L
+    private var alternateSwipe = false
+    @Volatile
+    private var lastFullWindowScanMs: Long = 0L
+    @Volatile
+    private var lastAutoAcceptMs: Long = 0L
+    private val geocodeCache = object : LinkedHashMap<String, Pair<Double, Double>?>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Double, Double>?>?): Boolean = size > 120
+    }
+    @Volatile
+    private var cachedLocation: Pair<Double, Double>? = null
+    @Volatile
+    private var cachedLocationMs: Long = 0L
+
+    private val acceptClickRegex = Regex(
+        "\\b(?:aceitar|aceita|aceito|escolher|tenho\\s+interesse|tem\\s+interesse|estou\\s+interessad[oa]|confirmar|confirma|corresponder|combinar|selecionar|pegar\\s+(?:corrida|viagem)|quero\\s+(?:ir|essa|corrida|viagem)|solicitar\\s+(?:corrida|viagem)|accept|confirm|interested)\\b|^pegar$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val acceptPrimaryRegex = Regex(
+        "\\b(?:aceitar|escolher|tenho\\s+interesse|confirmar|corresponder|pegar\\s+(?:corrida|viagem)|accept|confirm)\\b|^pegar$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val acceptFalsePositiveRegex = Regex(
+        "\\b(?:termos|pol[íi]tica|privacidade|n[ãa]o\\s+aceitar|recusar|rejeitar|ignorar|dispensar|pular|passar|fechar|cancelar|voltar|sair|cookie|ofere[çc]a|oferecer|ofertar|enviar\\s+oferta|outro\\s+valor|propor|negociar|cancelamento|avalia[çc][ãa]o)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val acceptAddressInfoRegex = Regex(
+        "\\b(?:endere[çc]o|parada|embarque|destino)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val acceptVerbStartRegex = Regex(
+        "^(?:aceitar|aceita|aceito|escolher|tenho\\s+interesse|confirmar|corresponder)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun isBlockedAcceptLabel(rawLabel: String, normalized: String): Boolean {
+        if (acceptFalsePositiveRegex.containsMatchIn(rawLabel) ||
+            acceptFalsePositiveRegex.containsMatchIn(normalized)
+        ) {
+            return true
+        }
+        val hasAddrInfo = acceptAddressInfoRegex.containsMatchIn(rawLabel) ||
+            acceptAddressInfoRegex.containsMatchIn(normalized)
+        if (!hasAddrInfo) return false
+        val startsWithAcceptVerb = acceptVerbStartRegex.containsMatchIn(normalized)
+        return !(startsWithAcceptVerb && normalized.length <= 42)
+    }
+
+    private val rejectClickRegex = Regex(
+        "\\b(?:recusar|ignorar|rejeitar|dispensar|pular|passar|fechar)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val inTripConfirmKeywords = listOf(
+        "cancelar viagem",
+        "cancelar corrida",
+        "iniciar viagem",
+        "iniciar corrida",
+        "buscar passageiro",
+        "embarcar passageiro",
+        "em direção ao",
+        "em direcao ao",
+        "dirigir até",
+        "dirigir ate",
+        "iniciar navegação",
+        "iniciar navegacao",
+        "indo até",
+        "indo ate",
+        "a caminho",
+        "aguardando passageiro",
+        "tempo de espera",
+        "corrida aceita",
+        "viagem aceita",
+        "ir para o embarque",
+        "contatar passageiro",
+        "cheguei no local",
+        "cheguei ao local",
+        "chegou ao local",
+        "próxima parada",
+        "proxima parada",
+        "finalizar viagem",
+        "concluir viagem"
+    )
+
+    private val lastDiagByAppMs = ConcurrentHashMap<String, Long>()
+    private val burstScanFast = Runnable { scheduleBackgroundScan(force = true) }
+    private val burstScanFollow = Runnable { scheduleBackgroundScan(force = true) }
+    @Volatile
+    private var foregroundWatchActive = false
+    private val foregroundWatchRunnable = object : Runnable {
+        override fun run() {
+            if (!isServiceRunning) {
+                foregroundWatchActive = false
+                return
+            }
+            val hasOpenPopup = ::overlayManager.isInitialized && overlayManager.hasActiveOverlays()
+            if (!hasVisibleMonitoredInLastScan && !hasOpenPopup) {
+                foregroundWatchActive = false
+                return
+            }
+            scheduleBackgroundScan(force = false)
+            handler.postDelayed(this, 200L)
+        }
+    }
+
+    private fun ensureForegroundWatchdog() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { ensureForegroundWatchdog() }
+            return
+        }
+        if (!foregroundWatchActive) {
+            foregroundWatchActive = true
+            handler.removeCallbacks(foregroundWatchRunnable)
+            handler.postDelayed(foregroundWatchRunnable, 200L)
+        }
+    }
+
+    private fun isMonitoredPackage(pkg: String): Boolean {
+        return DriverSettings.isMonitoredPackage(pkg)
+    }
+
+    private fun appSlotKey(pkg: String): String {
+        return DriverSettings.appSlotKey(pkg)
+    }
+
+    private fun updateCombinedDiagStatus(prefixError: String? = null) {
+        if (prefixError != null) {
+            lastScanStatus = prefixError
+            return
+        }
+        if (lastScanStatus.startsWith("Sem permissão") ||
+            lastScanStatus.startsWith("Falha ao abrir") ||
+            lastScanStatus.startsWith("Falha pop-up:")
+        ) {
+            return
+        }
+        if (perAppDiagStatus.isEmpty()) return
+        val order = listOf("99", "Uber", "InDrive")
+        val parts = order.mapNotNull { name -> perAppDiagStatus[name] }
+        if (parts.isNotEmpty()) {
+            lastScanStatus = parts.joinToString(" | ")
+        }
+    }
+
+    private fun isPackageEnabledForReading(pkg: String, settings: DriverSettings): Boolean {
+        return when {
+            DriverSettings.isUberPackage(pkg) -> settings.readUberEnabled
+            DriverSettings.is99Package(pkg) -> settings.read99Enabled
+            DriverSettings.isInDrivePackage(pkg) -> settings.readInDriveEnabled
+            else -> false
+        }
+    }
+
+    private fun getSettingsFast(forceRefresh: Boolean = false): DriverSettings {
+        val now = SystemClock.elapsedRealtime()
+        if (forceRefresh || settingsCacheDirty || lastSettingsLoadMs == 0L || (now - lastSettingsLoadMs) > 2000L) {
+            cachedSettings = RideStorage.loadSettings(this)
+            lastSettingsLoadMs = now
+            settingsCacheDirty = false
+        }
+        return cachedSettings
+    }
+
+    private fun isClickerPausedNow(): Boolean {
+        if (isSensitiveAppActive) return true
+        val now = System.currentTimeMillis()
+        return now < pausedUntilMs || now < touchPausedUntilMs
+    }
+
+    private fun isAnyClickerActive(settings: DriverSettings = getSettingsFast()): Boolean {
+        return settings.clickerEnabled || floatingClicker?.isPlaying == true
+    }
+
+    private fun registerManualScreenTouch() {
+        val settings = getSettingsFast()
+        if (!isAnyClickerActive(settings) || isSensitiveAppActive) return
+        val pauseSec = settings.clickerPauseOnTouchSec.coerceIn(0, 120)
+        if (pauseSec <= 0) return
+        touchPausedUntilMs = System.currentTimeMillis() + (pauseSec * 1000L)
+    }
+
+    private fun cancelClickerLoop() {
+        handler.removeCallbacks(clickerRunnable)
+        clickerLoopScheduled = false
+    }
+
+    private fun ensureClickerLoopIfNeeded() {
+        val settings = getSettingsFast()
+        val shouldRun = isServiceRunning && !isSensitiveAppActive && isAnyClickerActive(settings)
+        if (!shouldRun) {
+            cancelClickerLoop()
+            return
+        }
+        if (!clickerLoopScheduled) {
+            clickerLoopScheduled = true
+            handler.removeCallbacks(clickerRunnable)
+            handler.postDelayed(clickerRunnable, 300L)
+        }
+    }
+
+    private fun handleSensitiveAppEntered(reason: String, updateStatus: Boolean = true) {
+        val alreadySensitive = isSensitiveAppActive
+        isSensitiveAppActive = true
+        foregroundWatchActive = false
+        handler.removeCallbacks(foregroundWatchRunnable)
+        handler.removeCallbacks(burstScanFast)
+        handler.removeCallbacks(burstScanFollow)
+        cancelClickerLoop()
+        floatingClicker?.suspendForSensitiveApp()
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissAll()
+        }
+        removeTouchWatcherImmediate()
+        synchronized(dismissLock) {
+            dismissRunnables.values.forEach { handler.removeCallbacks(it) }
+            dismissRunnables.clear()
+        }
+        pendingOffers.clear()
+        lastOfferSignatures.clear()
+        lastRideIdentityKeys.clear()
+        activeOfferShownMs.clear()
+        activeOfferLastSeenMs.clear()
+        missedOfferScanCount.clear()
+        hasVisibleMonitoredInLastScan = false
+        lastTargetInForegroundForClicker = false
+        if (last99InForeground) {
+            last99InForeground = false
+            ClickCertoDiagLog.log("99", "Usuário saiu da 99 -> proteção bancária ativada")
+        }
+        if (!alreadySensitive) {
+            ClickCertoDiagLog.logThrottled(
+                key = "bank_guard",
+                tag = "BANCO",
+                message = "App financeiro/sensível detectado ($reason): leitura, flutuante e gestos suspensos",
+                minIntervalMs = 4000L
+            )
+        }
+        if (updateStatus) {
+            lastScanStatus = "Proteção bancária ativa: monitoramento e flutuantes suspensos"
+        }
+    }
+
+    private fun checkClickerExecutionAllowed(targetPkg: String): Pair<Boolean, String?> {
+        if (!isServiceRunning) return false to "Serviço inativo"
+        if (isSensitiveAppActive) return false to "App bancário/sensível em tela"
+        val bounds = findWindowBounds(targetPkg)
+        if (bounds == null) {
+            val expectedName = DriverSettings.appNameFromPackage(targetPkg)
+            return false to "$expectedName fora do primeiro plano"
+        }
+        return true to null
+    }
+
+    private fun syncClickerStateFromSettings() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { syncClickerStateFromSettings() }
+            return
+        }
+        val settings = getSettingsFast(forceRefresh = true)
+        val activeNow = isAnyClickerActive(settings) && !isSensitiveAppActive
+        if (activeNow && !lastClickerActiveState) {
+            // Ao ativar o clicador agora, começa sem herdar uma pausa de toque anterior
+            touchPausedUntilMs = 0L
+            lastTargetInForegroundForClicker = false
+            ClickCertoDiagLog.log("CLICADOR", "Clicador ativado (alvo: ${DriverSettings.appNameFromPackage(settings.clickerTargetPackage)})")
+        } else if (!activeNow && lastClickerActiveState) {
+            ClickCertoDiagLog.log("CLICADOR", "Clicador pausado/desativado")
+        }
+        lastClickerActiveState = activeNow
+        ensureTouchWatcherState(activeNow)
+        ensureClickerLoopIfNeeded()
+        KeepAliveAutomationService.sync(applicationContext)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun ensureTouchWatcherState(shouldWatch: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { ensureTouchWatcherState(shouldWatch) }
+            return
+        }
+        if (!shouldWatch || !isServiceRunning) {
+            removeTouchWatcherImmediate()
+            return
+        }
+        if (touchWatcherView != null) return
+
+        val view = View(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setOnTouchListener { _, event ->
+                val action = event.actionMasked
+                if (action == MotionEvent.ACTION_OUTSIDE || action == MotionEvent.ACTION_DOWN) {
+                    val nowMono = SystemClock.elapsedRealtime()
+                    if (nowMono > syntheticDownIgnoreUntilMs) {
+                        registerManualScreenTouch()
+                    }
+                }
+                false
+            }
+        }
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        val winTypes = buildList {
+            add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+            if (Settings.canDrawOverlays(this@TabletSplitAccessibilityService)) {
+                add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            }
+        }
+        for (winType in winTypes) {
+            val params = WindowManager.LayoutParams(
+                1,
+                1,
+                winType,
+                flags,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = 0
+                y = 0
+            }
+            try {
+                wm.addView(view, params)
+                touchWatcherView = view
+                touchWatcherWm = wm
+                return
+            } catch (_: Throwable) {
+                try {
+                    wm.removeViewImmediate(view)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun removeTouchWatcherImmediate() {
+        val view = touchWatcherView ?: return
+        val wm = touchWatcherWm
+        touchWatcherView = null
+        touchWatcherWm = null
+        if (wm != null) {
+            try {
+                wm.removeViewImmediate(view)
+            } catch (_: Throwable) {
+                try {
+                    wm.removeView(view)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun dispatchServiceGesture(path: Path, durationMs: Long): Boolean {
+        if (!isServiceRunning || isSensitiveAppActive) return false
+        val safeDuration = durationMs.coerceIn(20L, 10_000L)
+        val nowMono = SystemClock.elapsedRealtime()
+        syntheticDownIgnoreUntilMs = nowMono + 320L
+        syntheticUpIgnoreUntilMs = nowMono + safeDuration + 450L
+        return try {
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, safeDuration))
+                .build()
+            dispatchGesture(gesture, null, null)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private val clickerRunnable = object : Runnable {
+        override fun run() {
+            clickerLoopScheduled = false
+            val settings = getSettingsFast()
+            val isBarPlaying = floatingClicker?.isPlaying == true
+            val anyActive = settings.clickerEnabled || isBarPlaying
+            if (!isServiceRunning || isSensitiveAppActive || !anyActive) {
+                ensureTouchWatcherState(false)
+                return
+            }
+            ensureTouchWatcherState(true)
+
+            val paused = isClickerPausedNow()
+            if (settings.clickerEnabled && !isBarPlaying && !paused) {
+                val targetBounds = findWindowBounds(settings.clickerTargetPackage)
+                if (targetBounds != null) {
+                    lastTargetInForegroundForClicker = true
+                    val appLabel = DriverSettings.appNameFromPackage(settings.clickerTargetPackage)
+                    when (settings.clickerMode) {
+                        ClickerMode.TAP -> {
+                            dispatchTapInBounds(targetBounds, settings.tapXRatio, settings.tapYRatio)
+                            ClickCertoDiagLog.logThrottled("fixed_exec", "GESTOS", "Clique automático enviado para $appLabel", 2500L)
+                        }
+                        ClickerMode.SWIPE_DOWN -> {
+                            dispatchSwipeDownInBounds(targetBounds)
+                            ClickCertoDiagLog.logThrottled("fixed_exec", "GESTOS", "Arraste automático enviado para $appLabel", 2500L)
+                        }
+                        ClickerMode.ALTERNATE -> {
+                            if (alternateSwipe) {
+                                dispatchSwipeDownInBounds(targetBounds)
+                                ClickCertoDiagLog.logThrottled("fixed_exec", "GESTOS", "Arraste alternado enviado para $appLabel", 2500L)
+                            } else {
+                                dispatchTapInBounds(targetBounds, settings.tapXRatio, settings.tapYRatio)
+                                ClickCertoDiagLog.logThrottled("fixed_exec", "GESTOS", "Clique alternado enviado para $appLabel", 2500L)
+                            }
+                            alternateSwipe = !alternateSwipe
+                        }
+                    }
+                } else if (lastTargetInForegroundForClicker) {
+                    // Saiu temporariamente do app alvo (ou fechou a UI do Click Certo): mantém ativo em 2º plano em espera,
+                    // sem disparar gestos fora do app alvo, retomando automaticamente quando voltar.
+                    lastTargetInForegroundForClicker = false
+                    val appLabel = DriverSettings.appNameFromPackage(settings.clickerTargetPackage)
+                    ClickCertoDiagLog.logThrottled(
+                        key = "fixed_standby",
+                        tag = "CLICADOR",
+                        message = "$appLabel fora de foco -> clicador mantido ativo em 2º plano",
+                        minIntervalMs = 5000L
+                    )
+                }
+            }
+
+            val waitingTarget = settings.clickerEnabled && !isBarPlaying && !lastTargetInForegroundForClicker
+            val delayMs = if (paused || waitingTarget) 550L else (settings.intervalSec.coerceAtLeast(1)) * 1000L
+            clickerLoopScheduled = true
+            handler.postDelayed(this, delayMs)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        overlayManager = FloatingOverlayManager(this)
+        voiceSpeaker = RideVoiceSpeaker(this)
+        floatingClicker = FloatingClickerController(
+            context = this,
+            onDispatchGesture = { path, durationMs ->
+                dispatchServiceGesture(path, durationMs)
+            },
+            isPausedByRide = { isClickerPausedNow() },
+            onPlayingStateChanged = { playing ->
+                if (playing) {
+                    touchPausedUntilMs = 0L
+                }
+                val activeNow = isAnyClickerActive() && !isSensitiveAppActive
+                lastClickerActiveState = activeNow
+                ensureTouchWatcherState(activeNow)
+                ensureClickerLoopIfNeeded()
+            },
+            resolveTargetBounds = {
+                val s = getSettingsFast()
+                findWindowBounds(s.clickerTargetPackage)
+            },
+            isExecutionAllowed = {
+                val s = getSettingsFast()
+                checkClickerExecutionAllowed(s.clickerTargetPackage)
+            },
+            onAutoPausedByAppExit = { reason ->
+                ClickCertoDiagLog.log("CLICADOR", "Barra flutuante pausada: $reason")
+                lastScanStatus = "Clicador pausado: $reason"
+            },
+            onCloseAndDisableClicker = {
+                stopAndDisableClickerCompletely()
+            }
+        )
+        currentService = this
+        cachedSettings = RideStorage.loadSettings(this)
+        lastSettingsLoadMs = SystemClock.elapsedRealtime()
+        settingsCacheDirty = false
+        try {
+            val info = (serviceInfo ?: AccessibilityServiceInfo()).apply {
+                eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_CLICKED or
+                    AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+                feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+                notificationTimeout = 0L
+                // Mantém compatibilidade com clones/perfis da 99; filtra imediatamente em <0.1ms e nunca inspeciona apps bancários.
+                packageNames = null
+                flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                    AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
+                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            }
+            serviceInfo = info
+            lastScanStatus = "Leitor conectado (Uber / 99 / InDrive)"
+            ClickCertoDiagLog.log("SERVIÇO", "AccessibilityService iniciado e conectado")
+        } catch (e: Throwable) {
+            lastScanStatus = "Erro ao configurar leitor: ${e.javaClass.simpleName}"
+            ClickCertoDiagLog.log("SERVIÇO", "Falha ao configurar AccessibilityService: ${e.javaClass.simpleName}")
+        }
+        isServiceRunning = true
+        syncClickerStateFromSettings()
+        if ((cachedSettings.floatingBarKeepOpen || cachedSettings.floatingBarKeepPlaying) &&
+            !isSensitiveAppActive &&
+            Settings.canDrawOverlays(this)
+        ) {
+            floatingClicker?.show(autoStartIfSaved = cachedSettings.floatingBarKeepPlaying)
+        }
+        KeepAliveAutomationService.sync(applicationContext)
+    }
+
+    private fun processRootNode(
+        pkg: String,
+        root: AccessibilityNodeInfo,
+        bounds: Rect,
+        settings: DriverSettings,
+        scannedNodeHashes: MutableSet<Int>,
+        foundOfferPackages: MutableSet<String>,
+        refreshKey: String = appSlotKey(pkg),
+        forceRefreshNode: Boolean = false
+    ): Boolean {
+        if (!isPackageEnabledForReading(pkg, settings)) return false
+        val appKey = appSlotKey(pkg)
+        val nodeIdentity = System.identityHashCode(root)
+        if (!scannedNodeHashes.add(nodeIdentity)) return false
+        lastSeenAppPackage = pkg
+
+        val appName = DriverSettings.appNameFromPackage(pkg)
+        var cardLines: List<String>
+        var offer: RideOffer?
+        try {
+            cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
+            offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
+            if (offer == null) {
+                // Só força root.refresh() em mudança real de janela ou quando já há indício de cartaz (evita travar em mapa parado)
+                val nowRefresh = SystemClock.elapsedRealtime()
+                val lastRefresh = lastRefreshByPackageMs[refreshKey] ?: 0L
+                val minRefreshInterval = if (cardLines.isNotEmpty()) 250L else 450L
+                if (forceRefreshNode || (nowRefresh - lastRefresh) >= minRefreshInterval) {
+                    lastRefreshByPackageMs[refreshKey] = nowRefresh
+                    val refreshed = try { root.refresh() } catch (_: Exception) { false }
+                    if (refreshed) {
+                        cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
+                        offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            perAppDiagStatus[appName] = "$appName: erro (${t.javaClass.simpleName})"
+            updateCombinedDiagStatus()
+            return false
+        }
+        if (cardLines.isEmpty()) {
+            try { checkInTripTransition(appKey, root) } catch (_: Throwable) {}
+            val nowMono = SystemClock.elapsedRealtime()
+            val lastDiag = lastDiagByAppMs[appName] ?: 0L
+            if ((nowMono - lastDiag) >= 2_500L) {
+                lastDiagByAppMs[appName] = nowMono
+                perAppDiagStatus[appName] = "$appName: monitorando"
+                updateCombinedDiagStatus()
+            }
+            return false
+        }
+
+        if (offer == null) {
+            val hasFare = cardLines.any { it.contains("R$", ignoreCase = true) }
+            val pairsCount = try { RideParser.extractTimeDistancePairsCount(cardLines) } catch (_: Throwable) { -1 }
+            perAppDiagStatus[appName] = "$appName: cartaz (${cardLines.size} txt, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount)"
+            updateCombinedDiagStatus()
+            return false
+        }
+
+        val now = System.currentTimeMillis()
+        val sameRideCooldownMs = 30_000L
+        val normalizedOrigin = offer.originAddress
+            .trim()
+            .lowercase(java.util.Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+        val normalizedDest = offer.destinationAddress
+            .trim()
+            .lowercase(java.util.Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+        val fareFormatted = String.format(java.util.Locale.US, "%.2f", offer.fareBRL)
+        val totalKmKey = String.format(java.util.Locale.US, "%.1f", offer.pickupDistanceKm + offer.tripDistanceKm)
+        val totalMinKey = offer.pickupTimeMin + offer.tripTimeMin
+        val signature = "${fareFormatted}_${totalKmKey}_${totalMinKey}_${normalizedOrigin}_$normalizedDest"
+
+        val hasRealOrigin = normalizedOrigin.isNotBlank() && !normalizedOrigin.startsWith("embarque detectado")
+        val hasRealDest = normalizedDest.isNotBlank() && !normalizedDest.startsWith("destino detectado")
+        val rideIdentityKey = if (hasRealOrigin || hasRealDest) {
+            "$appKey|$fareFormatted|${normalizedOrigin.take(36)}|${normalizedDest.take(36)}"
+        } else {
+            "$appKey|$fareFormatted|$totalKmKey"
+        }
+
+        // Limpa apenas registros com mais de 60s para manter a memória enxuta sem perder a janela de 30s
+        val itShown = recentOfferShownMs.entries.iterator()
+        while (itShown.hasNext()) {
+            if ((now - itShown.next().value) >= 60_000L) {
+                itShown.remove()
+            }
+        }
+        val itSpoken = recentOfferSpokenMs.entries.iterator()
+        while (itSpoken.hasNext()) {
+            if ((now - itSpoken.next().value) >= 60_000L) {
+                itSpoken.remove()
+            }
+        }
+
+        val lastShownSame = recentOfferShownMs[rideIdentityKey] ?: 0L
+        val withinSameRide30s = lastShownSame > 0L && (now - lastShownSame) < sameRideCooldownMs
+        val dismissedSig = dismissedOfferSignatures[appKey]
+        val dismissedAt = dismissedOfferTimestamps[appKey] ?: 0L
+        val recentlyDismissedSame = (dismissedSig == signature || dismissedSig == rideIdentityKey) &&
+            (now - dismissedAt) < sameRideCooldownMs
+        val lastSig = lastOfferSignatures[appKey]
+        val lastRideKey = lastRideIdentityKeys[appKey]
+        val isSameOfferStillVisible = (signature == lastSig || rideIdentityKey == lastRideKey) &&
+            (now - (lastOfferTimestamps[appKey] ?: 0L)) < sameRideCooldownMs
+        val nowMono = SystemClock.elapsedRealtime()
+        if (withinSameRide30s || isSameOfferStillVisible || recentlyDismissedSame) {
+            activeOfferLastSeenMs[appKey] = nowMono
+            missedOfferScanCount[appKey] = 0
+            foundOfferPackages.add(appKey)
+            return true
+        }
+        lastOfferSignatures[appKey] = signature
+        lastRideIdentityKeys[appKey] = rideIdentityKey
+        lastOfferTimestamps[appKey] = now
+        recentOfferShownMs[rideIdentityKey] = now
+        dismissedOfferSignatures.remove(appKey)
+        dismissedOfferTimestamps.remove(appKey)
+        activeOfferShownMs[appKey] = nowMono
+        activeOfferLastSeenMs[appKey] = nowMono
+        missedOfferScanCount[appKey] = 0
+        foundOfferPackages.add(appKey)
+
+        val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
+            bounds
+        } else {
+            val dm = resources.displayMetrics
+            Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        }
+
+        val calc = RideCalculator.calculate(offer, settings)
+        perAppDiagStatus[appName] = "$appName: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
+        updateCombinedDiagStatus()
+        ClickCertoDiagLog.log(
+            if (appName == "99") "99" else "OFERTA",
+            "$appName oferta detectada: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category}, ${calc.totalDistanceKm.let { String.format(Locale.US, "%.1f", it) }}km)"
+        )
+
+        // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente na main thread livre
+        if (::overlayManager.isInitialized) {
+            overlayManager.showSemaphorePopup(
+                packageName = appKey,
+                windowBounds = effectiveBounds,
+                offer = offer,
+                calc = calc,
+                settings = settings,
+                onUserDismissed = { dismissedPkg ->
+                    markOfferDismissedByUser(dismissedPkg)
+                },
+                onError = { err ->
+                    lastScanStatus = err
+                    clearOverlayTracking(appKey)
+                    val errNow = SystemClock.elapsedRealtime()
+                    if ((errNow - lastOfferErrorToastMs) >= 6_000L) {
+                        lastOfferErrorToastMs = errNow
+                        handler.post {
+                            try {
+                                android.widget.Toast.makeText(
+                                    applicationContext,
+                                    err,
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+        // Reinicia o timer de fechamento automático (teto de segurança; normalmente fecha assim que a corrida sai da tela)
+        synchronized(dismissLock) {
+            dismissRunnables.remove(appKey)?.let { handler.removeCallbacks(it) }
+            val dismissTask = Runnable { dismissOverlayTracking(appKey) }
+            dismissRunnables[appKey] = dismissTask
+            handler.postDelayed(dismissTask, 18_000L)
+        }
+        ensureForegroundWatchdog()
+
+        // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
+        pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
+
+        // 2) Leitura em voz alta suave (apenas 1 vez a cada 30 segundos para a mesma corrida)
+        val lastSpokenSame = recentOfferSpokenMs[rideIdentityKey] ?: 0L
+        val alreadySpokenSame = (lastSpokenSame > 0L && (now - lastSpokenSame) < sameRideCooldownMs) ||
+            ((lastSpokenSignatureByPkg[appKey] == signature || lastSpokenSignatureByPkg[appKey] == rideIdentityKey) &&
+                (now - (lastSpokenSignatureAtMs[appKey] ?: 0L)) < sameRideCooldownMs)
+        if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized && !alreadySpokenSame) {
+            recentOfferSpokenMs[rideIdentityKey] = now
+            lastSpokenSignatureByPkg[appKey] = rideIdentityKey
+            lastSpokenSignatureAtMs[appKey] = now
+            voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName, rideKey = rideIdentityKey)
+        }
+
+        // 3) Histórico (busca GPS em segundo plano para nunca atrasar o pop-up)
+        val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
+        pendingOffers[appKey] = PendingOffer(
+            id = offer.id,
+            timestampMs = now,
+            savedCard = savedCard,
+            rideIdentityKey = rideIdentityKey
+        )
+        ioExecutor.execute {
+            try {
+                val coords = getLastKnownLocationSafe()
+                val enrichedCard = if (coords != null) {
+                    val enrichedOffer = offer.copy(originLat = coords.first, originLng = coords.second)
+                    savedCard.copy(offer = enrichedOffer)
+                } else {
+                    savedCard
+                }
+                RideStorage.saveCard(applicationContext, enrichedCard)
+            } catch (_: Exception) {
+            }
+        }
+
+        // 4) Aceite automático inteligente (opcional, desligado por padrão)
+        maybeTriggerAutoAccept(appKey, offer, calc, settings)
+        return true
+    }
+
+    private fun isAppAllowedForAutoAccept(pkg: String, settings: DriverSettings): Boolean {
+        return when {
+            DriverSettings.isUberPackage(pkg) -> settings.autoAcceptUber
+            DriverSettings.is99Package(pkg) -> settings.autoAccept99
+            DriverSettings.isInDrivePackage(pkg) -> settings.autoAcceptInDrive
+            else -> false
+        }
+    }
+
+    private fun resolveAddressLatLng(rawAddress: String): Pair<Double, Double>? {
+        val cleaned = rawAddress.trim()
+        if (cleaned.length < 6) return null
+        val lower = cleaned.lowercase(Locale.ROOT)
+        if (lower.startsWith("embarque detectado") || lower.startsWith("destino detectado")) return null
+        val key = lower.replace(Regex("\\s+"), " ")
+        synchronized(geocodeCache) {
+            if (geocodeCache.containsKey(key)) return geocodeCache[key]
+        }
+        val query = if (lower.contains("são paulo") || lower.contains("sao paulo") || lower.contains("brasil")) {
+            cleaned
+        } else {
+            "$cleaned, São Paulo - SP, Brasil"
+        }
+        val result: Pair<Double, Double>? = try {
+            @Suppress("DEPRECATION")
+            val geocoder = Geocoder(applicationContext, Locale("pt", "BR"))
+            val hits = geocoder.getFromLocationName(query, 1)
+            val first = hits?.firstOrNull()
+            if (first != null) first.latitude to first.longitude else null
+        } catch (_: Throwable) {
+            null
+        }
+        synchronized(geocodeCache) {
+            geocodeCache[key] = result
+        }
+        return result
+    }
+
+    private fun maybeTriggerAutoAccept(
+        pkg: String,
+        offer: RideOffer,
+        calc: RideCalculation,
+        settings: DriverSettings
+    ) {
+        val scheduleEnabled = settings.autoAcceptScheduleEnabled
+        val inScheduleWindow = scheduleEnabled && RideStorage.isWithinAutoAcceptSchedule(settings)
+        val autoAcceptActiveNow = if (scheduleEnabled) inScheduleWindow else settings.autoAcceptEnabled
+        if (!autoAcceptActiveNow) {
+            if (scheduleEnabled) {
+                lastScanStatus = "Aceite por horário aguardando (${RideStorage.formatAutoAcceptScheduleWindow(settings)})"
+            }
+            return
+        }
+        if (!isAppAllowedForAutoAccept(pkg, settings)) return
+
+        val now = System.currentTimeMillis()
+        if ((now - lastAutoAcceptMs) < 3_000L) return
+
+        val regionOnlyReturnHome = scheduleEnabled && inScheduleWindow && settings.autoAcceptScheduleRegionOnly
+        if (!regionOnlyReturnHome) {
+            // Precisa ser corrida excelente (verde) e superar todas as metas configuradas
+            if (calc.verdict != RideVerdict.GREEN) return
+            if (calc.grossPerKm < settings.autoAcceptMinPerKm) return
+            if (calc.grossPerHour < settings.autoAcceptMinPerHour) return
+            if (offer.fareBRL < settings.autoAcceptMinFare) return
+
+            val parsedRating = offer.passengerRating.replace(",", ".").toDoubleOrNull()
+            if (parsedRating != null && parsedRating < settings.autoAcceptMinRating) return
+        }
+
+        val effectiveRequireRegion = settings.autoAcceptRequireRegion || regionOnlyReturnHome
+        if (effectiveRequireRegion && settings.preferredHexKeys.none { !RideStorage.isSpHexExclusion(it) }) {
+            lastScanStatus = "Aceite auto pausado: marque regiões preferidas no mapa"
+            return
+        }
+
+        val offerId = offer.id
+        val preferredKeysSnapshot = HashSet(settings.preferredHexKeys)
+        val regionMode = settings.autoAcceptRegionMode
+        val schedulePrefix = if (inScheduleWindow) "Horário (${RideStorage.formatAutoAcceptScheduleWindow(settings)}) · " else ""
+
+        ioExecutor.execute {
+            val (regionOk, reasonLabel) = if (!effectiveRequireRegion) {
+                true to "${schedulePrefix}Sem restrição de região"
+            } else {
+                val needOrigin = regionMode in setOf("origin", "either", "both")
+                val needDest = regionMode in setOf("dest", "either", "both")
+                val driverPt = if (regionMode == "either" || needOrigin) getLastKnownLocationSafe() else null
+
+                val originPt = if (needOrigin) {
+                    resolveAddressLatLng(offer.originAddress)
+                        ?: (if (offer.originLat != null && offer.originLng != null) offer.originLat to offer.originLng else null)
+                        ?: driverPt
+                } else null
+                val destPt = if (needDest) {
+                    resolveAddressLatLng(offer.destinationAddress)
+                } else null
+
+                val driverInHex = driverPt != null && RideStorage.isLatLngInPreferredHex(driverPt.first, driverPt.second, preferredKeysSnapshot)
+                val originInHex = originPt != null && RideStorage.isLatLngInPreferredHex(originPt.first, originPt.second, preferredKeysSnapshot)
+                val destInHex = destPt != null && RideStorage.isLatLngInPreferredHex(destPt.first, destPt.second, preferredKeysSnapshot)
+
+                when (regionMode) {
+                    "dest" -> destInHex to "${schedulePrefix}Indo para sua região"
+                    "origin" -> originInHex to "${schedulePrefix}Embarque na região"
+                    "both" -> (originInHex && destInHex) to "${schedulePrefix}Embarque e destino na região"
+                    else -> {
+                        val inside = driverInHex || originInHex
+                        val headingIn = destInHex
+                        (inside || headingIn) to (if (inside) "${schedulePrefix}Dentro da região" else "${schedulePrefix}Indo para sua região")
+                    }
+                }
+            }
+
+            if (!regionOk) {
+                lastScanStatus = "Corrida boa, mas fora e sem destino p/ sua região"
+                return@execute
+            }
+
+            handler.post {
+                val activePending = pendingOffers[pkg] ?: return@post
+                if (activePending.id != offerId) return@post
+                performAutoAcceptClick(
+                    pkg = pkg,
+                    offerId = offerId,
+                    fareBRL = offer.fareBRL,
+                    speak = settings.voiceReadEnabled,
+                    reasonLabel = reasonLabel,
+                    attempt = 0,
+                    rideIdentityKey = activePending.rideIdentityKey
+                )
+            }
+        }
+    }
+
+    private fun isSameMonitoredApp(a: String?, b: String): Boolean {
+        if (a.isNullOrBlank()) return false
+        if (a == b) return true
+        return DriverSettings.isMonitoredPackage(a) && DriverSettings.appSlotKey(a) == DriverSettings.appSlotKey(b)
+    }
+
+    private fun normalizeButtonText(raw: String): String {
+        val decomposed = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
+        return decomposed
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase(Locale.ROOT)
+    }
+
+    private data class AcceptNodeCandidate(
+        val node: AccessibilityNodeInfo,
+        val clickableTarget: AccessibilityNodeInfo?,
+        val score: Int,
+        val top: Int,
+        val normalizedLabel: String
+    )
+
+    private fun collectAcceptCandidates(
+        node: AccessibilityNodeInfo?,
+        windowBounds: Rect,
+        out: MutableList<AcceptNodeCandidate>,
+        depth: Int = 0
+    ) {
+        if (node == null || depth > 42 || out.size >= 40) return
+        val txt = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val rawLabel = if (txt.isNotEmpty()) txt else desc
+        if (rawLabel.length in 2..65) {
+            val normalized = normalizeButtonText(rawLabel)
+            val looksLikeStreet = normalized.startsWith("rua ") ||
+                normalized.startsWith("av ") ||
+                normalized.startsWith("av. ") ||
+                normalized.startsWith("avenida ") ||
+                normalized.startsWith("estrada ") ||
+                normalized.startsWith("rodovia ") ||
+                normalized.startsWith("alameda ") ||
+                normalized.startsWith("travessa ")
+            val blocked = looksLikeStreet || isBlockedAcceptLabel(rawLabel, normalized)
+            if (!blocked && (acceptClickRegex.containsMatchIn(rawLabel) || acceptClickRegex.containsMatchIn(normalized))) {
+                val rect = Rect()
+                try {
+                    node.getBoundsInScreen(rect)
+                } catch (_: Exception) {
+                }
+                val visible = try { node.isVisibleToUser } catch (_: Exception) { true }
+                val enabled = try { node.isEnabled } catch (_: Exception) { true }
+                if (visible && enabled && rect.width() > 4 && rect.height() > 4) {
+                    var clickableTarget: AccessibilityNodeInfo? = null
+                    var cur: AccessibilityNodeInfo? = node
+                    var up = 0
+                    val maxContainerH = maxOf(rect.height() * 4, 240)
+                    val maxWinFractionH = if (windowBounds.height() > 0) (windowBounds.height() * 0.25f).toInt() else Int.MAX_VALUE
+                    while (cur != null && up <= 7) {
+                        val cClickable = try { cur.isClickable } catch (_: Exception) { false }
+                        val cEnabled = try { cur.isEnabled } catch (_: Exception) { true }
+                        if (cClickable && cEnabled) {
+                            if (up == 0) {
+                                clickableTarget = cur
+                                break
+                            }
+                            val cRect = Rect()
+                            try {
+                                cur.getBoundsInScreen(cRect)
+                            } catch (_: Exception) {
+                            }
+                            // Evita clicar no card inteiro da 99 quando apenas um ancestral grande é clickable
+                            if (cRect.height() <= 0 || (cRect.height() <= maxContainerH && cRect.height() <= maxWinFractionH)) {
+                                clickableTarget = cur
+                            }
+                            break
+                        }
+                        cur = try { cur.parent } catch (_: Exception) { null }
+                        up++
+                    }
+
+                    var score = 10
+                    if (clickableTarget != null) score += 100
+                    if (acceptPrimaryRegex.containsMatchIn(rawLabel) || acceptPrimaryRegex.containsMatchIn(normalized)) {
+                        score += 50
+                    }
+                    if (normalized == "aceitar" || normalized == "tenho interesse" || normalized == "confirmar" || normalized == "corresponder" || normalized == "escolher") {
+                        score += 30
+                    }
+                    if (normalized != "escolher" && windowBounds.height() > 0 && rect.centerY() >= windowBounds.top + (windowBounds.height() * 0.42f)) {
+                        score += 20
+                    }
+                    out.add(
+                        AcceptNodeCandidate(
+                            node = node,
+                            clickableTarget = clickableTarget,
+                            score = score,
+                            top = rect.top,
+                            normalizedLabel = normalized
+                        )
+                    )
+                }
+            }
+        }
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        for (i in count - 1 downTo 0) {
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            collectAcceptCandidates(child, windowBounds, out, depth + 1)
+        }
+    }
+
+    private fun findBestAcceptActionNode(roots: List<AccessibilityNodeInfo>): AcceptNodeCandidate? {
+        val candidates = mutableListOf<AcceptNodeCandidate>()
+        for (root in roots) {
+            val wBounds = Rect()
+            try {
+                root.getBoundsInScreen(wBounds)
+            } catch (_: Exception) {
+            }
+            collectAcceptCandidates(root, wBounds, candidates)
+        }
+        // Na lista "< Solicitações" da 99 ("Escolher"), prioriza sempre o 1º cartão do TOPO da tela (menor rect.top)
+        return candidates.maxWithOrNull(
+            compareBy<AcceptNodeCandidate> { it.score }
+                .thenBy { -it.top }
+        )
+    }
+
+    private fun performAutoAcceptClick(
+        pkg: String,
+        offerId: String,
+        fareBRL: Double,
+        speak: Boolean,
+        reasonLabel: String = "Região preferida",
+        attempt: Int = 0,
+        rideIdentityKey: String = ""
+    ) {
+        val now = System.currentTimeMillis()
+        if ((now - lastAutoAcceptMs) < 3_000L) return
+
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        val seenRootHashes = mutableSetOf<Int>()
+        try {
+            rootInActiveWindow?.let {
+                val rPkg = resolveWindowPackageName(null, it, pkg)
+                if (isSameMonitoredApp(rPkg, pkg) && seenRootHashes.add(System.identityHashCode(it))) {
+                    roots.add(it)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            windows?.forEach { w ->
+                val r = try { w.root } catch (_: Exception) { null }
+                val rPkg = if (r != null) resolveWindowPackageName(w, r, pkg) else null
+                if (r != null && isSameMonitoredApp(rPkg, pkg) && seenRootHashes.add(System.identityHashCode(r))) {
+                    roots.add(r)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        val bestCandidate = findBestAcceptActionNode(roots)
+        if (bestCandidate == null) {
+            if (attempt < 1) {
+                handler.postDelayed({
+                    val activePending = pendingOffers[pkg] ?: return@postDelayed
+                    if (activePending.id != offerId) return@postDelayed
+                    performAutoAcceptClick(pkg, offerId, fareBRL, speak, reasonLabel, attempt + 1, rideIdentityKey)
+                }, 220L)
+            } else {
+                lastScanStatus = "Aceite auto: botão Aceitar/Confirmar não encontrado"
+            }
+            return
+        }
+
+        var clicked = false
+        val actionTarget = bestCandidate.clickableTarget
+        if (actionTarget != null) {
+            val cEnabled = try { actionTarget.isEnabled } catch (_: Exception) { true }
+            if (cEnabled) {
+                clicked = try {
+                    actionTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+
+        if (!clicked) {
+            val rect = Rect()
+            val targetForBounds = bestCandidate.clickableTarget ?: bestCandidate.node
+            try {
+                targetForBounds.getBoundsInScreen(rect)
+            } catch (_: Exception) {
+            }
+            if (rect.width() <= 4 || rect.height() <= 4) {
+                try {
+                    bestCandidate.node.getBoundsInScreen(rect)
+                } catch (_: Exception) {
+                }
+            }
+            if (rect.width() > 4 && rect.height() > 4) {
+                val path = Path().apply {
+                    moveTo(rect.exactCenterX(), rect.exactCenterY())
+                }
+                clicked = dispatchServiceGesture(path, 60L)
+            }
+        }
+
+        if (clicked) {
+            lastAutoAcceptMs = now
+            markPendingOfferDecision(
+                pkg,
+                "ACCEPTED",
+                "ACEITA AUTOMATICAMENTE (${RideCalculator.formatBRL(fareBRL)}) · $reasonLabel"
+            )
+            val alreadySpoken30s = rideIdentityKey.isNotBlank() &&
+                (now - (recentOfferSpokenMs[rideIdentityKey] ?: 0L)) < 30_000L
+            if (speak && ::voiceSpeaker.isInitialized && !alreadySpoken30s) {
+                if (rideIdentityKey.isNotBlank()) recentOfferSpokenMs[rideIdentityKey] = now
+                voiceSpeaker.speakRideVerdict(
+                    fareBRL,
+                    RideVerdict.GREEN,
+                    DriverSettings.appNameFromPackage(pkg),
+                    rideKey = rideIdentityKey
+                )
+            }
+        }
+    }
+
+    private fun getLastKnownLocationSafe(): Pair<Double, Double>? {
+        val nowMono = SystemClock.elapsedRealtime()
+        if (cachedLocationMs > 0L && (nowMono - cachedLocationMs) < 15_000L) {
+            return cachedLocation
+        }
+        return try {
+            val hasFine = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasFine && !hasCoarse) {
+                cachedLocationMs = nowMono
+                return null
+            }
+
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+            var best: Location? = null
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            for (p in providers) {
+                val loc = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+                if (best == null || loc.time > best.time) {
+                    best = loc
+                }
+            }
+            cachedLocation = best?.let { it.latitude to it.longitude }
+            cachedLocationMs = nowMono
+            cachedLocation
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun clearOverlayTracking(appKey: String) {
+        synchronized(dismissLock) {
+            dismissRunnables.remove(appKey)?.let { handler.removeCallbacks(it) }
+        }
+        activeOfferShownMs.remove(appKey)
+        activeOfferLastSeenMs.remove(appKey)
+        missedOfferScanCount.remove(appKey)
+    }
+
+    private fun dismissOverlayTracking(appKey: String) {
+        clearOverlayTracking(appKey)
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissPopup(appKey)
+        }
+    }
+
+    private fun clearOfferState(appKey: String) {
+        lastOfferSignatures.remove(appKey)
+        lastRideIdentityKeys.remove(appKey)
+        lastOfferTimestamps.remove(appKey)
+    }
+
+    private fun reconcileActiveOverlays(
+        visiblePackages: Set<String>,
+        foundOfferPackages: Set<String>,
+        nowMono: Long,
+        hasWindowSnapshot: Boolean
+    ) {
+        val activePkgs = if (::overlayManager.isInitialized) overlayManager.getActivePackages() else emptySet()
+        val trackedPkgs = activePkgs + lastOfferSignatures.keys.toSet()
+
+        for (appKey in trackedPkgs) {
+            if (appKey in foundOfferPackages) {
+                activeOfferLastSeenMs[appKey] = nowMono
+                missedOfferScanCount[appKey] = 0
+                continue
+            }
+
+            val isOverlayOpen = appKey in activePkgs
+            val shownAt = activeOfferShownMs[appKey] ?: nowMono
+            val lastSeenAt = activeOfferLastSeenMs[appKey] ?: shownAt
+            val sinceShown = nowMono - shownAt
+            val sinceLastSeen = nowMono - lastSeenAt
+
+            if (hasWindowSnapshot && appKey !in visiblePackages) {
+                // O aplicativo de corrida saiu da tela (fechou, minimizou ou trocou de app)
+                if (isOverlayOpen) {
+                    if (sinceShown >= 350L && sinceLastSeen >= 300L) {
+                        dismissOverlayTracking(appKey)
+                        clearOfferState(appKey)
+                    }
+                } else if (sinceLastSeen >= 900L) {
+                    clearOverlayTracking(appKey)
+                    clearOfferState(appKey)
+                }
+                continue
+            }
+
+            val missed = (missedOfferScanCount[appKey] ?: 0) + 1
+            missedOfferScanCount[appKey] = missed
+            // A corrida sumiu da tela (expirou, foi pega por outro ou voltou ao mapa)
+            if (isOverlayOpen) {
+                if (sinceShown >= 350L && sinceLastSeen >= 250L && missed >= 2) {
+                    dismissOverlayTracking(appKey)
+                    clearOfferState(appKey)
+                }
+            } else if (sinceLastSeen >= 280L && missed >= 2) {
+                clearOverlayTracking(appKey)
+                clearOfferState(appKey)
+            }
+        }
+    }
+
+    private fun markOfferDismissedByUser(appKey: String) {
+        val slotKey = appSlotKey(appKey)
+        clearOverlayTracking(slotKey)
+        val sig = lastRideIdentityKeys[slotKey] ?: lastOfferSignatures[slotKey]
+        if (sig != null) {
+            dismissedOfferSignatures[slotKey] = sig
+            dismissedOfferTimestamps[slotKey] = System.currentTimeMillis()
+        }
+    }
+
+    private fun markPendingOfferDecision(pkg: String, decision: String, statusLabel: String) {
+        val appKey = appSlotKey(pkg)
+        val pending = pendingOffers.remove(appKey) ?: return
+        val ageMs = System.currentTimeMillis() - pending.timestampMs
+        if (ageMs > 45_000L) return
+
+        clearOverlayTracking(appKey)
+        dismissedOfferSignatures.remove(appKey)
+        dismissedOfferTimestamps.remove(appKey)
+        clearOfferState(appKey)
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissPopup(appKey)
+        }
+        lastScanStatus = statusLabel
+
+        val decidedCard = pending.savedCard.copy(decision = decision)
+        ioExecutor.execute {
+            try {
+                // Garante gravação imediata no histórico mesmo se houver corrida de tempo
+                val updated = RideStorage.updateCardDecision(applicationContext, pending.id, decision)
+                if (!updated) {
+                    RideStorage.saveCard(applicationContext, decidedCard)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun collectClickLabels(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0) {
+        if (node == null || depth > 4 || out.size >= 20) return
+        node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        for (i in 0 until count) {
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            collectClickLabels(child, out, depth + 1)
+        }
+    }
+
+    private fun handleViewClicked(pkg: String, event: AccessibilityEvent) {
+        val appKey = appSlotKey(pkg)
+        val pending = pendingOffers[appKey] ?: return
+        if ((System.currentTimeMillis() - pending.timestampMs) > 45_000L) {
+            pendingOffers.remove(appKey)
+            return
+        }
+
+        val labels = mutableListOf<String>()
+        event.text?.forEach { t ->
+            t?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
+        }
+        event.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
+        val src = try { event.source } catch (_: Exception) { null }
+        collectClickLabels(src, labels)
+
+        // Em Compose/99 o clique pode cair no filho interno; checa até 2 pais acima
+        var parentNode = try { src?.parent } catch (_: Exception) { null }
+        var up = 0
+        while (parentNode != null && up < 2 && labels.size < 20) {
+            parentNode.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
+            parentNode.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
+            parentNode = try { parentNode.parent } catch (_: Exception) { null }
+            up++
+        }
+
+        val isAcceptClick = labels.any { raw ->
+            raw.length <= 60 &&
+                acceptClickRegex.containsMatchIn(raw) &&
+                !isBlockedAcceptLabel(raw, normalizeButtonText(raw))
+        }
+        val isRejectClick = labels.any { raw ->
+            raw.length <= 40 && rejectClickRegex.containsMatchIn(raw)
+        }
+
+        if (isAcceptClick) {
+            markPendingOfferDecision(appKey, "ACCEPTED", "Corrida ACEITA salva no histórico e Mapa de Calor")
+        } else if (isRejectClick) {
+            markPendingOfferDecision(appKey, "REJECTED", "Corrida recusada")
+        }
+    }
+
+    private fun checkInTripTransition(appKey: String, root: AccessibilityNodeInfo) {
+        val pending = pendingOffers[appKey] ?: return
+        val ageMs = System.currentTimeMillis() - pending.timestampMs
+        if (ageMs < 900L) return
+        if (ageMs > 40_000L) {
+            pendingOffers.remove(appKey)
+            return
+        }
+        val nowMono = SystemClock.elapsedRealtime()
+        val lastCheck = lastInTripCheckMs[appKey] ?: 0L
+        if ((nowMono - lastCheck) < 500L) return
+        lastInTripCheckMs[appKey] = nowMono
+
+        val lines = ArrayList<String>(48)
+        RideParser.collectNodes(root, lines, maxNodes = 80)
+        if (lines.isEmpty()) return
+        val joined = lines.joinToString(" ").lowercase()
+        if (inTripConfirmKeywords.any { joined.contains(it) }) {
+            markPendingOfferDecision(appKey, "ACCEPTED", "Corrida aceita detectada (em rota)")
+        }
+    }
+
+    private fun scheduleBackgroundScan(priorityPkg: String? = null, force: Boolean = false) {
+        if (!isServiceRunning) return
+        if (priorityPkg != null) {
+            pendingScanPriorityPkg = priorityPkg
+        }
+        if (force) {
+            pendingScanForce = true
+        }
+        if (!scanInProgress.compareAndSet(false, true)) {
+            rescanRequested.set(true)
+            return
+        }
+        try {
+            scanExecutor.execute {
+                try {
+                    do {
+                        rescanRequested.set(false)
+                        val pPkg = pendingScanPriorityPkg
+                        pendingScanPriorityPkg = null
+                        val pForce = pendingScanForce
+                        pendingScanForce = false
+                        executeWindowScan(priorityPkg = pPkg, force = pForce)
+                    } while (isServiceRunning && rescanRequested.get())
+                } finally {
+                    scanInProgress.set(false)
+                    if (isServiceRunning && rescanRequested.compareAndSet(true, false)) {
+                        scheduleBackgroundScan(priorityPkg = pendingScanPriorityPkg, force = pendingScanForce)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            scanInProgress.set(false)
+        }
+    }
+
+    private fun resolvePackageFromTree(
+        node: AccessibilityNodeInfo?,
+        depth: Int = 0,
+        visited: IntArray = intArrayOf(0)
+    ): String? {
+        if (node == null || depth > 5 || visited[0] >= 42) return null
+        visited[0]++
+        val nodePkg = try { node.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        if (!nodePkg.isNullOrEmpty() && isMonitoredPackage(nodePkg)) {
+            return nodePkg
+        }
+        val count = try { node.childCount } catch (_: Exception) { 0 }
+        val limit = minOf(count, 10)
+        // Verifica filhos do fim para o começo e também do início (overlays costumam ficar nas pontas)
+        for (i in 0 until limit) {
+            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+            resolvePackageFromTree(child, depth + 1, visited)?.let { return it }
+        }
+        if (count > limit) {
+            for (i in (count - 1) downTo maxOf(limit, count - 6)) {
+                val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+                resolvePackageFromTree(child, depth + 1, visited)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun resolveWindowPackageName(
+        window: AccessibilityWindowInfo?,
+        root: AccessibilityNodeInfo?,
+        fallbackPkg: String? = null
+    ): String? {
+        val rawPkg = try { root?.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        if (!rawPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(rawPkg)) {
+            // Proteção estrita: nunca atravessa árvore nem lê metadados de aplicativos bancários
+            return rawPkg
+        }
+        if (!rawPkg.isNullOrEmpty() && isMonitoredPackage(rawPkg)) {
+            return rawPkg
+        }
+        // Só inspeciona subárvore para achar pacotes da 99/Uber/InDrive quando a raiz é neutra ("android") ou nula
+        val shouldProbeTree = rawPkg.isNullOrEmpty() || rawPkg == "android"
+        if (shouldProbeTree) {
+            val treePkg = resolvePackageFromTree(root)
+            if (!treePkg.isNullOrEmpty()) {
+                return treePkg
+            }
+        }
+        if (!rawPkg.isNullOrEmpty() && rawPkg != "android" && rawPkg != "com.android.systemui") {
+            return rawPkg
+        }
+        val title = try { window?.title?.toString()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
+        if (title.contains("99") || title.contains("didi")) {
+            return DriverSettings.PACKAGE_99
+        }
+        if (title.contains("uber")) {
+            return DriverSettings.PACKAGE_UBER
+        }
+        if (title.contains("indrive")) {
+            return DriverSettings.PACKAGE_INDRIVE
+        }
+        val winType = try { window?.type ?: -1 } catch (_: Exception) { -1 }
+        if (fallbackPkg != null &&
+            isMonitoredPackage(fallbackPkg) &&
+            winType == AccessibilityWindowInfo.TYPE_SYSTEM
+        ) {
+            return fallbackPkg
+        }
+        return rawPkg
+    }
+
+    private fun executeWindowScan(priorityPkg: String?, force: Boolean) {
+        val nowMono = SystemClock.elapsedRealtime()
+        lastFullWindowScanMs = nowMono
+
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
+
+        // BLOQUEIO IMEDIATO PARA BANCOS: verifica packageName bruto antes de ler qualquer nó/texto/overlay
+        for (window in windowList) {
+            val rawRoot = try { window.root } catch (_: Exception) { null } ?: continue
+            val rawPkg = try { rawRoot.packageName?.toString()?.trim() } catch (_: Exception) { null }
+            if (!rawPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(rawPkg)) {
+                handleSensitiveAppEntered("janela ativa")
+                return
+            }
+        }
+        val activeRawPkg = try { activeRoot?.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        if (!activeRawPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(activeRawPkg)) {
+            handleSensitiveAppEntered("janela principal")
+            return
+        }
+
+        val settings = getSettingsFast(forceRefresh = force)
+        val scannedNodeHashes = mutableSetOf<Int>()
+        val foundOfferPackages = mutableSetOf<String>()
+        val visiblePackages = mutableSetOf<String>()
+        var anyMonitoredVisible = false
+        var any99Visible = false
+
+        val dm = resources.displayMetrics
+        val fullScreenArea = dm.widthPixels.toLong() * dm.heightPixels.toLong()
+
+        // Varre apenas janelas relevantes (99, Uber, InDrive) e prioriza overlays/popups sobre o mapa
+        val resolvedEntries = windowList.mapIndexedNotNull { idx, window ->
+            val root = try { window.root } catch (_: Exception) { null } ?: return@mapIndexedNotNull null
+            val pkg = resolveWindowPackageName(window, root, priorityPkg) ?: return@mapIndexedNotNull null
+            if (!isMonitoredPackage(pkg)) return@mapIndexedNotNull null
+            val winType = try { window.type } catch (_: Exception) { AccessibilityWindowInfo.TYPE_APPLICATION }
+            val bounds = Rect()
+            try {
+                window.getBoundsInScreen(bounds)
+            } catch (_: Exception) {
+            }
+            val area = if (bounds.width() > 0 && bounds.height() > 0) {
+                bounds.width().toLong() * bounds.height().toLong()
+            } else fullScreenArea
+            val isFloatingOverlay = winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
+                (fullScreenArea > 0L && area in 1L until (fullScreenArea * 82L / 100L))
+            val tier = when {
+                isFloatingOverlay -> 0
+                priorityPkg != null && isSameMonitoredApp(pkg, priorityPkg) -> 1
+                else -> 2
+            }
+            Triple(Triple(tier, idx, pkg), Triple(window, root, bounds), isFloatingOverlay)
+        }.sortedWith(compareBy<Triple<Triple<Int, Int, String>, Triple<AccessibilityWindowInfo, AccessibilityNodeInfo, Rect>, Boolean>> { it.first.first }.thenBy { it.first.second })
+
+        for (entry in resolvedEntries) {
+            val idx = entry.first.second
+            val pkg = entry.first.third
+            val window = entry.second.first
+            val root = entry.second.second
+            val bounds = entry.second.third
+            val isFloating = entry.third
+            anyMonitoredVisible = true
+            if (DriverSettings.is99Package(pkg)) {
+                any99Visible = true
+                if (isFloating) {
+                    ClickCertoDiagLog.logThrottled("99_float_win", "JANELA", "Janela flutuante da 99 identificada (${bounds.width()}x${bounds.height()})", 4000L)
+                }
+            }
+            val appKey = appSlotKey(pkg)
+            visiblePackages.add(appKey)
+            if (!isPackageEnabledForReading(pkg, settings) || appKey in foundOfferPackages) continue
+
+            val winId = try { window.id } catch (_: Exception) { idx }
+            val forceWinRefresh = force && (priorityPkg == null || isSameMonitoredApp(pkg, priorityPkg))
+            processRootNode(
+                pkg = pkg,
+                root = root,
+                bounds = bounds,
+                settings = settings,
+                scannedNodeHashes = scannedNodeHashes,
+                foundOfferPackages = foundOfferPackages,
+                refreshKey = "$appKey#$winId",
+                forceRefreshNode = forceWinRefresh
+            )
+        }
+
+        // Garante leitura também via rootInActiveWindow caso alguma janela não esteja em windows
+        val activePkg = resolveWindowPackageName(null, activeRoot, priorityPkg)
+        if (activePkg != null && isMonitoredPackage(activePkg)) {
+            anyMonitoredVisible = true
+            if (DriverSettings.is99Package(activePkg)) {
+                any99Visible = true
+            }
+            val activeKey = appSlotKey(activePkg)
+            visiblePackages.add(activeKey)
+            if (activeRoot != null &&
+                activeKey !in foundOfferPackages &&
+                isPackageEnabledForReading(activePkg, settings)
+            ) {
+                val bounds = Rect()
+                try {
+                    activeRoot.getBoundsInScreen(bounds)
+                } catch (_: Exception) {
+                }
+                processRootNode(
+                    pkg = activePkg,
+                    root = activeRoot,
+                    bounds = bounds,
+                    settings = settings,
+                    scannedNodeHashes = scannedNodeHashes,
+                    foundOfferPackages = foundOfferPackages,
+                    refreshKey = "$activeKey#active",
+                    forceRefreshNode = force
+                )
+            }
+        }
+
+        // Saiu do modo de proteção bancária ao não haver mais nenhum app financeiro em tela
+        if (isSensitiveAppActive) {
+            isSensitiveAppActive = false
+            ClickCertoDiagLog.log("BANCO", "Saiu do app financeiro -> proteção restaurada")
+            if (anyMonitoredVisible) {
+                floatingClicker?.restoreAfterSensitiveAppIfVisible()
+            }
+            ensureClickerLoopIfNeeded()
+        }
+
+        if (any99Visible && !last99InForeground) {
+            last99InForeground = true
+            ClickCertoDiagLog.log("99", "99 reconhecida em primeiro plano")
+        } else if (!any99Visible && last99InForeground) {
+            last99InForeground = false
+            ClickCertoDiagLog.log("99", "Usuário saiu da 99 -> leitura encerrada")
+        }
+
+        // Mantém clicador e aceite ativos em 2º plano em espera quando o app alvo sai momentaneamente de tela
+        if (isAnyClickerActive(settings)) {
+            val targetVisibleNow = findWindowBounds(settings.clickerTargetPackage) != null
+            if (!targetVisibleNow && lastTargetInForegroundForClicker) {
+                lastTargetInForegroundForClicker = false
+                ClickCertoDiagLog.logThrottled(
+                    key = "scan_standby",
+                    tag = "CLICADOR",
+                    message = "App alvo saiu de primeiro plano -> mantido ativo em 2º plano aguardando retorno",
+                    minIntervalMs = 5000L
+                )
+            } else if (targetVisibleNow) {
+                lastTargetInForegroundForClicker = true
+            }
+        }
+
+        hasVisibleMonitoredInLastScan = anyMonitoredVisible
+        if (anyMonitoredVisible || (::overlayManager.isInitialized && overlayManager.hasActiveOverlays())) {
+            ensureForegroundWatchdog()
+        }
+
+        reconcileActiveOverlays(
+            visiblePackages = visiblePackages,
+            foundOfferPackages = foundOfferPackages,
+            nowMono = nowMono,
+            hasWindowSnapshot = windowList.isNotEmpty() || activeRoot != null
+        )
+    }
+
+    private fun eventLooksLikeOfferCue(event: AccessibilityEvent): Boolean {
+        val desc = event.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        if (desc.contains("r$") ||
+            desc.contains("aceitar") ||
+            desc.contains("escolher") ||
+            desc.contains("tenho interesse") ||
+            desc.contains("solicitaç") ||
+            desc.contains("negocia")
+        ) {
+            return true
+        }
+        val texts = event.text ?: return false
+        for (item in texts) {
+            val s = item?.toString()?.lowercase(Locale.ROOT) ?: continue
+            if (s.contains("r$") ||
+                s.contains("aceitar") ||
+                s.contains("escolher") ||
+                s.contains("tenho interesse") ||
+                s.contains("corresponder") ||
+                s.contains("solicitaç") ||
+                s.contains("pedido de viagem") ||
+                s.contains("negocia") ||
+                s.contains("não afeta") ||
+                s.contains("nao afeta") ||
+                s.contains("tarifa") ||
+                s.contains("prioritário") ||
+                s.contains("prioritario") ||
+                s.contains("corridas") ||
+                s.contains("pop ·") ||
+                s.contains("plus ·")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun scheduleBurstFollowUp() {
+        handler.removeCallbacks(burstScanFast)
+        handler.removeCallbacks(burstScanFollow)
+        handler.postDelayed(burstScanFast, 120L)
+        handler.postDelayed(burstScanFollow, 320L)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        isServiceRunning = true
+        if (event == null) return
+
+        val eventType = event.eventType
+        val rawEventPkg = event.packageName?.toString()
+
+        // REGRA OBRIGATÓRIA DE PRIVACIDADE BANCÁRIA:
+        // Verifica packageName ANTES de ler event.text, event.contentDescription ou event.source.
+        if (!rawEventPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(rawEventPkg)) {
+            handleSensitiveAppEntered("evento")
+            return
+        }
+
+        // Tudo abaixo roda em < 0.1ms na thread principal; leitura pesada vai para scanExecutor!
+        if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (hasVisibleMonitoredInLastScan ||
+                isSensitiveAppActive ||
+                isAnyClickerActive() ||
+                floatingClicker?.isVisible == true ||
+                getSettingsFast().hasAnyBackgroundAutomation()
+            ) {
+                scheduleBackgroundScan(priorityPkg = null, force = true)
+            }
+            return
+        }
+
+        // Resolve pacote pelo evento ou pelo nó fonte (diálogos/overlays da 99 podem vir com packageName nulo ou "android")
+        val eventPkg = when {
+            rawEventPkg != null && isMonitoredPackage(rawEventPkg) -> rawEventPkg
+            rawEventPkg.isNullOrEmpty() || rawEventPkg == "android" -> {
+                val srcPkg = try { event.source?.packageName?.toString() } catch (_: Exception) { null }
+                if (!srcPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(srcPkg)) {
+                    handleSensitiveAppEntered("source")
+                    return
+                }
+                if (srcPkg != null && isMonitoredPackage(srcPkg)) srcPkg else null
+            }
+            else -> null
+        }
+
+        if (eventPkg == null) {
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                if (rawEventPkg != null &&
+                    rawEventPkg != "android" &&
+                    rawEventPkg != "com.android.systemui" &&
+                    (hasVisibleMonitoredInLastScan || last99InForeground || isAnyClickerActive())
+                ) {
+                    scheduleBackgroundScan(priorityPkg = null, force = true)
+                } else if ((rawEventPkg.isNullOrBlank() || rawEventPkg == "android") && hasVisibleMonitoredInLastScan) {
+                    scheduleBackgroundScan(priorityPkg = null, force = true)
+                    scheduleBurstFollowUp()
+                }
+            }
+            return
+        }
+
+        if (DriverSettings.is99Package(eventPkg)) {
+            ClickCertoDiagLog.logThrottled(
+                key = "evt_99",
+                tag = "EVENTO",
+                message = "99 evento recebido (${AccessibilityEvent.eventTypeToString(eventType)})",
+                minIntervalMs = 2500L
+            )
+        }
+
+        ensureForegroundWatchdog()
+
+        // Detecta imediatamente quando o motorista clica em "Aceitar" ou "Recusar" (e pausa o clicador se toque manual)
+        if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            if (SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
+                registerManualScreenTouch()
+            }
+            handleViewClicked(eventPkg, event)
+            return
+        }
+
+        val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+        val hasOfferCue = !isWindowChange && eventLooksLikeOfferCue(event)
+        val settings = getSettingsFast(forceRefresh = isWindowChange)
+        val appKey = appSlotKey(eventPkg)
+        if (!isPackageEnabledForReading(eventPkg, settings)) {
+            lastSeenAppPackage = eventPkg
+            val appName = DriverSettings.appNameFromPackage(eventPkg)
+            perAppDiagStatus[appName] = "$appName: DESMARCADO na aba Ganhos"
+            updateCombinedDiagStatus()
+            if (!isWindowChange) return
+        }
+
+        val nowMono = SystemClock.elapsedRealtime()
+        val isOverlayOpenForEvent = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
+        val minIntervalMs = when {
+            isWindowChange || hasOfferCue -> 0L
+            isOverlayOpenForEvent -> 160L
+            else -> 50L
+        }
+        if (minIntervalMs > 0L) {
+            val lastPkgScan = lastScanByPackageMs[appKey] ?: 0L
+            if ((nowMono - lastPkgScan) < minIntervalMs) return
+        }
+        lastScanByPackageMs[appKey] = nowMono
+
+        scheduleBackgroundScan(priorityPkg = eventPkg, force = isWindowChange || hasOfferCue)
+        if (isWindowChange || hasOfferCue) {
+            scheduleBurstFollowUp()
+        }
+    }
+
+    private fun findWindowBounds(packageName: String): Rect? {
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        var bestRect: Rect? = null
+        var bestArea = 0L
+        for (window in windowList) {
+            val root = try { window.root } catch (_: Exception) { null } ?: continue
+            val pkg = resolveWindowPackageName(window, root, packageName) ?: continue
+            if (isSameMonitoredApp(pkg, packageName)) {
+                val r = Rect()
+                try {
+                    window.getBoundsInScreen(r)
+                } catch (_: Exception) {
+                }
+                val area = if (r.width() > 0 && r.height() > 0) r.width().toLong() * r.height().toLong() else 0L
+                if (area > bestArea) {
+                    bestArea = area
+                    bestRect = r
+                }
+            }
+        }
+        if (bestRect != null) return bestRect
+        val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
+        val activePkg = resolveWindowPackageName(null, activeRoot, packageName)
+        if (activeRoot != null && isSameMonitoredApp(activePkg, packageName)) {
+            val r = Rect()
+            try {
+                activeRoot.getBoundsInScreen(r)
+            } catch (_: Exception) {
+            }
+            if (r.width() > 0 && r.height() > 0) return r
+        }
+        return null
+    }
+
+    private fun dispatchTapInBounds(bounds: Rect, xRatio: Float, yRatio: Float) {
+        val clickX = bounds.left + bounds.width() * xRatio.coerceIn(0.1f, 0.9f)
+        val clickY = bounds.top + bounds.height() * yRatio.coerceIn(0.15f, 0.88f)
+        val path = Path().apply { moveTo(clickX, clickY) }
+        dispatchServiceGesture(path, 60L)
+    }
+
+    private fun dispatchSwipeDownInBounds(bounds: Rect) {
+        val centerX = bounds.left + bounds.width() * 0.5f
+        val startY = bounds.top + bounds.height() * 0.24f
+        val endY = bounds.top + bounds.height() * 0.72f
+        val path = Path().apply {
+            moveTo(centerX, startY)
+            lineTo(centerX, endY)
+        }
+        dispatchServiceGesture(path, 380L)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val settings = getSettingsFast(forceRefresh = true)
+        if (settings.hasAnyBackgroundAutomation() ||
+            floatingClicker?.isVisible == true ||
+            floatingClicker?.isPlaying == true
+        ) {
+            KeepAliveAutomationService.sync(applicationContext)
+            ClickCertoDiagLog.logThrottled(
+                key = "svc_task_removed",
+                tag = "SERVIÇO",
+                message = "App principal fechado dos recentes -> clicador e aceite mantidos ativos em 2º plano",
+                minIntervalMs = 3000L
+            )
+        }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        ClickCertoDiagLog.log("SERVIÇO", "AccessibilityService desconectado (onUnbind)")
+        isServiceRunning = false
+        foregroundWatchActive = false
+        clickerLoopScheduled = false
+        last99InForeground = false
+        lastTargetInForegroundForClicker = false
+        rescanRequested.set(false)
+        handler.removeCallbacksAndMessages(null)
+        removeTouchWatcherImmediate()
+        synchronized(dismissLock) {
+            dismissRunnables.clear()
+        }
+        activeOfferShownMs.clear()
+        activeOfferLastSeenMs.clear()
+        missedOfferScanCount.clear()
+        floatingClicker?.hide(preserveSavedState = true)
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissAll()
+        }
+        currentService = null
+        return super.onUnbind(intent)
+    }
+
+    override fun onInterrupt() {
+        ClickCertoDiagLog.log("SERVIÇO", "AccessibilityService interrompido (onInterrupt)")
+        isServiceRunning = false
+        foregroundWatchActive = false
+        clickerLoopScheduled = false
+        last99InForeground = false
+        lastTargetInForegroundForClicker = false
+        rescanRequested.set(false)
+        handler.removeCallbacksAndMessages(null)
+        removeTouchWatcherImmediate()
+        synchronized(dismissLock) {
+            dismissRunnables.clear()
+        }
+        activeOfferShownMs.clear()
+        activeOfferLastSeenMs.clear()
+        missedOfferScanCount.clear()
+        floatingClicker?.hide(preserveSavedState = true)
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissAll()
+        }
+        if (::voiceSpeaker.isInitialized) {
+            voiceSpeaker.shutdown()
+        }
+    }
+
+    override fun onDestroy() {
+        isServiceRunning = false
+        foregroundWatchActive = false
+        rescanRequested.set(false)
+        currentService = null
+        floatingClicker?.hide(preserveSavedState = true)
+        floatingClicker = null
+        removeTouchWatcherImmediate()
+        super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
+        synchronized(dismissLock) {
+            dismissRunnables.clear()
+        }
+        activeOfferShownMs.clear()
+        activeOfferLastSeenMs.clear()
+        missedOfferScanCount.clear()
+        scanExecutor.shutdownNow()
+        ioExecutor.shutdownNow()
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismissAll()
+        }
+        if (::voiceSpeaker.isInitialized) {
+            voiceSpeaker.shutdown()
+        }
+    }
+}
+

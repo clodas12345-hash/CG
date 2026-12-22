@@ -1,0 +1,61 @@
+package com.rotalucro.app
+import android.view.accessibility.AccessibilityEvent
+                packageName = DriverSettings.PACKAGE_99,
+                packageName = "test_overlay",
+                windowBounds = Rect(0, 0, dm.widthPixels, dm.heightPixels),
+                eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_CLICKED or
+                    AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+                packageNames = null
+                packageName = appKey,
+                windowBounds = effectiveBounds,
+        windowBounds: Rect,
+                    val maxWinFractionH = if (windowBounds.height() > 0) (windowBounds.height() * 0.25f).toInt() else Int.MAX_VALUE
+                    if (normalized != "escolher" && windowBounds.height() > 0 && rect.centerY() >= windowBounds.top + (windowBounds.height() * 0.42f)) {
+            collectAcceptCandidates(child, windowBounds, out, depth + 1)
+            windows?.forEach { w ->
+    private fun handleViewClicked(pkg: String, event: AccessibilityEvent) {
+        val nodePkg = try { node.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        window: AccessibilityWindowInfo?,
+        val rawPkg = try { root?.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        val title = try { window?.title?.toString()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
+        val winType = try { window?.type ?: -1 } catch (_: Exception) { -1 }
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        // BLOQUEIO IMEDIATO PARA BANCOS: verifica packageName bruto antes de ler qualquer nó/texto/overlay
+        for (window in windowList) {
+            val rawRoot = try { window.root } catch (_: Exception) { null } ?: continue
+            val rawPkg = try { rawRoot.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        val activeRawPkg = try { activeRoot?.packageName?.toString()?.trim() } catch (_: Exception) { null }
+        val resolvedEntries = windowList.mapIndexedNotNull { idx, window ->
+            val root = try { window.root } catch (_: Exception) { null } ?: return@mapIndexedNotNull null
+            val pkg = resolveWindowPackageName(window, root, priorityPkg) ?: return@mapIndexedNotNull null
+            val winType = try { window.type } catch (_: Exception) { AccessibilityWindowInfo.TYPE_APPLICATION }
+                window.getBoundsInScreen(bounds)
+            Triple(Triple(tier, idx, pkg), Triple(window, root, bounds), isFloatingOverlay)
+            val window = entry.second.first
+            val winId = try { window.id } catch (_: Exception) { idx }
+        // Garante leitura também via rootInActiveWindow caso alguma janela não esteja em windows
+            hasWindowSnapshot = windowList.isNotEmpty() || activeRoot != null
+    private fun eventLooksLikeOfferCue(event: AccessibilityEvent): Boolean {
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val rawEventPkg = event.packageName?.toString()
+        // Verifica packageName ANTES de ler event.text, event.contentDescription ou event.source.
+        if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+        // Resolve pacote pelo evento ou pelo nó fonte (diálogos/overlays da 99 podem vir com packageName nulo ou "android")
+                val srcPkg = try { event.source?.packageName?.toString() } catch (_: Exception) { null }
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                message = "99 evento recebido (${AccessibilityEvent.eventTypeToString(eventType)})",
+        if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+        val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+    private fun findWindowBounds(packageName: String): Rect? {
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        for (window in windowList) {
+            val root = try { window.root } catch (_: Exception) { null } ?: continue
+            val pkg = resolveWindowPackageName(window, root, packageName) ?: continue
+            if (isSameMonitoredApp(pkg, packageName)) {
+                    window.getBoundsInScreen(r)
+        val activePkg = resolveWindowPackageName(null, activeRoot, packageName)
+        if (activeRoot != null && isSameMonitoredApp(activePkg, packageName)) {

@@ -1,0 +1,25 @@
+================================================================================
+AUDITORIA TÉCNICA: INTEGRAÇÃO 99 MOTORISTA (CLICK CERTO)
+================================================================================
+
+1. IDENTIFICAÇÃO DE PACOTES E VERSÕES:
+- Packages monitorados: "com.app99.driver", "com.taxis99.driver", "com.didiglobal.driver"
+- Desafio Técnico Identificado: Em algumas versões e dispositivos Android (especialmente em modo de tela dividida em tablet), a 99 pode retornar `packageName` como `null`, vazio ou `"android"` nos eventos de acessibilidade.
+- Solução Implementada (`TabletSplitAccessibilityService.kt`): 
+  - `resolveWindowPackageName()`: Varre a árvore de nós e verifica o título da janela (`window.title`) contendo "99" ou "99Motorista", além de inspecionar nós raiz para identificar a presença dos pacotes da 99 mesmo quando o metadado do sistema falha.
+
+2. CAPTURA E RECONHECIMENTO DE OFERTAS:
+- Janela Alvo: LADO ESQUERDO da tela dividida do tablet.
+- O 99 exibe ofertas de corrida com estruturas de nós específicas para valores, endereços e tempo estimado de chegada.
+
+3. TRATAMENTO DE EVENTOS E FILTROS:
+- Garantia de que eventos da 99 não sejam descartados por filtros restritos de packageName.
+- Proبing da árvore de acessibilidade para extração de texto quando o evento é genérico (`TYPE_WINDOW_CONTENT_CHANGED`).
+
+4. EXTRAÇÃO DE DADOS E CÁLCULOS:
+- Extração de tarifa, quilometragem e tempo de deslocamento integrada com o `RideParser.kt`.
+- Cálculo de R$/km e R$/h específico para as regras da 99.
+
+5. ACIONAMENTO DE VOZ E POP-UP:
+- Leitura por voz identificando explicitamente a origem: "99: corrida de X reais..."
+- Posicionamento dinâmico do pop-up no LADO ESQUERDO da tela, evitando cobrir o Waze (centro) ou o Uber (direita).
