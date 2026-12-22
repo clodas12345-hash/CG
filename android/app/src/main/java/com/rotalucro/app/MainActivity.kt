@@ -139,6 +139,7 @@ class MainActivity : AppCompatActivity() {
         setupSpHexAndAutoAcceptControls()
         refreshHistoryAndHeatmap()
         voiceSpeaker = RideVoiceSpeaker(this)
+        KeepAliveAutomationService.sync(applicationContext)
 
         setupTabs()
 
@@ -229,6 +230,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnSaveConfigGanhos.setOnClickListener {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
+            KeepAliveAutomationService.sync(applicationContext)
             refreshHistoryAndHeatmap()
             val activeApps = listOfNotNull(
                 if (updated.readUberEnabled) "Uber" else null,
@@ -247,6 +249,7 @@ class MainActivity : AppCompatActivity() {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
             TabletSplitAccessibilityService.reloadClickerSteps()
+            KeepAliveAutomationService.sync(applicationContext)
             updateClickerStepsSummary(updated.clickerSteps)
             Toast.makeText(this, "Configurações do clicador salvas com sucesso", Toast.LENGTH_SHORT).show()
         }
@@ -280,9 +283,13 @@ class MainActivity : AppCompatActivity() {
                 binding.hexHeatmapView.onResume()
             }
         }
+        val latestSettings = RideStorage.loadSettings(this)
+        selectedClickerEnabled = latestSettings.clickerEnabled
+        updateClickerToggleButton()
         updatePermissionStatus()
         updateFloatingBarButtonLabel()
-        updateClickerStepsSummary(RideStorage.loadSettings(this).clickerSteps)
+        updateClickerStepsSummary(latestSettings.clickerSteps)
+        KeepAliveAutomationService.sync(applicationContext)
         refreshHistoryAndHeatmap()
     }
 
@@ -290,6 +297,11 @@ class MainActivity : AppCompatActivity() {
         binding.hexHeatmapView.onPause()
         binding.spHexPickerMapView.onPause()
         super.onPause()
+    }
+
+    override fun onStop() {
+        KeepAliveAutomationService.sync(applicationContext)
+        super.onStop()
     }
 
     private fun setupInteractiveControls() {
@@ -343,6 +355,7 @@ class MainActivity : AppCompatActivity() {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
             TabletSplitAccessibilityService.syncClickerState()
+            KeepAliveAutomationService.sync(applicationContext)
         }
 
         // Zona / App alvo do clicador
@@ -479,10 +492,15 @@ class MainActivity : AppCompatActivity() {
         binding.btnStopDisableClicker.setOnClickListener {
             selectedClickerEnabled = false
             updateClickerToggleButton()
-            val updated = collectSettingsFromUi().copy(clickerEnabled = false)
+            val updated = collectSettingsFromUi().copy(
+                clickerEnabled = false,
+                floatingBarKeepOpen = false,
+                floatingBarKeepPlaying = false
+            )
             RideStorage.saveSettings(this, updated)
             TabletSplitAccessibilityService.stopAndDisableClickerCompletely()
             TabletSplitAccessibilityService.syncClickerState()
+            KeepAliveAutomationService.sync(applicationContext)
             updateFloatingBarButtonLabel()
             Toast.makeText(this, "Clicador pausado e desativado completamente", Toast.LENGTH_SHORT).show()
         }
@@ -935,9 +953,14 @@ class MainActivity : AppCompatActivity() {
     private fun performBankModeDisableAccessibility() {
         selectedClickerEnabled = false
         updateClickerToggleButton()
-        val updated = collectSettingsFromUi().copy(clickerEnabled = false)
+        val updated = collectSettingsFromUi().copy(
+            clickerEnabled = false,
+            floatingBarKeepOpen = false,
+            floatingBarKeepPlaying = false
+        )
         RideStorage.saveSettings(this, updated)
         val disabledSelf = TabletSplitAccessibilityService.disableServiceCompletely()
+        KeepAliveAutomationService.stop(applicationContext)
         updateFloatingBarButtonLabel()
         updatePermissionStatus()
 
@@ -1317,6 +1340,7 @@ class MainActivity : AppCompatActivity() {
                 suppressAutoAcceptDialog = false
                 updateAutoAcceptAppsStatus()
                 RideStorage.saveSettings(this, collectSettingsFromUi())
+                KeepAliveAutomationService.sync(applicationContext)
                 Toast.makeText(this, "Aceite automático desativado", Toast.LENGTH_SHORT).show()
             }
         }
@@ -1331,6 +1355,7 @@ class MainActivity : AppCompatActivity() {
                 suppressAutoAcceptDialog = false
                 updateAutoAcceptAppsStatus()
                 RideStorage.saveSettings(this, collectSettingsFromUi())
+                KeepAliveAutomationService.sync(applicationContext)
                 Toast.makeText(this, "Aceite automático desativado", Toast.LENGTH_SHORT).show()
             }
         }
@@ -1439,6 +1464,7 @@ class MainActivity : AppCompatActivity() {
             updateAutoAcceptAppsStatus()
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
+            KeepAliveAutomationService.sync(applicationContext)
             val window = RideStorage.formatAutoAcceptScheduleWindow(updated)
             val msg = when {
                 !isChecked -> "Aceite por horário desativado"
@@ -1462,6 +1488,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnSaveAutoAccept.setOnClickListener {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
+            KeepAliveAutomationService.sync(applicationContext)
             val chosen = buildList {
                 if (updated.autoAcceptUber) add("Uber")
                 if (updated.autoAccept99) add("99")
@@ -1507,6 +1534,7 @@ class MainActivity : AppCompatActivity() {
                 suppressAutoAcceptDialog = false
                 updateAutoAcceptAppsStatus()
                 RideStorage.saveSettings(this, collectSettingsFromUi())
+                KeepAliveAutomationService.sync(applicationContext)
             }
             .create()
 
@@ -1533,6 +1561,7 @@ class MainActivity : AppCompatActivity() {
                 updateAutoAcceptAppsStatus()
                 val updated = collectSettingsFromUi()
                 RideStorage.saveSettings(this, updated)
+                KeepAliveAutomationService.sync(applicationContext)
                 val chosen = buildList {
                     if (checked[0]) add("Uber")
                     if (checked[1]) add("99")
@@ -2662,6 +2691,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        KeepAliveAutomationService.sync(applicationContext)
         voiceSpeaker?.shutdown()
         voiceSpeaker = null
         super.onDestroy()

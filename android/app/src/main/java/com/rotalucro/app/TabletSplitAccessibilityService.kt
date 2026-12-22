@@ -87,16 +87,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         fun isFloatingBarVisible(): Boolean = currentService?.floatingClicker?.isVisible == true
 
+        fun isFloatingBarPlaying(): Boolean = currentService?.floatingClicker?.isPlaying == true
+
         fun toggleFloatingBar(): Boolean {
             val svc = currentService ?: return false
             if (svc.isSensitiveAppActive) return false
             val ctrl = svc.floatingClicker ?: return false
             if (ctrl.isVisible) {
-                ctrl.hide()
+                ctrl.hide(preserveSavedState = false)
                 ClickCertoDiagLog.log("JANELA", "Barra flutuante ocultada pelo usuário")
             } else {
                 ctrl.show()
             }
+            KeepAliveAutomationService.sync(svc.applicationContext)
             return true
         }
 
@@ -104,14 +107,22 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val svc = currentService
             val ctx = svc ?: return false
             val currentSettings = RideStorage.loadSettings(ctx)
-            if (currentSettings.clickerEnabled) {
-                RideStorage.saveSettings(ctx, currentSettings.copy(clickerEnabled = false))
+            if (currentSettings.clickerEnabled || currentSettings.floatingBarKeepOpen || currentSettings.floatingBarKeepPlaying) {
+                RideStorage.saveSettings(
+                    ctx,
+                    currentSettings.copy(
+                        clickerEnabled = false,
+                        floatingBarKeepOpen = false,
+                        floatingBarKeepPlaying = false
+                    )
+                )
                 invalidateSettingsCache()
             }
-            svc.floatingClicker?.hide()
+            svc.floatingClicker?.hide(preserveSavedState = false)
             svc.cancelClickerLoop()
             svc.removeTouchWatcherImmediate()
             svc.lastTargetInForegroundForClicker = false
+            KeepAliveAutomationService.sync(ctx.applicationContext)
             ClickCertoDiagLog.log("CLICADOR", "Clicador completamente pausado e desativado")
             lastScanStatus = "Clicador pausado e desativado"
             return true
@@ -120,6 +131,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         fun disableServiceCompletely(): Boolean {
             val svc = currentService ?: return false
             stopAndDisableClickerCompletely()
+            KeepAliveAutomationService.stop(svc.applicationContext)
             svc.handleSensitiveAppEntered("Modo Banco manual", updateStatus = false)
             ClickCertoDiagLog.log("BANCO", "Serviço de Acessibilidade desativado via Modo Banco (disableSelf)")
             lastScanStatus = "Serviço desativado pelo Modo Banco"
@@ -486,6 +498,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         lastClickerActiveState = activeNow
         ensureTouchWatcherState(activeNow)
         ensureClickerLoopIfNeeded()
+        KeepAliveAutomationService.sync(applicationContext)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -622,18 +635,21 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                         }
                     }
                 } else if (lastTargetInForegroundForClicker) {
-                    // Usuário saiu do app alvo (ex: saiu da 99) -> interrompe imediatamente ações automatizadas
+                    // Saiu temporariamente do app alvo (ou fechou a UI do Click Certo): mantém ativo em 2º plano em espera,
+                    // sem disparar gestos fora do app alvo, retomando automaticamente quando voltar.
                     lastTargetInForegroundForClicker = false
                     val appLabel = DriverSettings.appNameFromPackage(settings.clickerTargetPackage)
-                    ClickCertoDiagLog.log("CLICADOR", "Usuário saiu de $appLabel -> clicador fixo pausado")
-                    RideStorage.saveSettings(applicationContext, settings.copy(clickerEnabled = false))
-                    invalidateSettingsCache()
-                    syncClickerStateFromSettings()
-                    return
+                    ClickCertoDiagLog.logThrottled(
+                        key = "fixed_standby",
+                        tag = "CLICADOR",
+                        message = "$appLabel fora de foco -> clicador mantido ativo em 2º plano",
+                        minIntervalMs = 5000L
+                    )
                 }
             }
 
-            val delayMs = if (paused) 400L else (settings.intervalSec.coerceAtLeast(1)) * 1000L
+            val waitingTarget = settings.clickerEnabled && !isBarPlaying && !lastTargetInForegroundForClicker
+            val delayMs = if (paused || waitingTarget) 550L else (settings.intervalSec.coerceAtLeast(1)) * 1000L
             clickerLoopScheduled = true
             handler.postDelayed(this, delayMs)
         }
@@ -702,6 +718,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         isServiceRunning = true
         syncClickerStateFromSettings()
+        if ((cachedSettings.floatingBarKeepOpen || cachedSettings.floatingBarKeepPlaying) &&
+            !isSensitiveAppActive &&
+            Settings.canDrawOverlays(this)
+        ) {
+            floatingClicker?.show(autoStartIfSaved = cachedSettings.floatingBarKeepPlaying)
+        }
+        KeepAliveAutomationService.sync(applicationContext)
     }
 
     private fun processRootNode(
@@ -1763,20 +1786,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             ClickCertoDiagLog.log("99", "Usuário saiu da 99 -> leitura encerrada")
         }
 
-        // Se o clicador estava rodando/ativo no app alvo e o usuário saiu dele, interrompe imediatamente
+        // Mantém clicador e aceite ativos em 2º plano em espera quando o app alvo sai momentaneamente de tela
         if (isAnyClickerActive(settings)) {
             val targetVisibleNow = findWindowBounds(settings.clickerTargetPackage) != null
             if (!targetVisibleNow && lastTargetInForegroundForClicker) {
                 lastTargetInForegroundForClicker = false
-                if (floatingClicker?.isPlaying == true) {
-                    floatingClicker?.pauseOnly()
-                }
-                if (settings.clickerEnabled) {
-                    RideStorage.saveSettings(applicationContext, settings.copy(clickerEnabled = false))
-                    invalidateSettingsCache()
-                    syncClickerStateFromSettings()
-                }
-                ClickCertoDiagLog.log("CLICADOR", "Usuário saiu do app alvo -> ações automatizadas interrompidas")
+                ClickCertoDiagLog.logThrottled(
+                    key = "scan_standby",
+                    tag = "CLICADOR",
+                    message = "App alvo saiu de primeiro plano -> mantido ativo em 2º plano aguardando retorno",
+                    minIntervalMs = 5000L
+                )
             } else if (targetVisibleNow) {
                 lastTargetInForegroundForClicker = true
             }
@@ -1855,7 +1875,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         // Tudo abaixo roda em < 0.1ms na thread principal; leitura pesada vai para scanExecutor!
         if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            if (hasVisibleMonitoredInLastScan || isSensitiveAppActive || isAnyClickerActive() || floatingClicker?.isVisible == true) {
+            if (hasVisibleMonitoredInLastScan ||
+                isSensitiveAppActive ||
+                isAnyClickerActive() ||
+                floatingClicker?.isVisible == true ||
+                getSettingsFast().hasAnyBackgroundAutomation()
+            ) {
                 scheduleBackgroundScan(priorityPkg = null, force = true)
             }
             return
@@ -1995,6 +2020,23 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         dispatchServiceGesture(path, 380L)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val settings = getSettingsFast(forceRefresh = true)
+        if (settings.hasAnyBackgroundAutomation() ||
+            floatingClicker?.isVisible == true ||
+            floatingClicker?.isPlaying == true
+        ) {
+            KeepAliveAutomationService.sync(applicationContext)
+            ClickCertoDiagLog.logThrottled(
+                key = "svc_task_removed",
+                tag = "SERVIÇO",
+                message = "App principal fechado dos recentes -> clicador e aceite mantidos ativos em 2º plano",
+                minIntervalMs = 3000L
+            )
+        }
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
         ClickCertoDiagLog.log("SERVIÇO", "AccessibilityService desconectado (onUnbind)")
         isServiceRunning = false
@@ -2011,7 +2053,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
-        floatingClicker?.hide()
+        floatingClicker?.hide(preserveSavedState = true)
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
         }
@@ -2035,7 +2077,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
-        floatingClicker?.hide()
+        floatingClicker?.hide(preserveSavedState = true)
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
         }
@@ -2049,7 +2091,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         foregroundWatchActive = false
         rescanRequested.set(false)
         currentService = null
-        floatingClicker?.hide()
+        floatingClicker?.hide(preserveSavedState = true)
         floatingClicker = null
         removeTouchWatcherImmediate()
         super.onDestroy()

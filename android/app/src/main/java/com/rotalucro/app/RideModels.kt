@@ -114,8 +114,13 @@ data class DriverSettings(
     val autoAcceptEndMinute: Int = 0,
     val autoAcceptScheduleRegionOnly: Boolean = false,
     val preferredHexGridMode: String = "auto", // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
-    val preferredHexKeys: Set<String> = emptySet()
+    val preferredHexKeys: Set<String> = emptySet(),
+    val floatingBarKeepOpen: Boolean = false,
+    val floatingBarKeepPlaying: Boolean = false
 ) {
+    fun hasAnyBackgroundAutomation(): Boolean =
+        clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled
+
     companion object {
         const val VEHICLE_COMBUSTION = "combustion"
         const val VEHICLE_HYBRID = "hybrid"
@@ -662,7 +667,9 @@ object RideStorage {
                 preferredHexGridMode = json.optString("preferredHexGridMode", "auto").let {
                     if (it in setOf("auto", "a", "b", "z", "c", "d", "e")) it else "auto"
                 },
-                preferredHexKeys = sanitizeSpHexKeys(parseStringSet(json.optJSONArray("preferredHexKeys")))
+                preferredHexKeys = sanitizeSpHexKeys(parseStringSet(json.optJSONArray("preferredHexKeys"))),
+                floatingBarKeepOpen = json.optBoolean("floatingBarKeepOpen", false),
+                floatingBarKeepPlaying = json.optBoolean("floatingBarKeepPlaying", false)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -765,6 +772,8 @@ object RideStorage {
             put("autoAcceptEndMinute", settings.autoAcceptEndMinute.coerceIn(0, 59))
             put("autoAcceptScheduleRegionOnly", settings.autoAcceptScheduleRegionOnly)
             put("preferredHexGridMode", if (settings.preferredHexGridMode in setOf("auto", "a", "b", "z", "c", "d", "e")) settings.preferredHexGridMode else "auto")
+            put("floatingBarKeepOpen", settings.floatingBarKeepOpen)
+            put("floatingBarKeepPlaying", settings.floatingBarKeepPlaying)
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
                 hexArr.put(k)

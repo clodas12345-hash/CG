@@ -15,6 +15,8 @@
     <!-- Segundo Plano e Otimização de Bateria -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- Localização (para rotas e mapa) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -66,6 +68,17 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <service
+            android:name=".KeepAliveAutomationService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Mantém o clicador automático e o aceite automático ativos em segundo plano quando o aplicativo principal é fechado." />
         </service>
     </application>
 

@@ -95,6 +95,8 @@ class FloatingClickerController(
     @Volatile
     var isSuspendedForSensitiveApp: Boolean = false
         private set
+    @Volatile
+    private var wasPlayingBeforeSensitiveSuspend: Boolean = false
 
     private val sequenceRunnable = object : Runnable {
         override fun run() {
@@ -104,14 +106,14 @@ class FloatingClickerController(
             val allowedPair = isExecutionAllowed?.invoke()
             if (allowedPair != null && !allowedPair.first) {
                 val reason = allowedPair.second ?: "App alvo não está em primeiro plano"
-                if (wasTargetActiveInSession || reason.contains("banc", ignoreCase = true)) {
-                    ClickCertoDiagLog.log("CLICADOR", "Auto-pausado: $reason")
-                    stopPlayingImmediate()
+                if (reason.contains("banc", ignoreCase = true) || reason.contains("sens", ignoreCase = true)) {
+                    ClickCertoDiagLog.log("CLICADOR", "Suspenso por proteção bancária: $reason")
+                    suspendForSensitiveApp()
                     onAutoPausedByAppExit?.invoke(reason)
                     return
                 }
-                ClickCertoDiagLog.logThrottled("fc_wait", "CLICADOR", "Aguardando app alvo em primeiro plano: $reason", 4000L)
-                handler.postDelayed(this, 450L)
+                ClickCertoDiagLog.logThrottled("fc_wait", "CLICADOR", "Em espera ativa (2º plano): $reason", 5000L)
+                handler.postDelayed(this, 550L)
                 return
             }
 
@@ -195,7 +197,7 @@ class FloatingClickerController(
         }
     }
 
-    fun show() {
+    fun show(autoStartIfSaved: Boolean = false) {
         if (!Settings.canDrawOverlays(context)) {
             Toast.makeText(context, "Libere a permissão Sobrepor Tela primeiro", Toast.LENGTH_LONG).show()
             return
@@ -206,7 +208,11 @@ class FloatingClickerController(
             if (isVisible) {
                 barView?.visibility = View.VISIBLE
                 rebuildTargets()
+                persistBarState(open = true, playing = isPlaying)
                 ClickCertoDiagLog.log("JANELA", "Barra flutuante reexibida (${steps.size} passo(s))")
+                if (autoStartIfSaved && !isPlaying) {
+                    startPlayingInternal()
+                }
                 return@post
             }
             createBandLayer()
@@ -214,13 +220,17 @@ class FloatingClickerController(
             createFloatingBar()
             isVisible = true
             updateBarVisualState()
+            persistBarState(open = true, playing = isPlaying)
             ClickCertoDiagLog.log("JANELA", "Barra flutuante identificada/criada (${steps.size} passo(s))")
+            if (autoStartIfSaved && !isPlaying) {
+                startPlayingInternal()
+            }
         }
     }
 
-    fun hide() {
+    fun hide(preserveSavedState: Boolean = false) {
         handler.post {
-            stopPlayingImmediate()
+            stopPlayingImmediate(persistStop = !preserveSavedState)
             stopRecordingOverlay()
             clearHandleWindows()
             bandLayerView?.let {
@@ -235,13 +245,20 @@ class FloatingClickerController(
             collapsibleButtons.clear()
             isVisible = false
             isPlaying = false
+            if (!preserveSavedState) {
+                wasPlayingBeforeSensitiveSuspend = false
+                persistBarState(open = false, playing = false)
+            }
         }
     }
 
     fun suspendForSensitiveApp() {
         handler.post {
             val wasPlaying = isPlaying
-            stopPlayingImmediate()
+            if (wasPlaying) {
+                wasPlayingBeforeSensitiveSuspend = true
+            }
+            stopPlayingImmediate(persistStop = false)
             stopRecordingOverlay()
             if (isVisible || wasPlaying) {
                 isSuspendedForSensitiveApp = true
@@ -263,69 +280,98 @@ class FloatingClickerController(
                 rebuildTargets()
                 updateBarVisualState()
                 ClickCertoDiagLog.log("JANELA", "Barra flutuante restaurada fora do app bancário")
+                if (wasPlayingBeforeSensitiveSuspend && !isPlaying) {
+                    wasPlayingBeforeSensitiveSuspend = false
+                    startPlayingInternal()
+                }
             }
         }
     }
 
     fun pauseOnly() {
         handler.post {
-            stopPlayingImmediate()
+            wasPlayingBeforeSensitiveSuspend = false
+            stopPlayingImmediate(persistStop = true)
         }
     }
 
     fun togglePlay() {
         handler.post {
             if (isPlaying) {
+                wasPlayingBeforeSensitiveSuspend = false
                 ClickCertoDiagLog.log("CLICADOR", "Barra flutuante pausada pelo motorista")
-                stopPlayingImmediate()
+                stopPlayingImmediate(persistStop = true)
                 return@post
             }
-            isSuspendedForSensitiveApp = false
-            if (!isVisible) {
-                if (!Settings.canDrawOverlays(context)) {
-                    Toast.makeText(context, "Libere a permissão Sobrepor Tela primeiro", Toast.LENGTH_LONG).show()
-                    return@post
-                }
-                loadStepsFromStorage()
-                createBandLayer()
-                rebuildHandleWindows()
-                createFloatingBar()
-                isVisible = true
-            } else {
-                barView?.visibility = View.VISIBLE
-                rebuildTargets()
-            }
-            if (steps.isEmpty()) {
-                Toast.makeText(context, "Adicione ao menos 1 clique (+) ou arraste (⤢)", Toast.LENGTH_SHORT).show()
-                return@post
-            }
-            stopRecordingOverlay()
-            currentStepIndex = 0
-            completedCycles = 0
-            wasTargetActiveInSession = false
-            isPlaying = true
-            ClickCertoDiagLog.log("CLICADOR", "Barra flutuante iniciada (${steps.size} passo(s))")
-            onPlayingStateChanged?.invoke(true)
-            updateHandlesTouchability()
-            updateBarVisualState()
-            handler.post(sequenceRunnable)
+            startPlayingInternal()
         }
     }
 
-    private fun stopPlaying() {
-        handler.post { stopPlayingImmediate() }
+    private fun startPlayingInternal() {
+        isSuspendedForSensitiveApp = false
+        wasPlayingBeforeSensitiveSuspend = false
+        if (!isVisible) {
+            if (!Settings.canDrawOverlays(context)) {
+                Toast.makeText(context, "Libere a permissão Sobrepor Tela primeiro", Toast.LENGTH_LONG).show()
+                return
+            }
+            loadStepsFromStorage()
+            createBandLayer()
+            rebuildHandleWindows()
+            createFloatingBar()
+            isVisible = true
+        } else {
+            barView?.visibility = View.VISIBLE
+            rebuildTargets()
+        }
+        if (steps.isEmpty()) {
+            Toast.makeText(context, "Adicione ao menos 1 clique (+) ou arraste (⤢)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        stopRecordingOverlay()
+        currentStepIndex = 0
+        completedCycles = 0
+        wasTargetActiveInSession = false
+        isPlaying = true
+        persistBarState(open = true, playing = true)
+        ClickCertoDiagLog.log("CLICADOR", "Barra flutuante iniciada (${steps.size} passo(s))")
+        onPlayingStateChanged?.invoke(true)
+        updateHandlesTouchability()
+        updateBarVisualState()
+        handler.post(sequenceRunnable)
     }
 
-    private fun stopPlayingImmediate() {
+    private fun stopPlaying() {
+        handler.post {
+            wasPlayingBeforeSensitiveSuspend = false
+            stopPlayingImmediate(persistStop = true)
+        }
+    }
+
+    private fun stopPlayingImmediate(persistStop: Boolean = false) {
         val wasPlaying = isPlaying
         isPlaying = false
         wasTargetActiveInSession = false
         handler.removeCallbacks(sequenceRunnable)
+        if (persistStop) {
+            persistBarState(open = isVisible, playing = false)
+        }
         if (wasPlaying) {
             onPlayingStateChanged?.invoke(false)
         }
         updateHandlesTouchability()
         updateBarVisualState()
+    }
+
+    private fun persistBarState(open: Boolean, playing: Boolean) {
+        val cur = RideStorage.loadSettings(context)
+        if (cur.floatingBarKeepOpen != open || cur.floatingBarKeepPlaying != playing) {
+            RideStorage.saveSettings(
+                context,
+                cur.copy(floatingBarKeepOpen = open, floatingBarKeepPlaying = playing)
+            )
+        }
+        KeepAliveAutomationService.sync(context)
     }
 
     fun reloadSteps() {

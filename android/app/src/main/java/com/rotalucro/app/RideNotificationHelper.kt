@@ -21,6 +21,7 @@ object RideNotificationHelper {
     private const val CHANNEL_ID_HEADS_UP = "rotalucro_ride_alerts_high"
     private const val CHANNEL_ID_SERVICE = "rotalucro_background_service"
     private const val BRAND_COLOR_BLUE = "#0284C7"
+    const val KEEP_ALIVE_NOTIFICATION_ID = 9902
 
     @Volatile
     private var cachedLogoBitmap: Bitmap? = null
@@ -76,6 +77,32 @@ object RideNotificationHelper {
 
         manager.createNotificationChannel(rideChannel)
         manager.createNotificationChannel(bgChannel)
+    }
+
+    fun buildKeepAliveNotification(
+        context: Context,
+        title: String,
+        content: String
+    ): Notification {
+        ensureChannels(context)
+        val pendingIntent = createOpenAppPendingIntent(context)
+        val largeLogo = getLargeLogoBitmap(context)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID_SERVICE)
+            .setSmallIcon(R.drawable.ic_notification_click_certo)
+            .setColor(Color.parseColor(BRAND_COLOR_BLUE))
+            .setContentTitle(title)
+            .setContentText(content)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(pendingIntent)
+        if (largeLogo != null) {
+            builder.setLargeIcon(largeLogo)
+        }
+        return builder.build()
     }
 
     fun showFloatingRideNotification(
