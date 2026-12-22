@@ -1628,7 +1628,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
             // Se o pop-up veio do OCR fallback, mantém aberto enquanto o app 99 continuar visível
             // (fecha ao tocar, aceitar/recusar, sair da 99, abrir banco ou no teto de 18s)
-            if (isOverlayOpen && appKey in ocrActiveOfferApps && appKey in visiblePackages) {
+            if (isOverlayOpen && ocrActiveOfferApps.containsKey(appKey) && appKey in visiblePackages) {
                 continue
             }
 
