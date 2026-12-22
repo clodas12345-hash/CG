@@ -300,14 +300,20 @@ class MainActivity : AppCompatActivity() {
         binding.btnTargetUber.setOnClickListener {
             selectedClickerTargetPkg = DriverSettings.PACKAGE_UBER
             updateClickerTargetButtons()
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            TabletSplitAccessibilityService.syncClickerState()
         }
         binding.btnTarget99.setOnClickListener {
             selectedClickerTargetPkg = DriverSettings.PACKAGE_99
             updateClickerTargetButtons()
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            TabletSplitAccessibilityService.syncClickerState()
         }
         binding.btnTargetInDrive.setOnClickListener {
             selectedClickerTargetPkg = DriverSettings.PACKAGE_INDRIVE
             updateClickerTargetButtons()
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            TabletSplitAccessibilityService.syncClickerState()
         }
 
         // Modo de gesto do clicador

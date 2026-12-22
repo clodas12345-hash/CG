@@ -180,12 +180,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var cachedLocationMs: Long = 0L
 
     private val acceptClickRegex = Regex(
-        "\\b(?:aceitar|aceita|aceito|tenho\\s+interesse|tem\\s+interesse|estou\\s+interessad[oa]|confirmar|confirma|corresponder|combinar|selecionar|pegar\\s+(?:corrida|viagem)|quero\\s+(?:ir|essa|corrida|viagem)|solicitar\\s+(?:corrida|viagem)|accept|confirm|interested)\\b|^pegar$",
+        "\\b(?:aceitar|aceita|aceito|escolher|tenho\\s+interesse|tem\\s+interesse|estou\\s+interessad[oa]|confirmar|confirma|corresponder|combinar|selecionar|pegar\\s+(?:corrida|viagem)|quero\\s+(?:ir|essa|corrida|viagem)|solicitar\\s+(?:corrida|viagem)|accept|confirm|interested)\\b|^pegar$",
         RegexOption.IGNORE_CASE
     )
 
     private val acceptPrimaryRegex = Regex(
-        "\\b(?:aceitar|tenho\\s+interesse|confirmar|corresponder|pegar\\s+(?:corrida|viagem)|accept|confirm)\\b",
+        "\\b(?:aceitar|escolher|tenho\\s+interesse|confirmar|corresponder|pegar\\s+(?:corrida|viagem)|accept|confirm)\\b|^pegar$",
         RegexOption.IGNORE_CASE
     )
 
@@ -274,6 +274,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         "com.taxis99",
         "com.didi.global.driver",
         "com.didi.brazil.driver",
+        "com.didi.driver",
+        "com.didichuxing.driver",
+        "com.nine9.driver",
         "com.xiaojukeji.didi.global.driver",
         "com.xiaojukeji.didi.brazil.driver",
         DriverSettings.PACKAGE_INDRIVE
@@ -526,6 +529,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             "com.taxis99",
             "com.didi.global.driver",
             "com.didi.brazil.driver",
+            "com.didi.driver",
+            "com.didichuxing.driver",
+            "com.nine9.driver",
             "com.xiaojukeji.didi.global.driver",
             "com.xiaojukeji.didi.brazil.driver",
             DriverSettings.PACKAGE_INDRIVE
@@ -1486,14 +1492,35 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun findWindowBounds(packageName: String): Rect? {
-        val match99 = DriverSettings.is99Package(packageName)
         val windowList = try { windows } catch (_: Exception) { emptyList() }
+        var bestRect: Rect? = null
+        var bestArea = 0L
         for (window in windowList) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
-            val pkg = root.packageName?.toString() ?: continue
-            if (pkg == packageName || (match99 && DriverSettings.is99Package(pkg))) {
-                return Rect().also { window.getBoundsInScreen(it) }
+            val pkg = try { root.packageName?.toString() } catch (_: Exception) { null } ?: continue
+            if (isSameMonitoredApp(pkg, packageName)) {
+                val r = Rect()
+                try {
+                    window.getBoundsInScreen(r)
+                } catch (_: Exception) {
+                }
+                val area = if (r.width() > 0 && r.height() > 0) r.width().toLong() * r.height().toLong() else 0L
+                if (area > bestArea) {
+                    bestArea = area
+                    bestRect = r
+                }
             }
+        }
+        if (bestRect != null) return bestRect
+        val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
+        val activePkg = try { activeRoot?.packageName?.toString() } catch (_: Exception) { null }
+        if (activeRoot != null && isSameMonitoredApp(activePkg, packageName)) {
+            val r = Rect()
+            try {
+                activeRoot.getBoundsInScreen(r)
+            } catch (_: Exception) {
+            }
+            if (r.width() > 0 && r.height() > 0) return r
         }
         return null
     }

@@ -111,12 +111,19 @@ data class DriverSettings(
 
         fun is99Package(pkg: String): Boolean {
             val p = pkg.lowercase(Locale.ROOT)
+            if (p.isBlank() || p.contains("rotalucro") || p.startsWith("com.android.") || p == "android") {
+                return false
+            }
             return p in PACKAGES_99 ||
                 p.contains("taxis99") ||
                 p.contains("app99") ||
                 p.contains("didiglobal") ||
+                p.contains("didichuxing") ||
                 p.contains("xiaojukeji") ||
-                (p.contains("didi") && p.contains("driver"))
+                p.contains("nine9") ||
+                p.contains("ninenine") ||
+                (p.contains("didi") && p.contains("driver")) ||
+                Regex("(?:^|\\.)99(?:$|\\.|driver|motorista|taxi)").containsMatchIn(p)
         }
 
         fun appNameFromPackage(pkg: String): String = when {
