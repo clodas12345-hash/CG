@@ -1446,7 +1446,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val winType = try { window?.type ?: -1 } catch (_: Exception) { -1 }
         if (fallbackPkg != null &&
             isMonitoredPackage(fallbackPkg) &&
-            (winType == AccessibilityWindowInfo.TYPE_APPLICATION_OVERLAY || winType == AccessibilityWindowInfo.TYPE_SYSTEM)
+            winType == AccessibilityWindowInfo.TYPE_SYSTEM
         ) {
             return fallbackPkg
         }
@@ -1481,8 +1481,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val area = if (bounds.width() > 0 && bounds.height() > 0) {
                 bounds.width().toLong() * bounds.height().toLong()
             } else fullScreenArea
-            val isFloatingOverlay = winType == AccessibilityWindowInfo.TYPE_APPLICATION_OVERLAY ||
-                winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
+            val isFloatingOverlay = winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
                 (fullScreenArea > 0L && area in 1L until (fullScreenArea * 82L / 100L))
             val isMonitored = isMonitoredPackage(pkg)
             val tier = when {
