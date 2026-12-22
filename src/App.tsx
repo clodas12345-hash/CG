@@ -54,6 +54,7 @@ const DEFAULT_AUTOMATION: AutomationConfig = {
   mode: 'alternate',
   intervalSec: 3,
   pauseOnRideSec: 10,
+  pauseOnTouchSec: 10,
   tapXPercent: 50,
   tapYPercent: 58,
   autoSimulateRides: true,
@@ -131,6 +132,7 @@ export default function App() {
   });
 
   const [pauseRemainingMs, setPauseRemainingMs] = useState(0);
+  const [touchPauseRemainingMs, setTouchPauseRemainingMs] = useState(0);
   const [nextActionInMs, setNextActionInMs] = useState(
     DEFAULT_AUTOMATION.intervalSec * 1000
   );
@@ -362,9 +364,24 @@ export default function App() {
     setNextActionInMs(automation.intervalSec * 1000);
   }, [automation.intervalSec]);
 
-  // Core 100ms Automation & 10s Ride Pause Loop (Phone or Tablet 3-Split)
+  useEffect(() => {
+    setTouchPauseRemainingMs(0);
+  }, [automation.enabled]);
+
+  const handleSimulatorScreenTouch = useCallback(() => {
+    if (!automation.enabled) return;
+    const sec = Math.max(0, Math.min(120, automation.pauseOnTouchSec ?? 10));
+    if (sec <= 0) return;
+    setTouchPauseRemainingMs(sec * 1000);
+  }, [automation.enabled, automation.pauseOnTouchSec]);
+
+  // Core 100ms Automation & 10s Ride/Touch Pause Loop (Phone or Tablet 3-Split)
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (touchPauseRemainingMs > 0) {
+        setTouchPauseRemainingMs((prev) => Math.max(0, prev - 100));
+      }
+
       if (pauseRemainingMs > 0) {
         setPauseRemainingMs((prev) => {
           const next = Math.max(0, prev - 100);
@@ -385,6 +402,10 @@ export default function App() {
           }
           return next;
         });
+        return;
+      }
+
+      if (touchPauseRemainingMs > 0) {
         return;
       }
 
@@ -446,6 +467,7 @@ export default function App() {
     deviceLayout,
     dispatchGesture,
     pauseRemainingMs,
+    touchPauseRemainingMs,
     selectedApp,
     splitCalcs,
     splitOffers,
@@ -773,7 +795,10 @@ export default function App() {
           <div className="space-y-6">
             {deviceLayout === 'tablet_3' ? (
               <div className="space-y-6">
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+                <div
+                  onPointerDownCapture={handleSimulatorScreenTouch}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
+                >
                   <TabletSplitSimulator
                     splitOffers={splitOffers}
                     splitCalcs={splitCalcs}
@@ -800,7 +825,7 @@ export default function App() {
                     onToggleAutomation={() =>
                       setAutomation((prev) => ({ ...prev, enabled: !prev.enabled }))
                     }
-                    pauseRemainingMs={pauseRemainingMs}
+                    pauseRemainingMs={Math.max(pauseRemainingMs, touchPauseRemainingMs)}
                     nextActionInMs={nextActionInMs}
                     actionCount={actionCount}
                     lastGesture={lastGesture}
@@ -825,7 +850,10 @@ export default function App() {
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+                <div
+                  onPointerDownCapture={handleSimulatorScreenTouch}
+                  className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
+                >
                   <DriverPhoneSimulator
                     selectedApp={selectedApp}
                     onSelectApp={setSelectedApp}
@@ -842,7 +870,7 @@ export default function App() {
                     onToggleAutomation={() =>
                       setAutomation((prev) => ({ ...prev, enabled: !prev.enabled }))
                     }
-                    pauseRemainingMs={pauseRemainingMs}
+                    pauseRemainingMs={Math.max(pauseRemainingMs, touchPauseRemainingMs)}
                     nextActionInMs={nextActionInMs}
                     actionCount={actionCount}
                     lastGesture={lastGesture}

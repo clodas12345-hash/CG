@@ -344,6 +344,41 @@ export function AutomationSettingsPanel({
           </div>
         </div>
 
+        {/* Touch-to-Pause Input Box */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <label
+              htmlFor="pause-on-touch-input"
+              className="block text-xs font-semibold text-slate-900 dark:text-white"
+            >
+              Pausa ao tocar na tela (segundos)
+            </label>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Quando o clicador estiver ativado e você tocar em qualquer parte da tela, ele pausa por esse tempo.
+            </p>
+          </div>
+          <input
+            id="pause-on-touch-input"
+            type="number"
+            min={0}
+            max={120}
+            step={1}
+            value={automation.pauseOnTouchSec ?? 10}
+            onChange={(e) => {
+              const raw = e.target.value;
+              const parsed = raw === '' ? 0 : Number(raw);
+              const clamped = Number.isFinite(parsed)
+                ? Math.max(0, Math.min(120, Math.round(parsed)))
+                : 10;
+              onChangeAutomation({
+                ...automation,
+                pauseOnTouchSec: clamped,
+              });
+            }}
+            className="w-20 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-center text-sm font-mono tabular-nums font-bold text-amber-600 dark:text-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+          />
+        </div>
+
         {/* Auto-simulate toggle & manual gesture test */}
         <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <label className="inline-flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">

@@ -4,10 +4,12 @@ import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.location.Geocoder
 import android.location.Location
@@ -15,6 +17,11 @@ import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
@@ -92,6 +99,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         fun reloadClickerSteps() {
             currentService?.floatingClicker?.reloadSteps()
+            currentService?.syncClickerStateFromSettings()
+        }
+
+        fun syncClickerState() {
+            currentService?.syncClickerStateFromSettings()
         }
     }
 
@@ -125,6 +137,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var pausedUntilMs: Long = 0L
+    @Volatile
+    private var touchPausedUntilMs: Long = 0L
+    @Volatile
+    private var syntheticDownIgnoreUntilMs: Long = 0L
+    @Volatile
+    private var syntheticUpIgnoreUntilMs: Long = 0L
+    @Volatile
+    private var lastClickerActiveState: Boolean = false
+    private var touchWatcherView: View? = null
+    private var touchWatcherWm: WindowManager? = null
     private val lastOfferSignatures = ConcurrentHashMap<String, String>()
     private val lastOfferTimestamps = ConcurrentHashMap<String, Long>()
     private val recentOfferShownMs = ConcurrentHashMap<String, Long>()
@@ -252,6 +274,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         "com.taxis99",
         "com.didi.global.driver",
         "com.didi.brazil.driver",
+        "com.xiaojukeji.didi.global.driver",
+        "com.xiaojukeji.didi.brazil.driver",
         DriverSettings.PACKAGE_INDRIVE
     )
 
@@ -313,13 +337,141 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         return cachedSettings
     }
 
+    private fun isClickerPausedNow(): Boolean {
+        val now = System.currentTimeMillis()
+        return now < pausedUntilMs || now < touchPausedUntilMs
+    }
+
+    private fun isAnyClickerActive(settings: DriverSettings = getSettingsFast()): Boolean {
+        return settings.clickerEnabled || floatingClicker?.isPlaying == true
+    }
+
+    private fun registerManualScreenTouch() {
+        val settings = getSettingsFast()
+        if (!isAnyClickerActive(settings)) return
+        val pauseSec = settings.clickerPauseOnTouchSec.coerceIn(0, 120)
+        if (pauseSec <= 0) return
+        touchPausedUntilMs = System.currentTimeMillis() + (pauseSec * 1000L)
+    }
+
+    private fun syncClickerStateFromSettings() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { syncClickerStateFromSettings() }
+            return
+        }
+        val settings = getSettingsFast(forceRefresh = true)
+        val activeNow = isAnyClickerActive(settings)
+        if (activeNow && !lastClickerActiveState) {
+            // Ao ativar o clicador agora, começa sem herdar uma pausa de toque anterior
+            touchPausedUntilMs = 0L
+        }
+        lastClickerActiveState = activeNow
+        ensureTouchWatcherState(activeNow)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun ensureTouchWatcherState(shouldWatch: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { ensureTouchWatcherState(shouldWatch) }
+            return
+        }
+        if (!shouldWatch || !isServiceRunning) {
+            removeTouchWatcherImmediate()
+            return
+        }
+        if (touchWatcherView != null) return
+
+        val view = View(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setOnTouchListener { _, event ->
+                val action = event.actionMasked
+                if (action == MotionEvent.ACTION_OUTSIDE || action == MotionEvent.ACTION_DOWN) {
+                    val nowMono = SystemClock.elapsedRealtime()
+                    if (nowMono > syntheticDownIgnoreUntilMs) {
+                        registerManualScreenTouch()
+                    }
+                }
+                false
+            }
+        }
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        val winTypes = buildList {
+            add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+            if (Settings.canDrawOverlays(this@TabletSplitAccessibilityService)) {
+                add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            }
+        }
+        for (winType in winTypes) {
+            val params = WindowManager.LayoutParams(
+                1,
+                1,
+                winType,
+                flags,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = 0
+                y = 0
+            }
+            try {
+                wm.addView(view, params)
+                touchWatcherView = view
+                touchWatcherWm = wm
+                return
+            } catch (_: Throwable) {
+                try {
+                    wm.removeViewImmediate(view)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun removeTouchWatcherImmediate() {
+        val view = touchWatcherView ?: return
+        val wm = touchWatcherWm
+        touchWatcherView = null
+        touchWatcherWm = null
+        if (wm != null) {
+            try {
+                wm.removeViewImmediate(view)
+            } catch (_: Throwable) {
+                try {
+                    wm.removeView(view)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun dispatchServiceGesture(path: Path, durationMs: Long): Boolean {
+        val safeDuration = durationMs.coerceIn(20L, 10_000L)
+        val nowMono = SystemClock.elapsedRealtime()
+        syntheticDownIgnoreUntilMs = nowMono + 320L
+        syntheticUpIgnoreUntilMs = nowMono + safeDuration + 450L
+        return try {
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, safeDuration))
+                .build()
+            dispatchGesture(gesture, null, null)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private val clickerRunnable = object : Runnable {
         override fun run() {
             val settings = getSettingsFast()
-            val now = System.currentTimeMillis()
-
             val isBarPlaying = floatingClicker?.isPlaying == true
-            if (settings.clickerEnabled && !isBarPlaying && now >= pausedUntilMs) {
+            val anyActive = settings.clickerEnabled || isBarPlaying
+            ensureTouchWatcherState(anyActive)
+
+            val paused = isClickerPausedNow()
+            if (settings.clickerEnabled && !isBarPlaying && !paused) {
                 val targetBounds = findWindowBounds(settings.clickerTargetPackage)
                 if (targetBounds != null) {
                     when (settings.clickerMode) {
@@ -337,7 +489,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 }
             }
 
-            val delayMs = (settings.intervalSec.coerceAtLeast(1)) * 1000L
+            val delayMs = if (paused) 400L else (settings.intervalSec.coerceAtLeast(1)) * 1000L
             handler.postDelayed(this, delayMs)
         }
     }
@@ -349,15 +501,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         floatingClicker = FloatingClickerController(
             context = this,
             onDispatchGesture = { path, durationMs ->
-                try {
-                    val gesture = GestureDescription.Builder()
-                        .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(20L)))
-                        .build()
-                    dispatchGesture(gesture, null, null)
-                } catch (_: Exception) {
-                }
+                dispatchServiceGesture(path, durationMs)
             },
-            isPausedByRide = { System.currentTimeMillis() < pausedUntilMs }
+            isPausedByRide = { isClickerPausedNow() },
+            onPlayingStateChanged = { playing ->
+                if (playing) {
+                    touchPausedUntilMs = 0L
+                }
+                val activeNow = isAnyClickerActive()
+                lastClickerActiveState = activeNow
+                ensureTouchWatcherState(activeNow)
+            }
         )
         currentService = this
         cachedSettings = RideStorage.loadSettings(this)
@@ -372,6 +526,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             "com.taxis99",
             "com.didi.global.driver",
             "com.didi.brazil.driver",
+            "com.xiaojukeji.didi.global.driver",
+            "com.xiaojukeji.didi.brazil.driver",
             DriverSettings.PACKAGE_INDRIVE
         )
         try {
@@ -393,6 +549,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             lastScanStatus = "Erro ao configurar leitor: ${e.javaClass.simpleName}"
         }
         isServiceRunning = true
+        syncClickerStateFromSettings()
         handler.postDelayed(clickerRunnable, 2000L)
     }
 
@@ -402,7 +559,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         bounds: Rect,
         settings: DriverSettings,
         scannedNodeHashes: MutableSet<Int>,
-        foundOfferPackages: MutableSet<String>
+        foundOfferPackages: MutableSet<String>,
+        refreshKey: String = appSlotKey(pkg),
+        forceRefreshNode: Boolean = false
     ): Boolean {
         if (!isPackageEnabledForReading(pkg, settings)) return false
         val appKey = appSlotKey(pkg)
@@ -417,12 +576,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
             offer = if (cardLines.isNotEmpty()) RideParser.parseRideOffer(pkg, cardLines) else null
             if (offer == null) {
-                // Só força root.refresh() quando já há sinal de cartão incompleto ou a cada 2s por app
+                // Só força root.refresh() quando forceRefreshNode == true, ou respeitando intervalo curto por janela
                 val nowRefresh = SystemClock.elapsedRealtime()
-                val lastRefresh = lastRefreshByPackageMs[appKey] ?: 0L
-                val minRefreshInterval = if (cardLines.isNotEmpty()) 450L else 2_000L
-                if ((nowRefresh - lastRefresh) >= minRefreshInterval) {
-                    lastRefreshByPackageMs[appKey] = nowRefresh
+                val lastRefresh = lastRefreshByPackageMs[refreshKey] ?: 0L
+                val minRefreshInterval = if (cardLines.isNotEmpty()) 350L else 550L
+                if (forceRefreshNode || (nowRefresh - lastRefresh) >= minRefreshInterval) {
+                    lastRefreshByPackageMs[refreshKey] = nowRefresh
                     val refreshed = try { root.refresh() } catch (_: Exception) { false }
                     if (refreshed) {
                         cardLines = RideParser.extractOfferCardLines(root, pkg, bounds)
@@ -442,7 +601,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             if ((nowMono - lastDiag) >= 2_500L) {
                 lastDiagByAppMs[appName] = nowMono
                 val sample = ArrayList<String>(48)
-                try { RideParser.collectNodes(root, sample, windowBounds = bounds, maxNodes = 48) } catch (_: Throwable) {}
+                try { RideParser.collectNodes(root, sample, windowBounds = bounds, maxNodes = 48, reverseTopLevel = true) } catch (_: Throwable) {}
                 perAppDiagStatus[appName] = "$appName: aguardando (${sample.size} txt)"
                 updateCombinedDiagStatus()
             }
@@ -893,14 +1052,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 val path = Path().apply {
                     moveTo(rect.exactCenterX(), rect.exactCenterY())
                 }
-                val gesture = GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
-                    .build()
-                clicked = try {
-                    dispatchGesture(gesture, null, null)
-                } catch (_: Exception) {
-                    false
-                }
+                clicked = dispatchServiceGesture(path, 60L)
             }
         }
 
@@ -1187,19 +1339,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val visiblePackages = mutableSetOf<String>()
         var anyMonitoredVisible = false
 
-        // Varre TODAS as janelas da tela dividida do tablet de forma independente (99, Uber, InDrive),
-        // dando prioridade à janela que disparou o evento para o pop-up subir no primeiro segundo.
+        // Varre TODAS as janelas da tela dividida do tablet de forma independente (99, Uber, InDrive).
+        // getWindows() já vem ordenado da camada mais alta (popup/diálogo) para a mais baixa (mapa/fundo).
         val windowList = try { windows } catch (_: Exception) { emptyList() }
         val orderedWindows = if (priorityPkg != null && windowList.size > 1) {
-            windowList.asReversed().sortedBy { w ->
+            windowList.sortedBy { w ->
                 val p = try { w.root?.packageName?.toString() } catch (_: Exception) { null }
                 if (isSameMonitoredApp(p, priorityPkg)) 0 else 1
             }
         } else {
-            windowList.asReversed()
+            windowList
         }
 
-        for (window in orderedWindows) {
+        for ((wIdx, window) in orderedWindows.withIndex()) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
             val pkg = try { root.packageName?.toString() } catch (_: Exception) { null } ?: continue
             if (isMonitoredPackage(pkg)) {
@@ -1214,7 +1366,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 window.getBoundsInScreen(bounds)
             } catch (_: Exception) {
             }
-            processRootNode(pkg, root, bounds, settings, scannedNodeHashes, foundOfferPackages)
+            val winId = try { window.id } catch (_: Exception) { wIdx }
+            val forceWinRefresh = force && (priorityPkg == null || isSameMonitoredApp(pkg, priorityPkg))
+            processRootNode(
+                pkg = pkg,
+                root = root,
+                bounds = bounds,
+                settings = settings,
+                scannedNodeHashes = scannedNodeHashes,
+                foundOfferPackages = foundOfferPackages,
+                refreshKey = "$appKey#$winId",
+                forceRefreshNode = forceWinRefresh
+            )
         }
 
         // Garante leitura também via rootInActiveWindow caso alguma janela não esteja em windows
@@ -1235,7 +1398,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     activeRoot.getBoundsInScreen(bounds)
                 } catch (_: Exception) {
                 }
-                processRootNode(activePkg, activeRoot, bounds, settings, scannedNodeHashes, foundOfferPackages)
+                processRootNode(
+                    pkg = activePkg,
+                    root = activeRoot,
+                    bounds = bounds,
+                    settings = settings,
+                    scannedNodeHashes = scannedNodeHashes,
+                    foundOfferPackages = foundOfferPackages,
+                    refreshKey = "$activeKey#active",
+                    forceRefreshNode = force
+                )
             }
         }
 
@@ -1278,8 +1450,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         ensureForegroundWatchdog()
 
-        // Detecta imediatamente quando o motorista clica em "Aceitar" ou "Recusar"
+        // Detecta imediatamente quando o motorista clica em "Aceitar" ou "Recusar" (e pausa o clicador se toque manual)
         if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            if (SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
+                registerManualScreenTouch()
+            }
             handleViewClicked(eventPkg, event)
             return
         }
@@ -1327,10 +1502,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val clickX = bounds.left + bounds.width() * xRatio.coerceIn(0.1f, 0.9f)
         val clickY = bounds.top + bounds.height() * yRatio.coerceIn(0.15f, 0.88f)
         val path = Path().apply { moveTo(clickX, clickY) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
-            .build()
-        dispatchGesture(gesture, null, null)
+        dispatchServiceGesture(path, 60L)
     }
 
     private fun dispatchSwipeDownInBounds(bounds: Rect) {
@@ -1341,10 +1513,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             moveTo(centerX, startY)
             lineTo(centerX, endY)
         }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 380L))
-            .build()
-        dispatchGesture(gesture, null, null)
+        dispatchServiceGesture(path, 380L)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -1352,6 +1521,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         foregroundWatchActive = false
         rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)
+        removeTouchWatcherImmediate()
         synchronized(dismissLock) {
             dismissRunnables.clear()
         }
@@ -1371,6 +1541,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         foregroundWatchActive = false
         rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)
+        removeTouchWatcherImmediate()
         synchronized(dismissLock) {
             dismissRunnables.clear()
         }
@@ -1393,6 +1564,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         currentService = null
         floatingClicker?.hide()
         floatingClicker = null
+        removeTouchWatcherImmediate()
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
         synchronized(dismissLock) {

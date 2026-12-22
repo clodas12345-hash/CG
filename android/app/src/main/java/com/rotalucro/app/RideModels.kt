@@ -70,6 +70,7 @@ data class DriverSettings(
     val clickerMode: ClickerMode = ClickerMode.ALTERNATE,
     val intervalSec: Int = 3,
     val pauseOnRideSec: Int = 10,
+    val clickerPauseOnTouchSec: Int = 10,
     val tapXRatio: Float = 0.50f,
     val tapYRatio: Float = 0.58f,
     val popupPosition: PopupPosition = PopupPosition.LEFT,
@@ -114,6 +115,7 @@ data class DriverSettings(
                 p.contains("taxis99") ||
                 p.contains("app99") ||
                 p.contains("didiglobal") ||
+                p.contains("xiaojukeji") ||
                 (p.contains("didi") && p.contains("driver"))
         }
 
@@ -351,6 +353,7 @@ object RideStorage {
                 clickerMode = clickerMode,
                 intervalSec = json.optInt("intervalSec", 3),
                 pauseOnRideSec = json.optInt("pauseOnRideSec", 10),
+                clickerPauseOnTouchSec = json.optInt("clickerPauseOnTouchSec", 10).coerceIn(0, 120),
                 tapXRatio = json.optDouble("tapXRatio", 0.50).toFloat(),
                 tapYRatio = json.optDouble("tapYRatio", 0.58).toFloat(),
                 popupPosition = popupPos,
@@ -447,6 +450,7 @@ object RideStorage {
             put("clickerMode", settings.clickerMode.name)
             put("intervalSec", settings.intervalSec)
             put("pauseOnRideSec", settings.pauseOnRideSec)
+            put("clickerPauseOnTouchSec", settings.clickerPauseOnTouchSec.coerceIn(0, 120))
             put("tapXRatio", settings.tapXRatio.toDouble())
             put("tapYRatio", settings.tapYRatio.toDouble())
             put("popupPosition", settings.popupPosition.name)

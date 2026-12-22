@@ -33,6 +33,7 @@ export interface AutomationConfig {
   mode: AutomationMode;
   intervalSec: number;
   pauseOnRideSec: number;
+  pauseOnTouchSec?: number;
   tapXPercent: number;
   tapYPercent: number;
   autoSimulateRides: boolean;

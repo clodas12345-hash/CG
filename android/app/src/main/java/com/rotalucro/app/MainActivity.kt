@@ -291,6 +291,9 @@ class MainActivity : AppCompatActivity() {
         binding.btnToggleClicker.setOnClickListener {
             selectedClickerEnabled = !selectedClickerEnabled
             updateClickerToggleButton()
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            TabletSplitAccessibilityService.syncClickerState()
         }
 
         // Zona / App alvo do clicador
@@ -1673,6 +1676,7 @@ class MainActivity : AppCompatActivity() {
         binding.seekPauseSec.progress = (selectedPauseSec - 5).coerceIn(0, 25)
         binding.tvPauseSecValue.text = "${selectedPauseSec}s"
         binding.tvClickerSubtitle.text = "Pausa automática de ${selectedPauseSec}s sempre que uma corrida aparecer."
+        binding.etPauseOnTouchSec.setText(s.clickerPauseOnTouchSec.coerceIn(0, 120).toString())
 
         updateClickerToggleButton()
         updateClickerTargetButtons()
@@ -1760,6 +1764,7 @@ class MainActivity : AppCompatActivity() {
             maintenancePerKm = maintenance,
             intervalSec = selectedIntervalSec.coerceIn(1, 20),
             pauseOnRideSec = selectedPauseSec.coerceIn(5, 30),
+            clickerPauseOnTouchSec = binding.etPauseOnTouchSec.text.toString().toIntOrNull()?.coerceIn(0, 120) ?: 10,
             clickerEnabled = selectedClickerEnabled,
             clickerTargetPackage = selectedClickerTargetPkg,
             clickerMode = selectedClickerMode,

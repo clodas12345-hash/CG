@@ -42,7 +42,8 @@ import kotlin.math.sin
 class FloatingClickerController(
     private val context: Context,
     private val onDispatchGesture: (Path, Long) -> Unit,
-    private val isPausedByRide: () -> Boolean
+    private val isPausedByRide: () -> Boolean,
+    private val onPlayingStateChanged: ((Boolean) -> Unit)? = null
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
@@ -88,9 +89,8 @@ class FloatingClickerController(
         override fun run() {
             if (!isPlaying) return
             val settings = RideStorage.loadSettings(context)
-            val now = System.currentTimeMillis()
-            if (isPausedByRide() || (now - lastManualTouchMs) < 10_000L) {
-                handler.postDelayed(this, 1000L)
+            if (isPausedByRide()) {
+                handler.postDelayed(this, 350L)
                 return
             }
             if (steps.isEmpty()) {
@@ -206,6 +206,7 @@ class FloatingClickerController(
             currentStepIndex = 0
             completedCycles = 0
             isPlaying = true
+            onPlayingStateChanged?.invoke(true)
             updateHandlesTouchability()
             updateBarVisualState()
             handler.post(sequenceRunnable)
@@ -217,8 +218,12 @@ class FloatingClickerController(
     }
 
     private fun stopPlayingImmediate() {
+        val wasPlaying = isPlaying
         isPlaying = false
         handler.removeCallbacks(sequenceRunnable)
+        if (wasPlaying) {
+            onPlayingStateChanged?.invoke(false)
+        }
         updateHandlesTouchability()
         updateBarVisualState()
     }

@@ -390,9 +390,8 @@ object RideParser {
     private val EARNINGS_AMOUNT_ONLY_REGEX = Regex("^\\d{1,3}(?:\\.\\d{3})*,\\d{2}$")
 
     private val EARNINGS_ID_OR_DESC_KEYWORDS = listOf(
-        "earning", "balance", "wallet", "revenue", "income",
         "today_earn", "daily_earn", "header_earn", "money_pill",
-        "ganhos", "saldo", "valor recebido", "faturamento", "receita",
+        "wallet", "balance", "carteira", "saldo", "valor recebido",
         "abastece", "fuel", "missao", "missão", "quest", "mission"
     )
 
@@ -478,38 +477,37 @@ object RideParser {
         val hasCurrency = combinedLower.contains("r$") || EARNINGS_AMOUNT_ONLY_REGEX.matches(rawText)
         if (!hasCurrency) return false
 
+        val isRealOfferText = TOP_PILL_OFFER_SAFE_KEYWORDS.any { combinedLower.contains(it) }
         val viewId = try { node.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-        if (viewId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { viewId.contains(it) }) {
+        if (!isRealOfferText && viewId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { viewId.contains(it) }) {
             return true
         }
 
         // Bloqueia o campo de valor recebido no topo da janela principal da Uber ("R$ 67,05") e da 99 ("R$184,89")
         // (somente em janelas principais altas que começam perto do topo, nunca em diálogos compactos de oferta).
-        if (windowBounds != null &&
+        if (!isRealOfferText &&
+            windowBounds != null &&
             windowBounds.top <= 180 &&
             windowBounds.width() > 100 &&
             windowBounds.height() >= 650
         ) {
-            val isRealOfferText = TOP_PILL_OFFER_SAFE_KEYWORDS.any { combinedLower.contains(it) }
-            if (!isRealOfferText) {
-                val rect = Rect()
-                try {
-                    node.getBoundsInScreen(rect)
-                } catch (_: Throwable) {
-                }
-                if (rect.width() > 0 && rect.height() > 0) {
-                    val topZoneBottom = windowBounds.top + (windowBounds.height() * 0.12f)
-                    val maxPillHeight = windowBounds.height() * 0.11f
-                    if (rect.centerY() <= topZoneBottom && rect.height() <= maxPillHeight) {
-                        return true
-                    }
+            val rect = Rect()
+            try {
+                node.getBoundsInScreen(rect)
+            } catch (_: Throwable) {
+            }
+            if (rect.width() > 0 && rect.height() > 0) {
+                val topZoneBottom = windowBounds.top + (windowBounds.height() * 0.09f)
+                val maxPillHeight = windowBounds.height() * 0.08f
+                if (rect.centerY() <= topZoneBottom && rect.height() <= maxPillHeight) {
+                    return true
                 }
             }
         }
 
         // Checa também o pai imediato caso o TextView seja apenas o número dentro do pill de ganhos
         val parent = try { node.parent } catch (_: Throwable) { null }
-        if (parent != null) {
+        if (parent != null && !isRealOfferText) {
             val pId = try { parent.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
             val pDesc = try { parent.contentDescription?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" }
             if ((pId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { pId.contains(it) }) ||
@@ -526,7 +524,8 @@ object RideParser {
         out: MutableList<String>,
         depth: Int = 0,
         windowBounds: Rect? = null,
-        maxNodes: Int = 900
+        maxNodes: Int = 900,
+        reverseTopLevel: Boolean = false
     ) {
         if (node == null || depth > 52 || out.size >= maxNodes) return
         if (isTopEarningsOrNonOfferNode(node, windowBounds)) return
@@ -552,10 +551,20 @@ object RideParser {
             }
         }
         val count = try { node.childCount } catch (_: Exception) { 0 }
-        for (i in 0 until count) {
-            if (out.size >= maxNodes) break
-            val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
-            collectNodes(child, out, depth + 1, windowBounds, maxNodes)
+        // Apenas quando varrendo o root completo com reverseTopLevel=true, visita os filhos do topo
+        // de trás para frente (bottom sheets/cartões acima do mapa), mantendo toda a subárvore de cima para baixo.
+        if (reverseTopLevel && depth == 0 && count > 1) {
+            for (i in count - 1 downTo 0) {
+                if (out.size >= maxNodes) break
+                val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+                collectNodes(child, out, depth + 1, windowBounds, maxNodes, false)
+            }
+        } else {
+            for (i in 0 until count) {
+                if (out.size >= maxNodes) break
+                val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
+                collectNodes(child, out, depth + 1, windowBounds, maxNodes, false)
+            }
         }
     }
 
@@ -708,7 +717,7 @@ object RideParser {
         // No inDrive, os selos de tempo/km ("3 min"/"1,3 km" e "23 min"/"9,7 km") ficam no mapa acima do cartão
         if (isInDrive) {
             val allLines = ArrayList<String>(120)
-            collectNodes(root, allLines, windowBounds = resolvedWindowBounds)
+            collectNodes(root, allLines, windowBounds = resolvedWindowBounds, reverseTopLevel = true)
             if (allLines.isNotEmpty()) {
                 val joined = allLines.joinToString(" ").lowercase()
                 val hasInDriveOffer = allLines.any { isOfferButtonText(it) } ||
@@ -743,6 +752,7 @@ object RideParser {
             var current: AccessibilityNodeInfo? = btn
             var levels = 0
             var lastScannedBounds: Rect? = null
+            var lastScannedChildren = -1
             while (current != null && levels < 22) {
                 val curChildren = try { current.childCount } catch (_: Exception) { 0 }
                 val isSingleChildWrapper = levels > 0 && curChildren == 1
@@ -754,15 +764,17 @@ object RideParser {
                     }
                     // Pula sub-botões ou linhas finas (< 140px de altura) para não varrer subárvores inúteis
                     val tooSmallForCard = curRect.height() in 1..140
-                    val sameSizeAsPrev = lastScannedBounds != null &&
+                    val sameWrapperAsPrev = lastScannedBounds != null &&
                         curRect.height() > 0 &&
-                        curRect == lastScannedBounds
-                    if (!tooSmallForCard && !sameSizeAsPrev) {
+                        curRect == lastScannedBounds &&
+                        curChildren == lastScannedChildren
+                    if (!tooSmallForCard && !sameWrapperAsPrev) {
                         if (curRect.height() > 0) {
                             lastScannedBounds = Rect(curRect)
+                            lastScannedChildren = curChildren
                         }
                         val candidateLines = ArrayList<String>(64)
-                        collectNodes(current, candidateLines, windowBounds = resolvedWindowBounds, maxNodes = 320)
+                        collectNodes(current, candidateLines, windowBounds = resolvedWindowBounds, maxNodes = 320, reverseTopLevel = false)
                         if (candidateLines.size >= 4) {
                             val fares = extractMainFareOccurrences(candidateLines)
                             val pairs = extractTimeDistancePairs(candidateLines)
@@ -783,7 +795,7 @@ object RideParser {
 
         // Fallback seguro no root quando o botão estiver em container irmão, Compose profundo ou popup da 99 sem texto "Aceitar"
         val allLines = ArrayList<String>(120)
-        collectNodes(root, allLines, windowBounds = resolvedWindowBounds)
+        collectNodes(root, allLines, windowBounds = resolvedWindowBounds, reverseTopLevel = true)
         if (allLines.isNotEmpty()) {
             val joined = allLines.joinToString(" ").lowercase()
             val hasOfferBtnInAll = allLines.any { isOfferButtonText(it) }
