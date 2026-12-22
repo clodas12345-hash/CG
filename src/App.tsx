@@ -286,9 +286,22 @@ export default function App() {
     (
       offer: RideOffer,
       calc: RideCalculation,
-      decision?: 'accepted' | 'rejected' | 'expired'
+      decision?: 'accepted' | 'rejected' | 'expired',
+      options?: { autoAccepted?: boolean; autoAcceptReason?: string }
     ) => {
-      const incoming: AnalyzedRideRecord = { offer, calc, decision };
+      const incoming: AnalyzedRideRecord = {
+        offer,
+        calc,
+        decision,
+        ...(decision === 'accepted' && options?.autoAccepted
+          ? {
+              autoAccepted: true,
+              ...(options.autoAcceptReason
+                ? { autoAcceptReason: options.autoAcceptReason }
+                : {}),
+            }
+          : {}),
+      };
       setHistory((prev) => {
         const matchIdx = prev.findIndex((item) => isNearDuplicateOffer(item.offer, offer));
         if (matchIdx >= 0) {

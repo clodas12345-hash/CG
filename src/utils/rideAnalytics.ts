@@ -70,6 +70,16 @@ export function mergeRideRecord(
       ? primary.offer.destinationAddress
       : secondary.offer.destinationAddress;
 
+  const mergedDecision =
+    incomingPrio >= existingPrio
+      ? incoming.decision ?? existing.decision
+      : existing.decision ?? incoming.decision;
+  const mergedAutoAccepted =
+    mergedDecision === 'accepted' && Boolean(existing.autoAccepted || incoming.autoAccepted);
+  const mergedAutoAcceptReason = mergedAutoAccepted
+    ? incoming.autoAcceptReason || existing.autoAcceptReason
+    : undefined;
+
   return {
     offer: {
       ...primary.offer,
@@ -78,10 +88,9 @@ export function mergeRideRecord(
       timestamp: Math.max(existing.offer.timestamp, incoming.offer.timestamp),
     },
     calc: primary.calc,
-    decision:
-      incomingPrio >= existingPrio
-        ? incoming.decision ?? existing.decision
-        : existing.decision ?? incoming.decision,
+    decision: mergedDecision,
+    ...(mergedAutoAccepted ? { autoAccepted: true } : {}),
+    ...(mergedAutoAcceptReason ? { autoAcceptReason: mergedAutoAcceptReason } : {}),
   };
 }
 

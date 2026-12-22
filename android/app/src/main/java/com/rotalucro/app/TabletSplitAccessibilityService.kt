@@ -853,7 +853,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val lastShownSame = recentOfferShownMs[rideIdentityKey] ?: 0L
-        val withinSameRide30s = lastShownSame > 0L && (now - lastShownSame) < sameRideCooldownMs
+        val popupCooldownMs = if (appName == "99") {
+            if (hasRealOrigin || hasRealDest) 12_000L else 0L
+        } else {
+            sameRideCooldownMs
+        }
+        val withinSameRideWindow = popupCooldownMs > 0L && lastShownSame > 0L && (now - lastShownSame) < popupCooldownMs
         val dismissedSig = dismissedOfferSignatures[appKey]
         val dismissedAt = dismissedOfferTimestamps[appKey] ?: 0L
         val recentlyDismissedSame = (dismissedSig == signature || dismissedSig == rideIdentityKey) &&
@@ -863,12 +868,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val isSameOfferStillVisible = (signature == lastSig || rideIdentityKey == lastRideKey) &&
             (now - (lastOfferTimestamps[appKey] ?: 0L)) < sameRideCooldownMs
         val nowMono = SystemClock.elapsedRealtime()
-        if (withinSameRide30s || isSameOfferStillVisible || recentlyDismissedSame) {
+        if (withinSameRideWindow || isSameOfferStillVisible || recentlyDismissedSame) {
             if (appName == "99") {
                 ClickCertoDiagLog.logThrottled(
                     key = "offer_suppressed_99",
                     tag = "99",
-                    message = "Oferta 99 repetida/suprimida (30s=$withinSameRide30s, visivel=$isSameOfferStillVisible, fechada=$recentlyDismissedSame)",
+                    message = "Oferta 99 repetida/suprimida (janela=$withinSameRideWindow, visivel=$isSameOfferStillVisible, fechada=$recentlyDismissedSame, key=$rideIdentityKey)",
                     minIntervalMs = 4_000L
                 )
             }
@@ -921,6 +926,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 onError = { err ->
                     lastScanStatus = err
                     ClickCertoDiagLog.log("POPUP", "Erro ao exibir pop-up ($appName): $err")
+                    recentOfferShownMs.remove(rideIdentityKey)
+                    clearOfferState(appKey)
                     clearOverlayTracking(appKey)
                     val errNow = SystemClock.elapsedRealtime()
                     if ((errNow - lastOfferErrorToastMs) >= 6_000L) {
@@ -1355,10 +1362,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         if (clicked) {
             lastAutoAcceptMs = now
+            val appName = DriverSettings.appNameFromPackage(pkg)
+            ClickCertoDiagLog.log(
+                "AUTO_ACEITE",
+                "Corrida aceita automaticamente: $appName ${RideCalculator.formatBRL(fareBRL)} ($reasonLabel)"
+            )
             markPendingOfferDecision(
                 pkg,
                 "ACCEPTED",
-                "ACEITA AUTOMATICAMENTE (${RideCalculator.formatBRL(fareBRL)}) · $reasonLabel"
+                "ACEITA AUTOMATICAMENTE (${RideCalculator.formatBRL(fareBRL)}) · $reasonLabel",
+                autoAccepted = true,
+                autoAcceptReason = reasonLabel
             )
             val alreadySpoken30s = rideIdentityKey.isNotBlank() &&
                 (now - (recentOfferSpokenMs[rideIdentityKey] ?: 0L)) < 30_000L
@@ -1497,7 +1511,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun markPendingOfferDecision(pkg: String, decision: String, statusLabel: String) {
+    private fun markPendingOfferDecision(
+        pkg: String,
+        decision: String,
+        statusLabel: String,
+        autoAccepted: Boolean = false,
+        autoAcceptReason: String = ""
+    ) {
         val appKey = appSlotKey(pkg)
         val pending = pendingOffers.remove(appKey) ?: return
         val ageMs = System.currentTimeMillis() - pending.timestampMs
@@ -1512,11 +1532,21 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         lastScanStatus = statusLabel
 
-        val decidedCard = pending.savedCard.copy(decision = decision)
+        val decidedCard = pending.savedCard.copy(
+            decision = decision,
+            autoAccepted = decision == "ACCEPTED" && autoAccepted,
+            autoAcceptReason = if (decision == "ACCEPTED" && autoAccepted) autoAcceptReason else ""
+        )
         ioExecutor.execute {
             try {
                 // Garante gravação imediata no histórico mesmo se houver corrida de tempo
-                val updated = RideStorage.updateCardDecision(applicationContext, pending.id, decision)
+                val updated = RideStorage.updateCardDecision(
+                    applicationContext,
+                    pending.id,
+                    decision,
+                    autoAccepted = autoAccepted,
+                    autoAcceptReason = autoAcceptReason
+                )
                 if (!updated) {
                     RideStorage.saveCard(applicationContext, decidedCard)
                 }

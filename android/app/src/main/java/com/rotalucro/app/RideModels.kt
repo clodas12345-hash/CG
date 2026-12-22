@@ -339,7 +339,9 @@ data class RideCalculation(
 data class SavedRideCard(
     val offer: RideOffer,
     val calc: RideCalculation,
-    val decision: String // "DETECTED", "ACCEPTED", "REJECTED"
+    val decision: String, // "DETECTED", "ACCEPTED", "REJECTED"
+    val autoAccepted: Boolean = false,
+    val autoAcceptReason: String = ""
 )
 
 object RideCalculator {
@@ -848,6 +850,10 @@ object RideStorage {
                 put("category", item.offer.category)
                 put("timestamp", item.offer.timestamp)
                 put("decision", item.decision)
+                put("autoAccepted", item.autoAccepted)
+                if (item.autoAcceptReason.isNotBlank()) {
+                    put("autoAcceptReason", item.autoAcceptReason)
+                }
                 if (item.offer.originLat != null && item.offer.originLng != null) {
                     put("originLat", item.offer.originLat)
                     put("originLng", item.offer.originLng)
@@ -885,7 +891,9 @@ object RideStorage {
                 )
                 val calc = RideCalculator.calculate(offer, settings)
                 val decision = obj.optString("decision", "DETECTED")
-                result.add(SavedRideCard(offer, calc, decision))
+                val autoAccepted = obj.optBoolean("autoAccepted", false)
+                val autoAcceptReason = obj.optString("autoAcceptReason", "")
+                result.add(SavedRideCard(offer, calc, decision, autoAccepted, autoAcceptReason))
             }
         } catch (_: Exception) {
             return emptyList()
@@ -963,7 +971,19 @@ object RideStorage {
             category = if (incoming.offer.category != "Padrão") incoming.offer.category else existing.offer.category
         )
         val bestCalc = if (incoming.calc.totalDistanceKm > existing.calc.totalDistanceKm) incoming.calc else existing.calc
-        return SavedRideCard(offer = bestOffer, calc = bestCalc, decision = bestDecision)
+        val bestAutoAccepted = bestDecision == "ACCEPTED" && (existing.autoAccepted || incoming.autoAccepted)
+        val bestAutoAcceptReason = if (bestAutoAccepted) {
+            incoming.autoAcceptReason.ifBlank { existing.autoAcceptReason }
+        } else {
+            ""
+        }
+        return SavedRideCard(
+            offer = bestOffer,
+            calc = bestCalc,
+            decision = bestDecision,
+            autoAccepted = bestAutoAccepted,
+            autoAcceptReason = bestAutoAcceptReason
+        )
     }
 
     private fun upsertHeatmapArchive(context: Context, card: SavedRideCard) {
@@ -982,13 +1002,28 @@ object RideStorage {
         persistHeatmapArchive(context, archive)
     }
 
-    private fun updateHeatmapArchiveDecision(context: Context, cardId: String, newDecision: String) {
+    private fun updateHeatmapArchiveDecision(
+        context: Context,
+        cardId: String,
+        newDecision: String,
+        autoAccepted: Boolean = false,
+        autoAcceptReason: String = ""
+    ) {
         val archive = loadHeatmapCards(context).toMutableList()
         val idx = archive.indexOfFirst { it.offer.id == cardId }
         if (idx < 0) return
         val current = archive[idx]
-        if (current.decision == newDecision) return
-        archive[idx] = current.copy(decision = newDecision)
+        val nextAuto = if (newDecision == "ACCEPTED") (autoAccepted || current.autoAccepted) else false
+        val nextReason = if (nextAuto) autoAcceptReason.ifBlank { current.autoAcceptReason } else ""
+        if (current.decision == newDecision &&
+            current.autoAccepted == nextAuto &&
+            current.autoAcceptReason == nextReason
+        ) return
+        archive[idx] = current.copy(
+            decision = newDecision,
+            autoAccepted = nextAuto,
+            autoAcceptReason = nextReason
+        )
         persistHeatmapArchive(context, archive)
     }
 
@@ -1012,16 +1047,31 @@ object RideStorage {
         upsertHeatmapArchive(context, card)
     }
 
-    fun updateCardDecision(context: Context, cardId: String, newDecision: String): Boolean {
+    fun updateCardDecision(
+        context: Context,
+        cardId: String,
+        newDecision: String,
+        autoAccepted: Boolean = false,
+        autoAcceptReason: String = ""
+    ): Boolean {
         val existing = loadCards(context).toMutableList()
         val idx = existing.indexOfFirst { it.offer.id == cardId }
         if (idx < 0) return false
         val current = existing[idx]
-        if (current.decision != newDecision) {
-            existing[idx] = current.copy(decision = newDecision)
+        val nextAuto = if (newDecision == "ACCEPTED") (autoAccepted || current.autoAccepted) else false
+        val nextReason = if (nextAuto) autoAcceptReason.ifBlank { current.autoAcceptReason } else ""
+        if (current.decision != newDecision ||
+            current.autoAccepted != nextAuto ||
+            current.autoAcceptReason != nextReason
+        ) {
+            existing[idx] = current.copy(
+                decision = newDecision,
+                autoAccepted = nextAuto,
+                autoAcceptReason = nextReason
+            )
             persistCards(context, existing)
         }
-        updateHeatmapArchiveDecision(context, cardId, newDecision)
+        updateHeatmapArchiveDecision(context, cardId, newDecision, autoAccepted, autoAcceptReason)
         return true
     }
 

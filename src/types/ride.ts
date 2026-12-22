@@ -102,6 +102,8 @@ export interface AnalyzedRideRecord {
   offer: RideOffer;
   calc: RideCalculation;
   decision?: 'accepted' | 'rejected' | 'expired';
+  autoAccepted?: boolean;
+  autoAcceptReason?: string;
 }
 
 export type HexTierId = 'a' | 'b' | 'z' | 'c' | 'd' | 'e';

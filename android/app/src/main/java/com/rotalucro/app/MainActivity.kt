@@ -2908,7 +2908,15 @@ class MainActivity : AppCompatActivity() {
             tvRating.text = "★ ${c.offer.passengerRating}"
 
             val decisionLabel = when (c.decision) {
-                "ACCEPTED" -> "Aceita · no mapa de calor"
+                "ACCEPTED" -> if (c.autoAccepted) {
+                    if (c.autoAcceptReason.isNotBlank()) {
+                        "Aceita automaticamente (${c.autoAcceptReason}) · no mapa de calor"
+                    } else {
+                        "Aceita automaticamente · no mapa de calor"
+                    }
+                } else {
+                    "Aceita · no mapa de calor"
+                }
                 "REJECTED" -> "Recusada"
                 else -> "Salva pelo leitor"
             }
@@ -2924,7 +2932,7 @@ class MainActivity : AppCompatActivity() {
 
             val isAccepted = c.decision == "ACCEPTED"
             if (isAccepted) {
-                btnToggleAccepted.text = "Aceita ✓"
+                btnToggleAccepted.text = if (c.autoAccepted) "Auto ✓" else "Aceita ✓"
                 btnToggleAccepted.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#047857"))
                 btnToggleAccepted.setTextColor(Color.parseColor("#ECFDF5"))
             } else {

@@ -133,7 +133,11 @@ export function RideHistoryPanel({
       r.calc.netProfitBRL.toFixed(2),
       r.calc.verdictLabel,
       r.decision === 'accepted'
-        ? 'Aceita'
+        ? r.autoAccepted
+          ? r.autoAcceptReason
+            ? `"Aceita automaticamente (${r.autoAcceptReason.replace(/"/g, '""')})"`
+            : 'Aceita automaticamente'
+          : 'Aceita'
         : r.decision === 'rejected'
           ? 'Recusada'
           : 'Registrada',
@@ -170,10 +174,17 @@ export function RideHistoryPanel({
     },
   };
 
-  const decisionText = (decision?: AnalyzedRideRecord['decision']) => {
-    if (decision === 'accepted') return 'Aceita pelo motorista';
-    if (decision === 'rejected') return 'Recusada';
-    if (decision === 'expired') return 'Tempo expirado';
+  const decisionText = (record: AnalyzedRideRecord) => {
+    if (record.decision === 'accepted') {
+      if (record.autoAccepted) {
+        return record.autoAcceptReason
+          ? `Aceita automaticamente (${record.autoAcceptReason})`
+          : 'Aceita automaticamente';
+      }
+      return 'Aceita pelo motorista';
+    }
+    if (record.decision === 'rejected') return 'Recusada';
+    if (record.decision === 'expired') return 'Tempo expirado';
     return 'Salva pelo leitor';
   };
 
@@ -380,7 +391,7 @@ export function RideHistoryPanel({
                       </span>
                     </div>
                     <p className={`text-xs font-semibold mt-0.5 ${vInfo.cls}`}>
-                      {vInfo.text} · {decisionText(item.decision)}
+                      {vInfo.text} · {decisionText(item)}
                     </p>
                   </div>
 
@@ -602,7 +613,12 @@ export function RideHistoryPanel({
                       {formatBRL(item.calc.netProfitBRL)}
                     </td>
                     <td className={`py-3 px-4 font-semibold whitespace-nowrap ${vInfo.cls}`}>
-                      {vInfo.text}
+                      <div>{vInfo.text}</div>
+                      {item.decision === 'accepted' && item.autoAccepted && (
+                        <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                          Aceita automaticamente
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <button
