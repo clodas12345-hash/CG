@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.DisplayMetrics
@@ -69,6 +70,25 @@ class ScreenCaptureOcrService : Service() {
             private set
 
         @Volatile
+        var lastStartState: String = "Inativo (aguardando autorização)"
+            private set
+
+        @Volatile
+        private var stateListener: ((active: Boolean, status: String) -> Unit)? = null
+
+        private val mainUiHandler = Handler(Looper.getMainLooper())
+
+        fun setStateListener(listener: ((active: Boolean, status: String) -> Unit)?) {
+            stateListener = listener
+        }
+
+        private fun notifyStateChanged(active: Boolean, status: String) {
+            lastStartState = status
+            val cb = stateListener ?: return
+            mainUiHandler.post { cb.invoke(active, status) }
+        }
+
+        @Volatile
         private var currentInstance: ScreenCaptureOcrService? = null
 
         @Volatile
@@ -82,10 +102,14 @@ class ScreenCaptureOcrService : Service() {
                 putExtra(EXTRA_RESULT_DATA, data)
             }
             sensitivePaused = false
+            lastCaptureError = null
+            notifyStateChanged(false, "Iniciando captura MediaProjection...")
+            ClickCertoDiagLog.log("OCR", "Solicitação de início do ScreenCaptureOcrService recebida (resultCode=$resultCode)")
             try {
                 ContextCompat.startForegroundService(appCtx, intent)
             } catch (t: Throwable) {
-                lastCaptureError = "Falha ao iniciar serviço OCR: ${t.javaClass.simpleName}"
+                lastCaptureError = "Falha ao iniciar serviço OCR: ${t.javaClass.simpleName}: ${t.message?.take(60).orEmpty()}"
+                notifyStateChanged(false, lastCaptureError!!)
                 ClickCertoDiagLog.log("OCR", lastCaptureError!!)
             }
         }
@@ -115,7 +139,10 @@ class ScreenCaptureOcrService : Service() {
          * Retorna true se a requisição foi aceita (callback será invocado),
          * ou false se inativo, pausado por segurança bancária ou em cooldown de bateria.
          */
-        fun requestCaptureFrame(onResult: (CapturedFrame?) -> Unit): Boolean {
+        fun requestCaptureFrame(
+            bypassCooldown: Boolean = false,
+            onResult: (CapturedFrame?) -> Unit
+        ): Boolean {
             if (sensitivePaused) {
                 ClickCertoDiagLog.logThrottled(
                     key = "ocr_req_paused",
@@ -145,7 +172,7 @@ class ScreenCaptureOcrService : Service() {
                 )
                 return false
             }
-            return instance.captureLatestFrameAsync(onResult)
+            return instance.captureLatestFrameAsync(bypassCooldown = bypassCooldown, onResult = onResult)
         }
     }
 
@@ -167,6 +194,7 @@ class ScreenCaptureOcrService : Service() {
             lastCaptureError = "MediaProjection encerrado pelo sistema (onStop)"
             ClickCertoDiagLog.log("OCR", lastCaptureError!!)
             releaseProjectionResources()
+            notifyStateChanged(false, lastCaptureError!!)
             stopForegroundAndSelf()
         }
     }
@@ -181,17 +209,21 @@ class ScreenCaptureOcrService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        val notif = buildNotification("Fallback OCR pronto (somente 99, sem bancos).")
-        if (!promoteToForeground(notif)) {
-            lastCaptureError = "Falha ao promover serviço MediaProjection para foreground"
-            ClickCertoDiagLog.log("OCR", lastCaptureError!!)
+        // Trata ACTION_STOP ANTES de promoteToForeground(mediaProjection) para evitar SecurityException no Android 14
+        if (action == ACTION_STOP) {
+            ClickCertoDiagLog.log("OCR", "Captura OCR encerrada pelo usuário")
+            lastCaptureError = null
+            releaseProjectionResources()
+            notifyStateChanged(false, "Inativo (encerrado pelo usuário)")
             stopForegroundAndSelf()
             return START_NOT_STICKY
         }
 
-        if (action == ACTION_STOP) {
-            ClickCertoDiagLog.log("OCR", "Captura OCR encerrada pelo usuário")
-            releaseProjectionResources()
+        val notif = buildNotification("Fallback OCR pronto (somente 99, sem bancos).")
+        if (!promoteToForeground(notif)) {
+            lastCaptureError = "Falha ao promover serviço MediaProjection para foreground"
+            ClickCertoDiagLog.log("OCR", lastCaptureError!!)
+            notifyStateChanged(false, lastCaptureError!!)
             stopForegroundAndSelf()
             return START_NOT_STICKY
         }
@@ -210,19 +242,23 @@ class ScreenCaptureOcrService : Service() {
         }
 
         if (resultCode != Activity.RESULT_OK || resultData == null) {
-            lastCaptureError = "Permissão de captura de tela não concedida"
+            lastCaptureError = "Permissão de captura de tela não concedida (resultCode=$resultCode, data=${resultData != null})"
             ClickCertoDiagLog.log("OCR", lastCaptureError!!)
             releaseProjectionResources()
+            notifyStateChanged(false, lastCaptureError!!)
             stopForegroundAndSelf()
             return START_NOT_STICKY
         }
 
         val started = setupMediaProjection(resultCode, resultData)
         if (!started) {
+            val err = lastCaptureError ?: "Falha desconhecida ao iniciar MediaProjection"
             releaseProjectionResources()
+            notifyStateChanged(false, err)
             stopForegroundAndSelf()
             return START_NOT_STICKY
         }
+        notifyStateChanged(true, "Ativo ($lastFrameSize)")
         return START_NOT_STICKY
     }
 
@@ -389,7 +425,10 @@ class ScreenCaptureOcrService : Service() {
         }
     }
 
-    private fun captureLatestFrameAsync(onResult: (CapturedFrame?) -> Unit): Boolean {
+    private fun captureLatestFrameAsync(
+        bypassCooldown: Boolean = false,
+        onResult: (CapturedFrame?) -> Unit
+    ): Boolean {
         if (!isCaptureActive) {
             ClickCertoDiagLog.logThrottled("ocr_async_inactive", "OCR", "Captura OCR ignorada: captura inativa", 5_000L)
             return false
@@ -404,7 +443,7 @@ class ScreenCaptureOcrService : Service() {
         }
         val nowMono = SystemClock.elapsedRealtime()
         val elapsed = nowMono - lastFrameAttemptMs
-        if (lastFrameAttemptMs > 0L && elapsed < MIN_CAPTURE_INTERVAL_MS) {
+        if (!bypassCooldown && lastFrameAttemptMs > 0L && elapsed < MIN_CAPTURE_INTERVAL_MS) {
             ClickCertoDiagLog.logThrottled(
                 key = "ocr_async_cooldown",
                 tag = "OCR",

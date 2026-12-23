@@ -47,7 +47,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         private var currentService: TabletSplitAccessibilityService? = null
 
         @Volatile
+        private var last99WindowBounds: Rect? = null
+
+        @Volatile
         private var settingsCacheDirty: Boolean = true
+
+        fun getLast99WindowBounds(): Rect? {
+            val svc = currentService ?: return null
+            if (!isServiceRunning || svc.isSensitiveAppActive) return null
+            return last99WindowBounds?.let { Rect(it) }
+        }
 
         fun invalidateSettingsCache() {
             settingsCacheDirty = true
@@ -464,6 +473,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         ocrExtractor.clearRegionCache()
         ScreenCaptureOcrService.setSensitivePaused(true)
         hasVisibleMonitoredInLastScan = false
+        last99WindowBounds = null
         lastTargetInForegroundForClicker = false
         if (last99InForeground) {
             last99InForeground = false
@@ -751,7 +761,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         scannedNodeHashes: MutableSet<Int>,
         foundOfferPackages: MutableSet<String>,
         refreshKey: String = appSlotKey(pkg),
-        forceRefreshNode: Boolean = false
+        forceRefreshNode: Boolean = false,
+        windowId: Int = -1,
+        windowType: Int = -1,
+        windowIsActive: Boolean = false,
+        windowIsFocused: Boolean = false,
+        windowLayer: Int = -1
     ): Boolean {
         if (!isPackageEnabledForReading(pkg, settings)) return false
         val appKey = appSlotKey(pkg)
@@ -801,6 +816,21 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     tag = "ÁRVORE",
                     message = "99 árvore consultada ($refreshKey): 0 linhas de cartaz",
                     minIntervalMs = 3_500L
+                )
+                ClickCertoDiagLog.logThrottled(
+                    key = "99_tree_dump",
+                    tag = "99_DUMP",
+                    message = RideParser.build99TreeDiagnosticDump(
+                        root = root,
+                        windowId = windowId,
+                        winType = windowType,
+                        pkg = pkg,
+                        bounds = bounds,
+                        isActive = windowIsActive,
+                        isFocused = windowIsFocused,
+                        layer = windowLayer
+                    ),
+                    minIntervalMs = 5_000L
                 )
                 maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "arvore_vazia")
             }
@@ -2029,6 +2059,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val visiblePackages = mutableSetOf<String>()
         var anyMonitoredVisible = false
         var any99Visible = false
+        var best99Bounds: Rect? = null
+        var best99Area: Long = 0L
+        var best99IsFloating = true
 
         val dm = resources.displayMetrics
         val fullScreenArea = dm.widthPixels.toLong() * dm.heightPixels.toLong()
@@ -2092,8 +2125,27 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val isSplitPane = entry.third.second
             val winType = entry.third.third
             anyMonitoredVisible = true
+            val winId = try { window.id } catch (_: Exception) { idx }
+            val winActive = try { window.isActive } catch (_: Exception) { false }
+            val winFocused = try { window.isFocused } catch (_: Exception) { false }
+            val winLayer = try { window.layer } catch (_: Exception) { -1 }
             if (DriverSettings.is99Package(pkg)) {
                 any99Visible = true
+                val wArea = bounds.width().toLong().coerceAtLeast(0L) * bounds.height().toLong().coerceAtLeast(0L)
+                if (wArea > 0L && (best99Bounds == null || (!isFloating && best99IsFloating) || (isFloating == best99IsFloating && wArea > best99Area))) {
+                    best99Bounds = Rect(bounds)
+                    best99Area = wArea
+                    best99IsFloating = isFloating
+                }
+                val rootCls = try { root.className?.toString()?.substringAfterLast(".").orEmpty().ifEmpty { "?" } } catch (_: Throwable) { "?" }
+                val rootCh = try { root.childCount } catch (_: Throwable) { -1 }
+                ClickCertoDiagLog.logThrottled(
+                    key = "99_win_$winId",
+                    tag = "99_WIN",
+                    message = "id=$winId pkg=$pkg type=$winType active=$winActive focused=$winFocused layer=$winLayer " +
+                        "bounds=${bounds.left},${bounds.top}-${bounds.right},${bounds.bottom} root=$rootCls(ch=$rootCh)",
+                    minIntervalMs = 5_000L
+                )
                 if (isFloating) {
                     ClickCertoDiagLog.logThrottled("99_float_win", "JANELA", "Janela flutuante (overlay TYPE_SYSTEM) da 99 (${bounds.width()}x${bounds.height()}, tier=${entry.first.first})", 4000L)
                 } else if (isSplitPane) {
@@ -2104,7 +2156,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             visiblePackages.add(appKey)
             if (!isPackageEnabledForReading(pkg, settings) || appKey in foundOfferPackages) continue
 
-            val winId = try { window.id } catch (_: Exception) { idx }
             val forceWinRefresh = force && (priorityPkg == null || isSameMonitoredApp(pkg, priorityPkg))
             processRootNode(
                 pkg = pkg,
@@ -2114,7 +2165,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 scannedNodeHashes = scannedNodeHashes,
                 foundOfferPackages = foundOfferPackages,
                 refreshKey = "$appKey#$winId",
-                forceRefreshNode = forceWinRefresh
+                forceRefreshNode = forceWinRefresh,
+                windowId = winId,
+                windowType = winType,
+                windowIsActive = winActive,
+                windowIsFocused = winFocused,
+                windowLayer = winLayer
             )
         }
 
@@ -2136,6 +2192,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     activeRoot.getBoundsInScreen(bounds)
                 } catch (_: Exception) {
                 }
+                if (DriverSettings.is99Package(activePkg) && best99Bounds == null && bounds.width() > 0 && bounds.height() > 0) {
+                    best99Bounds = Rect(bounds)
+                }
+                val activeWinId = try { activeRoot.windowId } catch (_: Exception) { -1 }
                 processRootNode(
                     pkg = activePkg,
                     root = activeRoot,
@@ -2144,9 +2204,22 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     scannedNodeHashes = scannedNodeHashes,
                     foundOfferPackages = foundOfferPackages,
                     refreshKey = "$activeKey#active",
-                    forceRefreshNode = force
+                    forceRefreshNode = force,
+                    windowId = activeWinId,
+                    windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+                    windowIsActive = true,
+                    windowIsFocused = true,
+                    windowLayer = -1
                 )
             }
+        }
+
+        if (any99Visible) {
+            if (best99Bounds != null) {
+                last99WindowBounds = best99Bounds
+            }
+        } else {
+            last99WindowBounds = null
         }
 
         // Saiu do modo de proteção bancária ao não haver mais nenhum app financeiro em tela
@@ -2458,6 +2531,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         foregroundWatchActive = false
         clickerLoopScheduled = false
         last99InForeground = false
+        last99WindowBounds = null
         lastTargetInForegroundForClicker = false
         rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)
@@ -2485,6 +2559,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         foregroundWatchActive = false
         clickerLoopScheduled = false
         last99InForeground = false
+        last99WindowBounds = null
         lastTargetInForegroundForClicker = false
         rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)
@@ -2510,6 +2585,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         isServiceRunning = false
         foregroundWatchActive = false
+        last99WindowBounds = null
         rescanRequested.set(false)
         currentService = null
         floatingClicker?.hide(preserveSavedState = true)

@@ -138,7 +138,8 @@ class TabletSplitOcrExtractor {
         shouldAbort: () -> Boolean = { false },
         onOffer: (OcrRegionResult) -> Unit,
         onNoMatch: (region: SplitRegion, lineCount: Int) -> Unit = { _, _ -> },
-        onError: (region: SplitRegion, errorMessage: String) -> Unit = { _, _ -> }
+        onError: (region: SplitRegion, errorMessage: String) -> Unit = { _, _ -> },
+        onRawLines: ((region: SplitRegion, lines: List<String>, cropInfo: String) -> Unit)? = null
     ) {
         if (shouldAbort() || isClosed) {
             onNoMatch(region, 0)
@@ -160,9 +161,10 @@ class TabletSplitOcrExtractor {
             screenWidth = screenWidth,
             screenHeight = screenHeight
         )
+        val cropInfo = "bmp=${fullScreenBitmap.width}x${fullScreenBitmap.height} tela=${screenWidth}x${screenHeight} crop=${mappedBounds.left},${mappedBounds.top}-${mappedBounds.right},${mappedBounds.bottom}"
         val cropped = cropBitmapSafely(fullScreenBitmap, mappedBounds)
         if (cropped == null) {
-            onError(region, "Recorte inválido para região ${region.label}")
+            onError(region, "Recorte inválido para região ${region.label} ($cropInfo)")
             return
         }
 
@@ -190,6 +192,18 @@ class TabletSplitOcrExtractor {
                             return@addOnSuccessListener
                         }
                         val lines = normalizeOcrLines(visionText)
+                        val rawPreview = if (lines.isEmpty()) {
+                            "(vazio)"
+                        } else {
+                            lines.take(12).joinToString(" | ") { it.take(40) }.take(280)
+                        }
+                        ClickCertoDiagLog.logThrottled(
+                            key = "ocr_raw_${region.name}",
+                            tag = "OCR_RAW",
+                            message = "${region.label} ($cropInfo) linhas=${lines.size}: $rawPreview",
+                            minIntervalMs = 4_000L
+                        )
+                        onRawLines?.invoke(region, lines, cropInfo)
                         if (lines.isEmpty()) {
                             onNoMatch(region, 0)
                             return@addOnSuccessListener
@@ -246,6 +260,72 @@ class TabletSplitOcrExtractor {
         } catch (t: Throwable) {
             recycleIfOwned(cropped, fullScreenBitmap)
             onError(region, "Exceção ao executar OCR: ${t.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Executa apenas o reconhecimento ML Kit sobre um Bitmap real para diagnóstico/teste manual,
+     * registrando o texto bruto reconhecido sem passar pelo parser nem inventar valores.
+     */
+    fun analyzeRawPreview(
+        fullScreenBitmap: Bitmap,
+        paneBounds: Rect,
+        region: SplitRegion,
+        screenWidth: Int = fullScreenBitmap.width,
+        screenHeight: Int = fullScreenBitmap.height,
+        onComplete: (lines: List<String>, cropInfo: String, error: String?) -> Unit
+    ) {
+        if (isClosed) {
+            onComplete(emptyList(), "—", "OCR fechado")
+            return
+        }
+        if (fullScreenBitmap.isRecycled || fullScreenBitmap.width < MIN_REGION_PX || fullScreenBitmap.height < MIN_REGION_PX) {
+            onComplete(emptyList(), "${fullScreenBitmap.width}x${fullScreenBitmap.height}", "Bitmap inválido ou reciclado")
+            return
+        }
+        val mappedBounds = mapScreenBoundsToBitmap(
+            screenBounds = paneBounds,
+            bitmapWidth = fullScreenBitmap.width,
+            bitmapHeight = fullScreenBitmap.height,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
+        )
+        val cropInfo = "bmp=${fullScreenBitmap.width}x${fullScreenBitmap.height} tela=${screenWidth}x${screenHeight} crop=${mappedBounds.left},${mappedBounds.top}-${mappedBounds.right},${mappedBounds.bottom}"
+        val cropped = cropBitmapSafely(fullScreenBitmap, mappedBounds)
+        if (cropped == null) {
+            onComplete(emptyList(), cropInfo, "Recorte inválido")
+            return
+        }
+        val client = getRecognizer()
+        if (client == null) {
+            recycleIfOwned(cropped, fullScreenBitmap)
+            onComplete(emptyList(), cropInfo, "ML Kit TextRecognizer indisponível")
+            return
+        }
+        val inputImage = try {
+            InputImage.fromBitmap(cropped, 0)
+        } catch (t: Throwable) {
+            recycleIfOwned(cropped, fullScreenBitmap)
+            onComplete(emptyList(), cropInfo, "Falha InputImage: ${t.javaClass.simpleName}")
+            return
+        }
+        try {
+            client.process(inputImage)
+                .addOnSuccessListener { visionText ->
+                    val lines = normalizeOcrLines(visionText)
+                    val preview = if (lines.isEmpty()) "(vazio)" else lines.take(16).joinToString(" | ") { it.take(45) }.take(340)
+                    ClickCertoDiagLog.log("OCR_RAW", "TESTE ${region.label} ($cropInfo) linhas=${lines.size}: $preview")
+                    onComplete(lines, cropInfo, null)
+                }
+                .addOnFailureListener { e ->
+                    onComplete(emptyList(), cropInfo, "Falha ML Kit: ${e.javaClass.simpleName}: ${e.message?.take(60).orEmpty()}")
+                }
+                .addOnCompleteListener {
+                    recycleIfOwned(cropped, fullScreenBitmap)
+                }
+        } catch (t: Throwable) {
+            recycleIfOwned(cropped, fullScreenBitmap)
+            onComplete(emptyList(), cropInfo, "Exceção OCR: ${t.javaClass.simpleName}")
         }
     }
 

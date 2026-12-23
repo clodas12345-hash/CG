@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Rect
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -132,19 +133,25 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
+        ClickCertoDiagLog.log(
+            "OCR",
+            "Retorno MediaProjectionLauncher: resultCode=${result.resultCode}, data=${data != null}"
+        )
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             ScreenCaptureOcrService.start(applicationContext, result.resultCode, data)
             Toast.makeText(
                 this,
-                "Fallback OCR 99 ativado (usado apenas quando a Acessibilidade não ler textos).",
+                "Iniciando captura OCR 99... aguarde confirmação de status.",
+                Toast.LENGTH_SHORT
+            ).show()
+            updateOcrToggleButtonLabel()
+            updatePermissionStatus()
+        } else {
+            Toast.makeText(
+                this,
+                "Captura OCR 99 não autorizada pelo usuário (resultCode=${result.resultCode}).",
                 Toast.LENGTH_LONG
             ).show()
-            binding.root.postDelayed({
-                updateOcrToggleButtonLabel()
-                updatePermissionStatus()
-            }, 350L)
-        } else {
-            Toast.makeText(this, "Captura OCR 99 cancelada", Toast.LENGTH_SHORT).show()
             updateOcrToggleButtonLabel()
             updatePermissionStatus()
         }
@@ -960,6 +967,15 @@ class MainActivity : AppCompatActivity() {
         val btnToggleOcr = view.findViewById<Button>(R.id.btnDialogToggleOcrCapture)
         ocrToggleButtonRef = btnToggleOcr
         updateOcrToggleButtonLabel()
+        ScreenCaptureOcrService.setStateListener { active, status ->
+            if (!isFinishing && !isDestroyed) {
+                updateOcrToggleButtonLabel()
+                updatePermissionStatus()
+                if (active || status.startsWith("Falha") || status.startsWith("Permissão") || status.startsWith("MediaProjection encerrado")) {
+                    Toast.makeText(this, "OCR 99: $status", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         btnToggleOcr.setOnClickListener {
             if (ScreenCaptureOcrService.isCaptureActive) {
                 AlertDialog.Builder(this)
@@ -975,24 +991,13 @@ class MainActivity : AppCompatActivity() {
                     .setNegativeButton("Cancelar", null)
                     .show()
             } else {
-                AlertDialog.Builder(this)
-                    .setTitle("Ativar OCR 99 (Fallback)")
-                    .setMessage("A captura de tela (MediaProjection) é usada apenas como alternativa quando a 99 não exibe textos na árvore de acessibilidade.\n\n• Não interfere no Uber.\n• É pausada automaticamente em apps de banco.\n• Processa apenas sob demanda para economizar bateria.")
-                    .setPositiveButton("Continuar") { _, _ ->
-                        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-                        if (mpm == null) {
-                            Toast.makeText(this, "MediaProjection indisponível neste dispositivo", Toast.LENGTH_LONG).show()
-                        } else {
-                            try {
-                                mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
-                            } catch (t: Throwable) {
-                                Toast.makeText(this, "Erro ao solicitar captura: ${t.javaClass.simpleName}", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
-                    .setNegativeButton("Cancelar", null)
-                    .show()
+                promptStartMediaProjectionConsent()
             }
+        }
+
+        val btnTestOcr = view.findViewById<Button>(R.id.btnDialogTestOcrCapture)
+        btnTestOcr.setOnClickListener {
+            runManualOcrCaptureTest()
         }
 
         val dialog = AlertDialog.Builder(this)
@@ -1017,9 +1022,112 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnDismissListener {
             settingsDialogStatusText = null
             ocrToggleButtonRef = null
+            ScreenCaptureOcrService.setStateListener(null)
         }
 
         dialog.show()
+    }
+
+    private fun promptStartMediaProjectionConsent() {
+        AlertDialog.Builder(this)
+            .setTitle("Ativar OCR 99 (Fallback)")
+            .setMessage("A captura de tela (MediaProjection) é usada apenas como alternativa quando a 99 não exibe textos na árvore de acessibilidade.\n\n• Exige sua autorização explícita no diálogo do Android.\n• Não interfere no Uber.\n• É pausada automaticamente em apps de banco.\n• Processa apenas sob demanda para economizar bateria.")
+            .setPositiveButton("Continuar") { _, _ ->
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                if (mpm == null) {
+                    ClickCertoDiagLog.log("OCR", "MediaProjectionManager indisponível neste dispositivo")
+                    Toast.makeText(this, "MediaProjection indisponível neste dispositivo", Toast.LENGTH_LONG).show()
+                } else {
+                    try {
+                        mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                    } catch (t: Throwable) {
+                        ClickCertoDiagLog.log("OCR", "Erro ao abrir diálogo MediaProjection: ${t.javaClass.simpleName}: ${t.message?.take(60).orEmpty()}")
+                        Toast.makeText(this, "Erro ao solicitar captura: ${t.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun runManualOcrCaptureTest() {
+        if (!ScreenCaptureOcrService.isCaptureActive) {
+            val detail = ScreenCaptureOcrService.lastCaptureError?.let { "\n\nÚltimo erro: $it" }
+                ?: "\n\nStatus atual: ${ScreenCaptureOcrService.lastStartState}"
+            AlertDialog.Builder(this)
+                .setTitle("Captura OCR Inativa")
+                .setMessage("O Android exige sua autorização explícita para iniciar a captura de tela (MediaProjection) nesta sessão.$detail\n\nDeseja solicitar a autorização agora?")
+                .setPositiveButton("Autorizar Agora") { _, _ ->
+                    promptStartMediaProjectionConsent()
+                }
+                .setNegativeButton("Fechar", null)
+                .show()
+            return
+        }
+
+        val accepted = ScreenCaptureOcrService.requestCaptureFrame(bypassCooldown = true) { frame ->
+            if (frame == null) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        val err = ScreenCaptureOcrService.lastCaptureError ?: "frame=null (nenhum frame novo disponível ou tela apagada)"
+                        ClickCertoDiagLog.log("OCR_RAW", "TESTE manual falhou: $err")
+                        AlertDialog.Builder(this)
+                            .setTitle("Teste OCR · Falha na Captura")
+                            .setMessage("Não foi possível obter um frame real da tela.\n\nDetalhe: $err")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+                return@requestCaptureFrame
+            }
+
+            val lastBounds = TabletSplitAccessibilityService.getLast99WindowBounds()
+            val targetBounds = if (lastBounds != null && lastBounds.width() > 0 && lastBounds.height() > 0) {
+                lastBounds
+            } else {
+                Rect(0, 0, frame.screenWidth, frame.screenHeight)
+            }
+            val region = TabletSplitOcrExtractor.resolveRegionForBounds(targetBounds, frame.screenWidth)
+            val boundsLabel = if (lastBounds != null) "Painel 99" else "Tela cheia (sem janela 99 recente)"
+            val tempExtractor = TabletSplitOcrExtractor()
+            tempExtractor.analyzeRawPreview(
+                fullScreenBitmap = frame.bitmap,
+                paneBounds = targetBounds,
+                region = region,
+                screenWidth = frame.screenWidth,
+                screenHeight = frame.screenHeight
+            ) { lines, cropInfo, error ->
+                runOnUiThread {
+                    binding.root.post {
+                        try { tempExtractor.close() } catch (_: Throwable) {}
+                        try {
+                            if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
+                        } catch (_: Throwable) {}
+                    }
+                    if (!isFinishing && !isDestroyed) {
+                        val msg = if (error != null) {
+                            "Alvo: $boundsLabel (${region.label})\n$cropInfo\n\nErro: $error"
+                        } else if (lines.isEmpty()) {
+                            "Alvo: $boundsLabel (${region.label})\n$cropInfo\n\nNenhuma linha de texto reconhecida pelo ML Kit."
+                        } else {
+                            "Alvo: $boundsLabel (${region.label})\n$cropInfo\nLinhas reconhecidas: ${lines.size}\n\n" +
+                                lines.take(25).joinToString("\n")
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Resultado Bruto do OCR")
+                            .setMessage(msg)
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            }
+        }
+        if (!accepted) {
+            val err = ScreenCaptureOcrService.lastCaptureError ?: ScreenCaptureOcrService.lastStartState
+            Toast.makeText(this, "Captura recusada: $err", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Capturando frame real e executando OCR...", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun updateOcrToggleButtonLabel() {
@@ -2801,6 +2909,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        ScreenCaptureOcrService.setStateListener(null)
         KeepAliveAutomationService.sync(applicationContext)
         voiceSpeaker?.shutdown()
         voiceSpeaker = null
@@ -2849,8 +2958,8 @@ class MainActivity : AppCompatActivity() {
             val ocrState = if (ScreenCaptureOcrService.isCaptureActive) {
                 "Ativo (${ScreenCaptureOcrService.lastFrameSize})"
             } else {
-                val err = ScreenCaptureOcrService.lastCaptureError
-                if (!err.isNullOrBlank()) "Inativo ($err)" else "Inativo (opcional)"
+                ScreenCaptureOcrService.lastCaptureError?.let { "Inativo ($it)" }
+                    ?: ScreenCaptureOcrService.lastStartState
             }
             appendLine("OCR 99 (MediaProjection): $ocrState")
             appendLine("Último app lido: ${TabletSplitAccessibilityService.lastSeenAppPackage}")

@@ -689,6 +689,119 @@ object RideParser {
         return sample.joinToString(" | ") { it.replace("\n", " ").take(26) }.take(maxTotalChars)
     }
 
+    fun build99TreeDiagnosticDump(
+        root: AccessibilityNodeInfo?,
+        windowId: Int,
+        winType: Int,
+        pkg: String,
+        bounds: Rect,
+        isActive: Boolean,
+        isFocused: Boolean,
+        layer: Int,
+        maxVisited: Int = 120,
+        maxDepth: Int = 12
+    ): String {
+        if (root == null) {
+            return "winId=$windowId type=$winType pkg=$pkg active=$isActive focused=$isFocused layer=$layer " +
+                "bounds=${bounds.left},${bounds.top}-${bounds.right},${bounds.bottom} root=null"
+        }
+        val rootCls = try { root.className?.toString()?.substringAfterLast(".").orEmpty().ifEmpty { "?" } } catch (_: Throwable) { "?" }
+        val rootChildren = try { root.childCount } catch (_: Throwable) { -1 }
+        val classCounts = LinkedHashMap<String, Int>()
+        val samples = mutableListOf<String>()
+        var visited = 0
+        var withText = 0
+        var withDesc = 0
+        var withViewId = 0
+        var withPaneTitle = 0
+        var withStateDesc = 0
+        var withHint = 0
+        var truncated = false
+
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null) return
+            if (visited >= maxVisited || depth > maxDepth) {
+                truncated = true
+                return
+            }
+            visited++
+            val cls = try {
+                node.className?.toString()?.substringAfterLast(".")?.take(22).orEmpty().ifEmpty { "?" }
+            } catch (_: Throwable) { "?" }
+            classCounts[cls] = (classCounts[cls] ?: 0) + 1
+
+            val txt = try { node.text?.toString()?.trim().orEmpty() } catch (_: Throwable) { "" }
+            val desc = try { node.contentDescription?.toString()?.trim().orEmpty() } catch (_: Throwable) { "" }
+            val vid = try { node.viewIdResourceName?.substringAfterLast("/")?.trim().orEmpty() } catch (_: Throwable) { "" }
+            val pane = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try { node.paneTitle?.toString()?.trim().orEmpty() } catch (_: Throwable) { "" }
+            } else ""
+            val stateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try { node.stateDescription?.toString()?.trim().orEmpty() } catch (_: Throwable) { "" }
+            } else ""
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try { node.hintText?.toString()?.trim().orEmpty() } catch (_: Throwable) { "" }
+            } else ""
+
+            if (txt.isNotEmpty()) withText++
+            if (desc.isNotEmpty()) withDesc++
+            if (vid.isNotEmpty()) withViewId++
+            if (pane.isNotEmpty()) withPaneTitle++
+            if (stateDesc.isNotEmpty()) withStateDesc++
+            if (hint.isNotEmpty()) withHint++
+
+            if (samples.size < 10) {
+                val entry = buildString {
+                    if (txt.isNotEmpty()) append("t=").append(txt.replace("\n", " ").take(24))
+                    if (desc.isNotEmpty()) {
+                        if (isNotEmpty()) append(" ")
+                        append("d=").append(desc.replace("\n", " ").take(24))
+                    }
+                    if (stateDesc.isNotEmpty()) {
+                        if (isNotEmpty()) append(" ")
+                        append("s=").append(stateDesc.replace("\n", " ").take(18))
+                    }
+                    if (hint.isNotEmpty()) {
+                        if (isNotEmpty()) append(" ")
+                        append("h=").append(hint.replace("\n", " ").take(18))
+                    }
+                    if (pane.isNotEmpty()) {
+                        if (isNotEmpty()) append(" ")
+                        append("p=").append(pane.replace("\n", " ").take(18))
+                    }
+                    if (isNotEmpty() && vid.isNotEmpty()) {
+                        append("#").append(vid.take(18))
+                    }
+                }
+                if (entry.isNotEmpty()) {
+                    samples.add("$cls[$entry]")
+                }
+            }
+
+            val count = try { node.childCount } catch (_: Throwable) { 0 }
+            for (i in 0 until count) {
+                if (visited >= maxVisited) {
+                    truncated = true
+                    break
+                }
+                val child = try { node.getChild(i) } catch (_: Throwable) { null }
+                walk(child, depth + 1)
+            }
+        }
+
+        walk(root, 0)
+        val topClasses = classCounts.entries
+            .sortedByDescending { it.value }
+            .take(6)
+            .joinToString(",") { "${it.key}:${it.value}" }
+        val sampleText = if (samples.isEmpty()) "(nenhum)" else samples.joinToString(" | ")
+        return "winId=$windowId type=$winType pkg=$pkg active=$isActive focused=$isFocused layer=$layer " +
+            "bounds=${bounds.left},${bounds.top}-${bounds.right},${bounds.bottom} " +
+            "root=$rootCls(ch=$rootChildren) visited=$visited${if (truncated) "+" else ""} " +
+            "attrs(t=$withText,d=$withDesc,id=$withViewId,p=$withPaneTitle,s=$withStateDesc,h=$withHint) " +
+            "classes=[$topClasses] samples=[$sampleText]"
+    }
+
     fun collectNodes(
         node: AccessibilityNodeInfo?,
         out: MutableList<String>,
