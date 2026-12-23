@@ -700,10 +700,15 @@ object RideParser {
         visitedCounter: IntArray = intArrayOf(0),
         filterInvisible: Boolean = false,
         is99MapStrategy: Boolean = false,
-        mapContainersSeen: MutableList<String>? = null
+        mapContainersSeen: MutableList<String>? = null,
+        truncatedFlag: BooleanArray? = null
     ) {
+        if (node == null) return
         val maxDepth = if (is99MapStrategy) 56 else 48
-        if (node == null || depth > maxDepth || out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) return
+        if (depth > maxDepth || out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) {
+            truncatedFlag?.set(0, true)
+            return
+        }
         if (isSystemBarNode(node)) return
         if (filterInvisible && depth > 0) {
             val visible = try { node.isVisibleToUser } catch (_: Throwable) { true }
@@ -720,6 +725,14 @@ object RideParser {
         val suppressNode = isTopEarningsOrNonOfferNode(node, rawText, rawDesc, windowBounds)
         if (suppressNode) {
             val combinedLower = "$rawText $rawDesc".lowercase()
+            if (is99MapStrategy && (combinedLower.contains("r$") || EARNINGS_AMOUNT_ONLY_REGEX.matches(rawText))) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "99_suppressed_fare_node",
+                    tag = "99_PARSER",
+                    message = "Nó R$ suprimido (isTopEarningsOrNonOfferNode): '${rawText.ifEmpty { rawDesc }.take(28)}' @ ${describeNodeForDiag(node, count)}",
+                    minIntervalMs = 3_500L
+                )
+            }
             val isWholePromoSubtree = count <= 2 ||
                 combinedLower.contains("valor recebido") ||
                 combinedLower.contains("99 abastece") ||
@@ -770,7 +783,10 @@ object RideParser {
                 }
                 val mapBudgetLimit = minOf(maxVisitedNodes, visitedCounter[0] + 180)
                 for (i in count - 1 downTo 0) {
-                    if (out.size >= maxNodes || visitedCounter[0] >= mapBudgetLimit) break
+                    if (out.size >= maxNodes || visitedCounter[0] >= mapBudgetLimit) {
+                        truncatedFlag?.set(0, true)
+                        break
+                    }
                     val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
                     collectNodes(
                         node = child,
@@ -783,13 +799,17 @@ object RideParser {
                         visitedCounter = visitedCounter,
                         filterInvisible = filterInvisible,
                         is99MapStrategy = true,
-                        mapContainersSeen = mapContainersSeen
+                        mapContainersSeen = mapContainersSeen,
+                        truncatedFlag = truncatedFlag
                     )
                 }
             } else {
                 val mapBudgetLimit = minOf(maxVisitedNodes, visitedCounter[0] + 45)
                 for (i in 0 until count) {
-                    if (out.size >= maxNodes || visitedCounter[0] >= mapBudgetLimit) break
+                    if (out.size >= maxNodes || visitedCounter[0] >= mapBudgetLimit) {
+                        truncatedFlag?.set(0, true)
+                        break
+                    }
                     val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
                     collectNodes(child, out, depth + 1, windowBounds, maxNodes, false, mapBudgetLimit, visitedCounter, filterInvisible)
                 }
@@ -806,7 +826,10 @@ object RideParser {
             !hasDirectTextChildren(node, count)
         if (shouldReverseChildren) {
             for (i in count - 1 downTo 0) {
-                if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) break
+                if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) {
+                    truncatedFlag?.set(0, true)
+                    break
+                }
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
                 val childCount = try { child.childCount } catch (_: Exception) { 0 }
                 val childCanReverse = depth < 7 && isOverlayLayerContainer(child) && !hasDirectTextChildren(child, childCount)
@@ -821,13 +844,17 @@ object RideParser {
                     visitedCounter = visitedCounter,
                     filterInvisible = filterInvisible,
                     is99MapStrategy = is99MapStrategy,
-                    mapContainersSeen = mapContainersSeen
+                    mapContainersSeen = mapContainersSeen,
+                    truncatedFlag = truncatedFlag
                 )
             }
         } else {
             val propagateReverse = reverseTopLevel && depth < 9 && !isScrollableListContainer(node) && (count == 1 || !isOverlayLayerContainer(node))
             for (i in 0 until count) {
-                if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) break
+                if (out.size >= maxNodes || visitedCounter[0] >= maxVisitedNodes) {
+                    truncatedFlag?.set(0, true)
+                    break
+                }
                 val child = try { node.getChild(i) } catch (_: Exception) { null } ?: continue
                 collectNodes(
                     node = child,
@@ -840,7 +867,8 @@ object RideParser {
                     visitedCounter = visitedCounter,
                     filterInvisible = filterInvisible,
                     is99MapStrategy = is99MapStrategy,
-                    mapContainersSeen = mapContainersSeen
+                    mapContainersSeen = mapContainersSeen,
+                    truncatedFlag = truncatedFlag
                 )
             }
         }
@@ -1258,6 +1286,7 @@ object RideParser {
         val fastMaxVisited = if (is99) 760 else 480
         val fastLines = ArrayList<String>(if (is99) 192 else 128)
         val fastVisited = intArrayOf(0)
+        val fastTruncated = booleanArrayOf(false)
         val mapContainersSeen = if (is99) mutableListOf<String>() else null
         collectNodes(
             node = root,
@@ -1269,30 +1298,35 @@ object RideParser {
             visitedCounter = fastVisited,
             filterInvisible = filterInvisibleNodes,
             is99MapStrategy = is99,
-            mapContainersSeen = mapContainersSeen
+            mapContainersSeen = mapContainersSeen,
+            truncatedFlag = fastTruncated
         )
-        evaluateWindowLines(fastLines, allowSinglePair = isInDrive || is99 || fastVisited[0] < fastMaxVisited)?.let {
+        val fastComplete = if (is99) {
+            !fastTruncated[0] && fastVisited[0] < fastMaxVisited && fastLines.size < (fastMaxNodes - 10)
+        } else {
+            fastVisited[0] < fastMaxVisited && fastLines.size < (fastMaxNodes - 10)
+        }
+        evaluateWindowLines(fastLines, allowSinglePair = isInDrive || is99 || fastComplete)?.let {
             if (is99) {
                 ClickCertoDiagLog.logThrottled(
                     key = "99_extract_fast_ok",
                     tag = "99_PARSER",
-                    message = "FastPass 99: ${it.size} linhas, nós=${fastVisited[0]}/$fastMaxVisited, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.joinToString(",").orEmpty()}] txt=${compactTextsPreview(it)}",
+                    message = "FastPass 99: ${it.size} linhas, nós=${fastVisited[0]}/$fastMaxVisited, trunc=${fastTruncated[0]}, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.joinToString(",").orEmpty()}] txt=${compactTextsPreview(it)}",
                     minIntervalMs = 2_500L
                 )
             }
             return it
         }
 
-        // Se toda a janela já foi percorrida em fastLines sem truncar e não havia nem R$ nem botão, retorna imediato
-        if (fastVisited[0] < fastMaxVisited &&
-            fastLines.size < (fastMaxNodes - 10) &&
+        // Só encerra cedo quando toda a janela foi percorrida sem truncamento (incluindo mapas na 99) e não havia R$ nem botão
+        if (fastComplete &&
             !fastLines.any { it.contains("R$", ignoreCase = true) || isOfferButtonText(it) }
         ) {
             if (is99) {
                 ClickCertoDiagLog.logThrottled(
                     key = "99_extract_fast_empty",
                     tag = "99_PARSER",
-                    message = "99 descartada (sem R$ nem botão): nós=${fastVisited[0]}/$fastMaxVisited, txt=${fastLines.size}, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.joinToString(",").orEmpty()}] amostra=${compactTextsPreview(fastLines)}",
+                    message = "99 descartada (sem R$ nem botão, trunc=false): nós=${fastVisited[0]}/$fastMaxVisited, txt=${fastLines.size}, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.joinToString(",").orEmpty()}] amostra=${compactTextsPreview(fastLines)}",
                     minIntervalMs = 3_500L
                 )
             }
@@ -1402,9 +1436,10 @@ object RideParser {
             }
         }
 
-        // 3) Varredura profunda apenas se a passagem rápida atingiu o teto de nós ou havia botão sem pares completos
+        // 3) Varredura profunda se a passagem rápida truncou (inclusive dentro de mapa na 99) ou havia botão sem pares completos
         var deepVisitedCount = 0
-        if (fastVisited[0] >= fastMaxVisited || fastLines.size >= (fastMaxNodes - 10) || buttonNodes.isNotEmpty()) {
+        val deepTruncated = booleanArrayOf(false)
+        if (!fastComplete || buttonNodes.isNotEmpty()) {
             val deepLines = ArrayList<String>(if (is99) 240 else 160)
             val deepVisited = intArrayOf(0)
             val deepMaxVisited = if (is99) 1600 else 900
@@ -1418,7 +1453,8 @@ object RideParser {
                 visitedCounter = deepVisited,
                 filterInvisible = filterInvisibleNodes,
                 is99MapStrategy = is99,
-                mapContainersSeen = mapContainersSeen
+                mapContainersSeen = mapContainersSeen,
+                truncatedFlag = deepTruncated
             )
             deepVisitedCount = deepVisited[0]
             evaluateWindowLines(deepLines, allowSinglePair = true)?.let {
@@ -1426,7 +1462,7 @@ object RideParser {
                     ClickCertoDiagLog.logThrottled(
                         key = "99_extract_deep_ok",
                         tag = "99_PARSER",
-                        message = "DeepPass 99: ${it.size} linhas, nós=${deepVisited[0]}/$deepMaxVisited, mapas=${mapContainersSeen?.size ?: 0} txt=${compactTextsPreview(it)}",
+                        message = "DeepPass 99: ${it.size} linhas, nós=${deepVisited[0]}/$deepMaxVisited, trunc=${deepTruncated[0]}, mapas=${mapContainersSeen?.size ?: 0} txt=${compactTextsPreview(it)}",
                         minIntervalMs = 2_500L
                     )
                 }
@@ -1463,7 +1499,7 @@ object RideParser {
             ClickCertoDiagLog.logThrottled(
                 key = "99_extract_none",
                 tag = "99_PARSER",
-                message = "99 descartada em extractOfferCardLines: fast=${fastVisited[0]}/$fastMaxVisited, btn=${buttonNodes.size}(${btnVisited[0]}/$btnMaxVisited), deep=$deepVisitedCount, mapas=${mapContainersSeen?.distinct()?.joinToString(",").orEmpty()} amostra=${compactTextsPreview(fastLines)}",
+                message = "99 descartada em extractOfferCardLines: fast=${fastVisited[0]}/$fastMaxVisited(trunc=${fastTruncated[0]}), btn=${buttonNodes.size}(${btnVisited[0]}/$btnMaxVisited), deep=$deepVisitedCount(trunc=${deepTruncated[0]}), mapas=${mapContainersSeen?.distinct()?.joinToString(",").orEmpty()} amostra=${compactTextsPreview(fastLines)}",
                 minIntervalMs = 3_000L
             )
         }
@@ -2345,6 +2381,15 @@ object RideParser {
                     tripMin = singlePair.mins
                 }
             } else {
+                if (is99 && (distancesKm.isEmpty() || timesMin.isEmpty())) {
+                    ClickCertoDiagLog.logThrottled(
+                        key = "99_parse_missing_metrics",
+                        tag = "99_PARSER",
+                        message = "Oferta 99 descartada: km/min ausentes (dist=${distancesKm.size}, min=${timesMin.size}) — sem valores fictícios",
+                        minIntervalMs = 3_000L
+                    )
+                    return null
+                }
                 pickupKm = distancesKm.getOrElse(0) { 0.8 }
                 tripKm = distancesKm.getOrElse(1) { distancesKm.getOrElse(0) { 4.5 } }
                 pickupMin = timesMin.getOrElse(0) { 3 }

@@ -172,6 +172,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val ocrInProgress = AtomicBoolean(false)
     private val lastOcrAttemptByRegionMs = ConcurrentHashMap<String, Long>()
     private val ocrActiveOfferApps = ConcurrentHashMap<String, Long>()
+    private val ocrNoMatchCountByApp = ConcurrentHashMap<String, Int>()
+    private val activeOfferRideKey = ConcurrentHashMap<String, String>()
 
     private fun isOverlayReady(): Boolean = ::overlayManager.isInitialized
 
@@ -457,6 +459,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
         ocrActiveOfferApps.clear()
+        ocrNoMatchCountByApp.clear()
+        activeOfferRideKey.clear()
         ocrExtractor.clearRegionCache()
         ScreenCaptureOcrService.setSensitivePaused(true)
         hasVisibleMonitoredInLastScan = false
@@ -784,6 +788,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName erro ao ler árvore: ${t.javaClass.simpleName}: ${t.message?.take(60).orEmpty()}",
                 minIntervalMs = 3_000L
             )
+            if (appName == "99") {
+                maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "excecao_arvore")
+            }
             return false
         }
         if (cardLines.isEmpty()) {
@@ -795,7 +802,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     message = "99 árvore consultada ($refreshKey): 0 linhas de cartaz",
                     minIntervalMs = 3_500L
                 )
-                maybeRunOcrFallback(pkg, bounds, settings)
+                maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "arvore_vazia")
             }
             val nowMono = SystemClock.elapsedRealtime()
             val lastDiag = lastDiagByAppMs[appName] ?: 0L
@@ -819,13 +826,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     message = "99 árvore consultada ($refreshKey): ${cardLines.size} linhas, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount (oferta não validada)",
                     minIntervalMs = 3_000L
                 )
-                maybeRunOcrFallback(pkg, bounds, settings)
+                maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "oferta_nao_validada")
             }
             return false
         }
 
         // Acessibilidade leu a oferta com sucesso: assume controle normal sobre o overlay da 99
         ocrActiveOfferApps.remove(appKey)
+        ocrNoMatchCountByApp.remove(appKey)
         return handleDetectedOffer(
             pkg = pkg,
             appKey = appKey,
@@ -841,14 +849,49 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private fun maybeRunOcrFallback(
         pkg: String,
         bounds: Rect,
-        settings: DriverSettings
+        settings: DriverSettings,
+        triggerReason: String = "arvore_vazia"
     ) {
-        if (!DriverSettings.is99Package(pkg) || !settings.read99Enabled) return
-        if (!isServiceRunning || isSensitiveAppActive) return
-        if (!ScreenCaptureOcrService.isCaptureActive) return
+        if (!DriverSettings.is99Package(pkg)) return
+        if (!settings.read99Enabled) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_skip_disabled",
+                tag = "OCR",
+                message = "99 OCR pulado ($triggerReason): leitura da 99 desativada (read99Enabled=false)",
+                minIntervalMs = 6_000L
+            )
+            return
+        }
+        if (!isServiceRunning || isSensitiveAppActive) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_skip_guard",
+                tag = "OCR",
+                message = "99 OCR pulado ($triggerReason): serviceRunning=$isServiceRunning, pausaSeguranca=$isSensitiveAppActive",
+                minIntervalMs = 6_000L
+            )
+            return
+        }
+        if (!ScreenCaptureOcrService.isCaptureActive) {
+            val errDetail = ScreenCaptureOcrService.lastCaptureError?.let { " | erro=$it" }.orEmpty()
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_skip_inactive",
+                tag = "OCR",
+                message = "99 OCR pulado ($triggerReason): captura MediaProjection inativa$errDetail",
+                minIntervalMs = 6_000L
+            )
+            return
+        }
 
         val appKey = appSlotKey(pkg)
-        if (::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()) {
+        val hasOpen99Overlay = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
+        val isOcrOverlayOpen = hasOpen99Overlay && ocrActiveOfferApps.containsKey(appKey)
+        if (hasOpen99Overlay && !isOcrOverlayOpen) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_skip_a11y_popup",
+                tag = "OCR",
+                message = "99 OCR pulado ($triggerReason): pop-up A11Y já aberto",
+                minIntervalMs = 5_000L
+            )
             return
         }
 
@@ -859,18 +902,47 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             Rect(0, 0, dm.widthPixels, dm.heightPixels)
         }
         val region = TabletSplitOcrExtractor.resolveRegionForBounds(effectiveBounds, dm.widthPixels)
+        val minCooldownMs = if (isOcrOverlayOpen) 2_600L else 1_800L
         val nowMono = SystemClock.elapsedRealtime()
         val lastAttempt = lastOcrAttemptByRegionMs[region.name] ?: 0L
-        if ((nowMono - lastAttempt) < 1_800L) return
-        if (!ocrInProgress.compareAndSet(false, true)) return
+        if (lastAttempt > 0L && (nowMono - lastAttempt) < minCooldownMs) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_skip_cd_${region.name}",
+                tag = "OCR",
+                message = "99 OCR em cooldown (${region.label}): ${nowMono - lastAttempt}ms/${minCooldownMs}ms",
+                minIntervalMs = 6_000L
+            )
+            return
+        }
+        if (!ocrInProgress.compareAndSet(false, true)) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_skip_busy_${region.name}",
+                tag = "OCR",
+                message = "99 OCR pulado (${region.label}): leitura anterior ainda em andamento",
+                minIntervalMs = 5_000L
+            )
+            return
+        }
         lastOcrAttemptByRegionMs[region.name] = nowMono
 
         val accepted = ScreenCaptureOcrService.requestCaptureFrame { frame ->
             if (frame == null) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "ocr_frame_null_${region.name}",
+                    tag = "OCR",
+                    message = "99 OCR (${region.label}): frame=null (nenhuma imagem nova recebida do MediaProjection)",
+                    minIntervalMs = 4_000L
+                )
                 ocrInProgress.set(false)
                 return@requestCaptureFrame
             }
             if (!isServiceRunning || isSensitiveAppActive || !DriverSettings.is99Package(pkg)) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "ocr_frame_aborted_${region.name}",
+                    tag = "OCR",
+                    message = "99 OCR (${region.label}): frame descartado por pausa de segurança ou serviço parado",
+                    minIntervalMs = 4_000L
+                )
                 try {
                     if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
                 } catch (_: Throwable) {
@@ -899,7 +971,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                         if (!isSensitiveAppActive && isServiceRunning) {
                             handler.post {
                                 if (!isSensitiveAppActive && isServiceRunning) {
-                                    ocrActiveOfferApps[appKey] = SystemClock.elapsedRealtime()
+                                    ocrNoMatchCountByApp.remove(appKey)
                                     handleDetectedOffer(
                                         pkg = result.packageName,
                                         appKey = appKey,
@@ -908,7 +980,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                                         bounds = effectiveBounds,
                                         settings = getSettingsFast(),
                                         foundOfferPackages = null,
-                                        source = "OCR-${result.region.label}"
+                                        source = "OCR-${result.region.label}",
+                                        onShown = {
+                                            ocrActiveOfferApps[appKey] = SystemClock.elapsedRealtime()
+                                        }
                                     )
                                 }
                             }
@@ -918,13 +993,34 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     }
                 },
                 onNoMatch = { reg, lineCount ->
-                    if (lineCount > 0) {
+                    if (lineCount == 0) {
+                        ClickCertoDiagLog.logThrottled(
+                            key = "ocr_empty_${reg.name}",
+                            tag = "OCR",
+                            message = "99 OCR (${reg.label}): 0 linhas lidas pelo ML Kit (possível tela preta/FLAG_SECURE ou recorte vazio)",
+                            minIntervalMs = 4_500L
+                        )
+                    } else {
                         ClickCertoDiagLog.logThrottled(
                             key = "ocr_nomatch_${reg.name}",
                             tag = "OCR",
-                            message = "99 OCR (${reg.label}): $lineCount linhas sem oferta válida",
+                            message = "99 OCR (${reg.label}, $triggerReason): $lineCount linhas sem oferta válida",
                             minIntervalMs = 5_000L
                         )
+                        if (lineCount >= 2 && ocrActiveOfferApps.containsKey(appKey)) {
+                            val misses = (ocrNoMatchCountByApp[appKey] ?: 0) + 1
+                            ocrNoMatchCountByApp[appKey] = misses
+                            if (misses >= 3) {
+                                ClickCertoDiagLog.log(
+                                    "OCR",
+                                    "99 OCR (${reg.label}): oferta não visível em $misses leituras -> fechando pop-up OCR"
+                                )
+                                val prevRideKey = activeOfferRideKey.remove(appKey)
+                                if (prevRideKey != null) recentOfferShownMs.remove(prevRideKey)
+                                dismissOverlayTracking(appKey)
+                                clearOfferState(appKey)
+                            }
+                        }
                     }
                     safeReleaseFrame()
                 },
@@ -940,6 +1036,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             )
         }
         if (!accepted) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_not_accepted_${region.name}",
+                tag = "OCR",
+                message = "99 OCR (${region.label}, $triggerReason): solicitação recusada pelo ScreenCaptureOcrService",
+                minIntervalMs = 5_000L
+            )
             ocrInProgress.set(false)
         }
     }
@@ -952,7 +1054,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         bounds: Rect,
         settings: DriverSettings,
         foundOfferPackages: MutableSet<String>?,
-        source: String = "A11Y"
+        source: String = "A11Y",
+        onShown: (() -> Unit)? = null
     ): Boolean {
         val now = System.currentTimeMillis()
         val sameRideCooldownMs = 30_000L
@@ -993,26 +1096,28 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         val lastShownSame = recentOfferShownMs[rideIdentityKey] ?: 0L
         val popupCooldownMs = if (appName == "99") {
-            if (hasRealOrigin || hasRealDest) 12_000L else 0L
+            if (hasRealOrigin || hasRealDest) 10_000L else 5_000L
         } else {
             sameRideCooldownMs
         }
+        val visibleCooldownMs = if (appName == "99") popupCooldownMs else sameRideCooldownMs
+        val dismissedCooldownMs = if (appName == "99") 12_000L else sameRideCooldownMs
         val withinSameRideWindow = popupCooldownMs > 0L && lastShownSame > 0L && (now - lastShownSame) < popupCooldownMs
         val dismissedSig = dismissedOfferSignatures[appKey]
         val dismissedAt = dismissedOfferTimestamps[appKey] ?: 0L
         val recentlyDismissedSame = (dismissedSig == signature || dismissedSig == rideIdentityKey) &&
-            (now - dismissedAt) < sameRideCooldownMs
+            (now - dismissedAt) < dismissedCooldownMs
         val lastSig = lastOfferSignatures[appKey]
         val lastRideKey = lastRideIdentityKeys[appKey]
         val isSameOfferStillVisible = (signature == lastSig || rideIdentityKey == lastRideKey) &&
-            (now - (lastOfferTimestamps[appKey] ?: 0L)) < sameRideCooldownMs
+            (now - (lastOfferTimestamps[appKey] ?: 0L)) < visibleCooldownMs
         val nowMono = SystemClock.elapsedRealtime()
         if (withinSameRideWindow || isSameOfferStillVisible || recentlyDismissedSame) {
             if (appName == "99") {
                 ClickCertoDiagLog.logThrottled(
                     key = "offer_suppressed_99",
                     tag = "99",
-                    message = "Oferta 99 repetida/suprimida [$source] (janela=$withinSameRideWindow, visivel=$isSameOfferStillVisible, fechada=$recentlyDismissedSame, key=$rideIdentityKey)",
+                    message = "Oferta 99 repetida/suprimida [$source] (janela=$withinSameRideWindow, visivel=$isSameOfferStillVisible, fechada=$recentlyDismissedSame, cd=${popupCooldownMs}ms, key=$rideIdentityKey)",
                     minIntervalMs = 4_000L
                 )
             }
@@ -1029,6 +1134,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         dismissedOfferTimestamps.remove(appKey)
         activeOfferShownMs[appKey] = nowMono
         activeOfferLastSeenMs[appKey] = nowMono
+        activeOfferRideKey[appKey] = rideIdentityKey
         missedOfferScanCount[appKey] = 0
         foundOfferPackages?.add(appKey)
 
@@ -1084,6 +1190,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     }
                 }
             )
+            onShown?.invoke()
         } else {
             ClickCertoDiagLog.log("POPUP", "ERRO: overlayManager não inicializado para $appName")
         }
@@ -1575,6 +1682,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferLastSeenMs.remove(appKey)
         missedOfferScanCount.remove(appKey)
         ocrActiveOfferApps.remove(appKey)
+        ocrNoMatchCountByApp.remove(appKey)
+        activeOfferRideKey.remove(appKey)
     }
 
     private fun dismissOverlayTracking(appKey: String) {
@@ -1634,9 +1743,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
             val missed = (missedOfferScanCount[appKey] ?: 0) + 1
             missedOfferScanCount[appKey] = missed
-            // A corrida sumiu da tela (expirou, foi pega por outro ou voltou ao mapa)
+            // A corrida sumiu da tela (expirou, foi pega por outro ou voltou ao mapa).
+            // Para a 99, exige estabilidade maior para evitar piscar/fechar em oscilações rápidas da árvore
+            // e libera recentOfferShownMs caso tenha sido fechada automaticamente por flicker.
+            val is99Slot = appKey == DriverSettings.PACKAGE_99
+            val requiredMisses = if (is99Slot) 4 else 2
+            val minShownMs = if (is99Slot) 900L else 350L
+            val minSinceLastSeenMs = if (is99Slot) 750L else 250L
             if (isOverlayOpen) {
-                if (sinceShown >= 350L && sinceLastSeen >= 250L && missed >= 2) {
+                if (sinceShown >= minShownMs && sinceLastSeen >= minSinceLastSeenMs && missed >= requiredMisses) {
+                    if (is99Slot) {
+                        val prevRideKey = activeOfferRideKey.remove(appKey)
+                        if (prevRideKey != null) recentOfferShownMs.remove(prevRideKey)
+                    }
                     dismissOverlayTracking(appKey)
                     clearOfferState(appKey)
                 }
@@ -1951,15 +2070,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val area = if (bounds.width() > 0 && bounds.height() > 0) {
                 bounds.width().toLong() * bounds.height().toLong()
             } else fullScreenArea
-            val isFloatingOverlay = winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
-                (fullScreenArea > 0L && area in 1L until (fullScreenArea * 82L / 100L))
+            val isFloatingOverlay = winType == AccessibilityWindowInfo.TYPE_SYSTEM
+            val isSplitPane = winType == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                fullScreenArea > 0L &&
+                area in 1L until (fullScreenArea * 90L / 100L)
             val tier = when {
                 isFloatingOverlay -> 0
                 priorityPkg != null && isSameMonitoredApp(pkg, priorityPkg) -> 1
                 else -> 2
             }
-            Triple(Triple(tier, idx, pkg), Triple(window, root, bounds), isFloatingOverlay)
-        }.sortedWith(compareBy<Triple<Triple<Int, Int, String>, Triple<AccessibilityWindowInfo, AccessibilityNodeInfo, Rect>, Boolean>> { it.first.first }.thenBy { it.first.second })
+            Triple(Triple(tier, idx, pkg), Triple(window, root, bounds), Triple(isFloatingOverlay, isSplitPane, winType))
+        }.sortedWith(compareBy<Triple<Triple<Int, Int, String>, Triple<AccessibilityWindowInfo, AccessibilityNodeInfo, Rect>, Triple<Boolean, Boolean, Int>>> { it.first.first }.thenBy { it.first.second })
 
         for (entry in resolvedEntries) {
             val idx = entry.first.second
@@ -1967,12 +2088,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val window = entry.second.first
             val root = entry.second.second
             val bounds = entry.second.third
-            val isFloating = entry.third
+            val isFloating = entry.third.first
+            val isSplitPane = entry.third.second
+            val winType = entry.third.third
             anyMonitoredVisible = true
             if (DriverSettings.is99Package(pkg)) {
                 any99Visible = true
                 if (isFloating) {
-                    ClickCertoDiagLog.logThrottled("99_float_win", "JANELA", "Janela flutuante da 99 identificada (${bounds.width()}x${bounds.height()})", 4000L)
+                    ClickCertoDiagLog.logThrottled("99_float_win", "JANELA", "Janela flutuante (overlay TYPE_SYSTEM) da 99 (${bounds.width()}x${bounds.height()}, tier=${entry.first.first})", 4000L)
+                } else if (isSplitPane) {
+                    ClickCertoDiagLog.logThrottled("99_split_win", "JANELA", "Painel 99 em tela dividida (${bounds.left},${bounds.top} ${bounds.width()}x${bounds.height()}, type=$winType, tier=${entry.first.first})", 4000L)
                 }
             }
             val appKey = appSlotKey(pkg)
@@ -2343,6 +2468,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
+        ocrActiveOfferApps.clear()
+        ocrNoMatchCountByApp.clear()
+        activeOfferRideKey.clear()
         floatingClicker?.hide(preserveSavedState = true)
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
@@ -2367,6 +2495,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
+        ocrActiveOfferApps.clear()
+        ocrNoMatchCountByApp.clear()
+        activeOfferRideKey.clear()
         floatingClicker?.hide(preserveSavedState = true)
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
@@ -2401,6 +2532,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             voiceSpeaker.shutdown()
         }
         ocrActiveOfferApps.clear()
+        ocrNoMatchCountByApp.clear()
+        activeOfferRideKey.clear()
         ocrExtractor.close()
     }
 }

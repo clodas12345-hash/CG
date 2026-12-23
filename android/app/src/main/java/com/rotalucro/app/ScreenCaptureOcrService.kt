@@ -117,10 +117,34 @@ class ScreenCaptureOcrService : Service() {
          */
         fun requestCaptureFrame(onResult: (CapturedFrame?) -> Unit): Boolean {
             if (sensitivePaused) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "ocr_req_paused",
+                    tag = "OCR",
+                    message = "Captura OCR recusada: pausa de segurança ativa",
+                    minIntervalMs = 5_000L
+                )
                 return false
             }
-            val instance = currentInstance ?: return false
-            if (!isCaptureActive) return false
+            val instance = currentInstance
+            if (instance == null) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "ocr_req_noinst",
+                    tag = "OCR",
+                    message = "Captura OCR recusada: ScreenCaptureOcrService não instanciado",
+                    minIntervalMs = 5_000L
+                )
+                return false
+            }
+            if (!isCaptureActive) {
+                val errDetail = lastCaptureError?.let { " ($it)" }.orEmpty()
+                ClickCertoDiagLog.logThrottled(
+                    key = "ocr_req_inactive",
+                    tag = "OCR",
+                    message = "Captura OCR recusada: captura inativa$errDetail",
+                    minIntervalMs = 5_000L
+                )
+                return false
+            }
             return instance.captureLatestFrameAsync(onResult)
         }
     }
@@ -140,7 +164,8 @@ class ScreenCaptureOcrService : Service() {
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            ClickCertoDiagLog.log("OCR", "MediaProjection encerrado pelo sistema (onStop)")
+            lastCaptureError = "MediaProjection encerrado pelo sistema (onStop)"
+            ClickCertoDiagLog.log("OCR", lastCaptureError!!)
             releaseProjectionResources()
             stopForegroundAndSelf()
         }
@@ -365,12 +390,36 @@ class ScreenCaptureOcrService : Service() {
     }
 
     private fun captureLatestFrameAsync(onResult: (CapturedFrame?) -> Unit): Boolean {
-        if (!isCaptureActive || sensitivePaused || !isScreenInteractive()) return false
+        if (!isCaptureActive) {
+            ClickCertoDiagLog.logThrottled("ocr_async_inactive", "OCR", "Captura OCR ignorada: captura inativa", 5_000L)
+            return false
+        }
+        if (sensitivePaused) {
+            ClickCertoDiagLog.logThrottled("ocr_async_paused", "OCR", "Captura OCR ignorada: pausa de segurança", 5_000L)
+            return false
+        }
+        if (!isScreenInteractive()) {
+            ClickCertoDiagLog.logThrottled("ocr_async_screenoff", "OCR", "Captura OCR ignorada: tela apagada/não interativa", 5_000L)
+            return false
+        }
         val nowMono = SystemClock.elapsedRealtime()
-        if ((nowMono - lastFrameAttemptMs) < MIN_CAPTURE_INTERVAL_MS) return false
+        val elapsed = nowMono - lastFrameAttemptMs
+        if (lastFrameAttemptMs > 0L && elapsed < MIN_CAPTURE_INTERVAL_MS) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_async_cooldown",
+                tag = "OCR",
+                message = "Captura OCR em cooldown (${elapsed}ms/${MIN_CAPTURE_INTERVAL_MS}ms)",
+                minIntervalMs = 6_000L
+            )
+            return false
+        }
         lastFrameAttemptMs = nowMono
 
-        val h = synchronized(captureLock) { captureHandler } ?: return false
+        val h = synchronized(captureLock) { captureHandler }
+        if (h == null) {
+            ClickCertoDiagLog.logThrottled("ocr_async_nohandler", "OCR", "Captura OCR ignorada: thread de captura indisponível", 5_000L)
+            return false
+        }
         return h.post {
             val frame = acquireLatestBitmapSafely()
             onResult(frame)
@@ -378,12 +427,23 @@ class ScreenCaptureOcrService : Service() {
     }
 
     private fun acquireLatestBitmapSafely(): CapturedFrame? {
-        if (sensitivePaused || !isCaptureActive || !isScreenInteractive()) return null
+        if (sensitivePaused || !isCaptureActive || !isScreenInteractive()) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_acq_guard",
+                tag = "OCR",
+                message = "Frame OCR descartado antes da leitura (paused=$sensitivePaused, active=$isCaptureActive, screenOn=${isScreenInteractive()})",
+                minIntervalMs = 5_000L
+            )
+            return null
+        }
         val reader: ImageReader
         val currentScreenW: Int
         val currentScreenH: Int
         synchronized(captureLock) {
-            val r = imageReader ?: return null
+            val r = imageReader ?: run {
+                ClickCertoDiagLog.logThrottled("ocr_acq_noreader", "OCR", "Frame OCR descartado: imageReader=null", 5_000L)
+                return null
+            }
             if (!isCaptureActive) return null
             // Atualiza dimensões se o tablet rotacionar durante o uso
             val (sw, sh, _) = try {
@@ -392,6 +452,7 @@ class ScreenCaptureOcrService : Service() {
                 Triple(realScreenWidth, realScreenHeight, 0)
             }
             if ((sw > sh) != (realScreenWidth > realScreenHeight)) {
+                ClickCertoDiagLog.logThrottled("ocr_acq_rot", "OCR", "Rotação detectada (${realScreenWidth}x${realScreenHeight} -> ${sw}x${sh}), reconfigurando VirtualDisplay", 4_000L)
                 reconfigureVirtualDisplayLocked(sw, sh)
                 return null
             }
@@ -406,22 +467,40 @@ class ScreenCaptureOcrService : Service() {
             ClickCertoDiagLog.logThrottled(
                 key = "ocr_acquire_err",
                 tag = "OCR",
-                message = "Erro acquireLatestImage: ${t.javaClass.simpleName}",
+                message = "Erro acquireLatestImage: ${t.javaClass.simpleName}: ${t.message?.take(50).orEmpty()}",
                 minIntervalMs = 5_000L
             )
             return null
-        } ?: return null
+        }
+        if (image == null) {
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_acquire_null",
+                tag = "OCR",
+                message = "acquireLatestImage() retornou null (sem novo frame composto / tela estática)",
+                minIntervalMs = 4_000L
+            )
+            return null
+        }
 
         return try {
             val planes = image.planes
-            if (planes.isEmpty()) return null
+            if (planes.isEmpty()) {
+                ClickCertoDiagLog.logThrottled("ocr_acq_noplanes", "OCR", "Frame OCR descartado: image.planes vazio", 5_000L)
+                return null
+            }
             val plane = planes[0]
-            val buffer = plane.buffer ?: return null
+            val buffer = plane.buffer ?: run {
+                ClickCertoDiagLog.logThrottled("ocr_acq_nobuf", "OCR", "Frame OCR descartado: plane.buffer=null", 5_000L)
+                return null
+            }
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
             val imgWidth = image.width
             val imgHeight = image.height
-            if (imgWidth <= 0 || imgHeight <= 0 || pixelStride <= 0) return null
+            if (imgWidth <= 0 || imgHeight <= 0 || pixelStride <= 0) {
+                ClickCertoDiagLog.logThrottled("ocr_acq_baddim", "OCR", "Frame OCR descartado: dimensões inválidas (${imgWidth}x${imgHeight}, stride=$pixelStride)", 5_000L)
+                return null
+            }
 
             val rowPadding = (rowStride - pixelStride * imgWidth).coerceAtLeast(0)
             val paddedWidth = imgWidth + (rowPadding / pixelStride)
