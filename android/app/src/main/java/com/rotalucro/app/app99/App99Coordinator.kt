@@ -32,14 +32,14 @@ class App99Coordinator(
     }
 
     fun notifyUserDismissed(packageName: String, signature: String?) {
-        val appKey = DriverSettings.canonicalPackageName(packageName)
+        val appKey = DriverSettings.appSlotKey(packageName)
         stateMachine.markDismissed(appKey, signature)
         outputSink?.onApp99OfferDismissed(appKey)
         logDiag("COORD", "Oferta dispensada pelo usuário em $packageName")
     }
 
     fun resetState(packageName: String) {
-        val appKey = DriverSettings.canonicalPackageName(packageName)
+        val appKey = DriverSettings.appSlotKey(packageName)
         stateMachine.clearState(appKey)
         logDiag("COORD", "Estado reiniciado para $packageName")
     }
