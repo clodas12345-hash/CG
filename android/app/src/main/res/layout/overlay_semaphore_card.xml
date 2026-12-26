@@ -1,205 +1,326 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/overlayCardRoot"
-    android:layout_width="wrap_content"
+    android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="#EE0A0F17"
-    android:elevation="12dp"
-    android:orientation="vertical"
-    android:padding="10dp">
+    android:background="#F53B0617"
+    android:elevation="16dp"
+    android:orientation="vertical">
 
-    <!-- Linha 1: R$/km + botão fechar -->
+    <!-- Faixa superior colorida do semáforo (ex: Ruim · Recusar | InDrive · InDrive Carro) -->
     <LinearLayout
+        android:id="@+id/overlayHeaderBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <View
-            android:id="@+id/barPerKm"
-            android:layout_width="4dp"
-            android:layout_height="20dp"
-            android:background="#22C55E" />
-
-        <TextView
-            android:id="@+id/tvOverlayPerKm"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="2,15"
-            android:textColor="#FFFFFF"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="3dp"
-            android:layout_weight="1"
-            android:text="/km"
-            android:textColor="#CBD5E1"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/tvOverlayClose"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:gravity="center"
-            android:text="✕"
-            android:textColor="#E2E8F0"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Linha 2: R$/hora -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <View
-            android:id="@+id/barPerHour"
-            android:layout_width="4dp"
-            android:layout_height="18dp"
-            android:background="#22C55E" />
-
-        <TextView
-            android:id="@+id/tvOverlayPerHour"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="79,72"
-            android:textColor="#FFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="3dp"
-            android:text="/hr"
-            android:textColor="#CBD5E1"
-            android:textSize="12sp" />
-    </LinearLayout>
-
-    <!-- Linha 3: R$/min + Lucro líquido -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <View
-            android:id="@+id/barPerMin"
-            android:layout_width="4dp"
-            android:layout_height="16dp"
-            android:background="#22C55E" />
-
-        <TextView
-            android:id="@+id/tvOverlayPerMin"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="1,33"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="2dp"
-            android:text="/min"
-            android:textColor="#CBD5E1"
-            android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/tvOverlayNet"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:gravity="end"
-            android:text="Líq 20,39"
-            android:textColor="#86EFAC"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Linha 4: Nota do passageiro + valor bruto -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <View
-            android:id="@+id/barRating"
-            android:layout_width="4dp"
-            android:layout_height="16dp"
-            android:background="#FACC15" />
-
-        <TextView
-            android:id="@+id/tvOverlayRating"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="4,87 ★"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvOverlayFare"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:gravity="end"
-            android:text="R$ 29,23"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Rodapé compacto: App/Categoria + Tempo total e Distância total -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="7dp"
-        android:background="#99000000"
+        android:background="#F40B47"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="6dp"
-        android:paddingVertical="4dp">
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:id="@+id/tvOverlayVerdictIcon"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="✕"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvOverlayVerdictLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Ruim · Recusar"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvOverlayApp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="#1E293B"
-            android:paddingHorizontal="5dp"
-            android:paddingVertical="2dp"
-            android:text="99 Pop"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvOverlaySummary"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
             android:gravity="end"
-            android:text="0h22m · 13,6km"
-            android:textColor="#F1F5F9"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:maxLines="1"
+            android:text="InDrive · Carro"
+            android:textColor="#F8FFFFFF"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <!-- Corpo principal do card -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="12dp">
+
+        <!-- Linha 1: Ganho por km | Ganho por hora -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <!-- Coluna esquerda: Ganho por km -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Ganho por km"
+                    android:textColor="#D9E2E8F0"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:gravity="bottom"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvOverlayPerKm"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="R$ 1,36"
+                        android:textColor="#FDA4AF"
+                        android:textSize="21sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvOverlayPerKmUnit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginBottom="2dp"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:text="/km"
+                        android:textColor="#CCFFFFFF"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvOverlayNetPerKm"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:text="Líq: R$ 0,71/km"
+                    android:textColor="#B8E2E8F0"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <!-- Coluna direita: Ganho por hora -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Ganho por hora"
+                    android:textColor="#D9E2E8F0"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:gravity="bottom"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvOverlayPerHour"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="R$ 29,70"
+                        android:textColor="#FDA4AF"
+                        android:textSize="21sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvOverlayPerHourUnit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginBottom="2dp"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:text="/h"
+                        android:textColor="#CCFFFFFF"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvOverlayNetPerHour"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:text="Líq: R$ 15,47/h"
+                    android:textColor="#B8E2E8F0"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Divisor 1 -->
+        <View
+            android:id="@+id/overlayDivider1"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="11dp"
+            android:layout_marginBottom="9dp"
+            android:background="#33FFFFFF" />
+
+        <!-- Linha 2: Dist. Total | Tempo Total | Lucro Líq. -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:text="Dist. Total"
+                    android:textColor="#CCE2E8F0"
+                    android:textSize="10.5sp" />
+
+                <TextView
+                    android:id="@+id/tvOverlayTotalDist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:text="14.6 km"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:text="Tempo Total"
+                    android:textColor="#CCE2E8F0"
+                    android:textSize="10.5sp" />
+
+                <TextView
+                    android:id="@+id/tvOverlayTotalTime"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:text="40 min"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:text="Lucro Líq."
+                    android:textColor="#CCE2E8F0"
+                    android:textSize="10.5sp" />
+
+                <TextView
+                    android:id="@+id/tvOverlayNet"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:text="R$ 10,31"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Linha de motivo do veredito -->
+        <TextView
+            android:id="@+id/tvOverlayReason"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:maxLines="2"
+            android:text="Abaixo do mínimo por km e por hora."
+            android:textColor="#E8FFFFFF"
+            android:textSize="11.5sp" />
+
+        <!-- Divisor 2 -->
+        <View
+            android:id="@+id/overlayDivider2"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="9dp"
+            android:layout_marginBottom="8dp"
+            android:background="#33FFFFFF" />
+
+        <!-- Rodapé para fechar com 1 toque -->
+        <TextView
+            android:id="@+id/tvOverlayFooter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:lineSpacingExtra="2dp"
+            android:text="Toque em qualquer ponto da tela para fechar este\npop-up e acessar a corrida"
+            android:textColor="#F0FFFFFF"
+            android:textSize="11.5sp" />
     </LinearLayout>
 
 </LinearLayout>

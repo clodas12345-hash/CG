@@ -68,54 +68,87 @@ class FloatingOverlayManager(private val context: Context) {
         }
     }
 
-    private fun makeCardBackground(verdict: RideVerdict, density: Float): GradientDrawable {
-        val fillColor = when (verdict) {
-            RideVerdict.GREEN -> Color.parseColor("#F2098A3D")
-            RideVerdict.YELLOW -> Color.parseColor("#F2A16207")
-            RideVerdict.RED -> Color.parseColor("#F2991B1B")
-        }
-        val strokeColor = when (verdict) {
-            RideVerdict.GREEN -> Color.parseColor("#4ADE80")
-            RideVerdict.YELLOW -> Color.parseColor("#FACC15")
-            RideVerdict.RED -> Color.parseColor("#F87171")
-        }
+    private data class VerdictPalette(
+        val headerHex: String,
+        val bodyHex: String,
+        val borderHex: String,
+        val heroHex: String,
+        val iconSymbol: String
+    )
+
+    private fun verdictPalette(verdict: RideVerdict): VerdictPalette = when (verdict) {
+        RideVerdict.GREEN -> VerdictPalette(
+            headerHex = "#10B981",
+            bodyHex = "#F5052E16",
+            borderHex = "#047857",
+            heroHex = "#6EE7B7",
+            iconSymbol = "✓"
+        )
+        RideVerdict.YELLOW -> VerdictPalette(
+            headerHex = "#D97706",
+            bodyHex = "#F5361C06",
+            borderHex = "#B45309",
+            heroHex = "#FDE68A",
+            iconSymbol = "!"
+        )
+        RideVerdict.RED -> VerdictPalette(
+            headerHex = "#F40B47",
+            bodyHex = "#F53B0617",
+            borderHex = "#BE123C",
+            heroHex = "#FDA4AF",
+            iconSymbol = "✕"
+        )
+    }
+
+    private fun makeCardBackground(palette: VerdictPalette, density: Float): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 12f * density
-            setColor(fillColor)
-            setStroke((3.5f * density).toInt().coerceAtLeast(5), strokeColor)
+            cornerRadius = 14f * density
+            setColor(Color.parseColor(palette.bodyHex))
+            setStroke((1.5f * density).toInt().coerceAtLeast(2), Color.parseColor(palette.borderHex))
         }
     }
 
-    private fun makeBarDrawable(colorHex: String, density: Float): GradientDrawable {
+    private fun makeHeaderBackground(palette: VerdictPalette, density: Float): GradientDrawable {
+        val r = 13f * density
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 3f * density
-            setColor(Color.parseColor(colorHex))
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setColor(Color.parseColor(palette.headerHex))
         }
     }
 
-    private fun metricColor(value: Double, greenMin: Double, yellowMin: Double): String {
-        return when {
-            value >= greenMin -> "#22C55E"
-            value >= yellowMin -> "#FACC15"
-            else -> "#EF4444"
+    private fun makeIconCircleDrawable(density: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.TRANSPARENT)
+            setStroke((1.8f * density).toInt().coerceAtLeast(2), Color.WHITE)
         }
     }
 
-    private fun ratingColor(ratingRaw: String): String {
-        val rating = ratingRaw.replace(",", ".").toDoubleOrNull() ?: return "#94A3B8"
-        return when {
-            rating >= 4.88 -> "#22C55E"
-            rating >= 4.65 -> "#FACC15"
-            else -> "#EF4444"
+    private fun buildVerdictReason(calc: RideCalculation, settings: DriverSettings): String {
+        val refPerKm = if (settings.evaluateOn == "net") calc.netPerKm else calc.grossPerKm
+        val refPerHour = if (settings.evaluateOn == "net") calc.netPerHour else calc.grossPerHour
+        val yellowKm = minOf(settings.minPerKmYellow, settings.minPerKmGreen)
+        val yellowHour = minOf(settings.minPerHourYellow, settings.minPerHourGreen)
+        val badKm = refPerKm < yellowKm
+        val badHour = refPerHour < yellowHour
+        return when (calc.verdict) {
+            RideVerdict.RED -> when {
+                badKm && badHour -> "Abaixo do mínimo por km e por hora."
+                badKm -> "Abaixo do mínimo por km."
+                else -> "Abaixo do mínimo por hora."
+            }
+            RideVerdict.YELLOW -> when {
+                refPerKm < settings.minPerKmGreen && refPerHour < settings.minPerHourGreen ->
+                    "Entre o mínimo e a meta ideal por km e hora."
+                refPerKm < settings.minPerKmGreen ->
+                    "Ganho por hora ok, mas km abaixo da meta ideal."
+                else ->
+                    "Ganho por km ok, mas hora abaixo da meta ideal."
+            }
+            RideVerdict.GREEN -> "Acima da meta ideal por km e por hora."
         }
-    }
-
-    private fun formatDurationCompact(totalMin: Int): String {
-        val hours = totalMin / 60
-        val mins = totalMin % 60
-        return String.format(Locale("pt", "BR"), "%dh%02dm", hours, mins)
     }
 
     @SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
@@ -150,66 +183,53 @@ class FloatingOverlayManager(private val context: Context) {
             view.alpha = 1f
 
             val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-            val ptBr = Locale("pt", "BR")
+            val palette = verdictPalette(calc.verdict)
 
             val root = view.findViewById<LinearLayout>(R.id.overlayCardRoot)
-            root.visibility = View.VISIBLE
-            root.background = makeCardBackground(calc.verdict, density)
-
-            val barPerKm = view.findViewById<View>(R.id.barPerKm)
-            val barPerHour = view.findViewById<View>(R.id.barPerHour)
-            val barPerMin = view.findViewById<View>(R.id.barPerMin)
-            val barRating = view.findViewById<View>(R.id.barRating)
-
+            val headerBar = view.findViewById<LinearLayout>(R.id.overlayHeaderBar)
+            val tvIcon = view.findViewById<TextView>(R.id.tvOverlayVerdictIcon)
+            val tvVerdictLabel = view.findViewById<TextView>(R.id.tvOverlayVerdictLabel)
+            val tvApp = view.findViewById<TextView>(R.id.tvOverlayApp)
             val tvPerKm = view.findViewById<TextView>(R.id.tvOverlayPerKm)
             val tvPerHour = view.findViewById<TextView>(R.id.tvOverlayPerHour)
-            val tvPerMin = view.findViewById<TextView>(R.id.tvOverlayPerMin)
+            val tvNetPerKm = view.findViewById<TextView>(R.id.tvOverlayNetPerKm)
+            val tvNetPerHour = view.findViewById<TextView>(R.id.tvOverlayNetPerHour)
+            val tvTotalDist = view.findViewById<TextView>(R.id.tvOverlayTotalDist)
+            val tvTotalTime = view.findViewById<TextView>(R.id.tvOverlayTotalTime)
             val tvNet = view.findViewById<TextView>(R.id.tvOverlayNet)
-            val tvRating = view.findViewById<TextView>(R.id.tvOverlayRating)
-            val tvFare = view.findViewById<TextView>(R.id.tvOverlayFare)
-            val tvApp = view.findViewById<TextView>(R.id.tvOverlayApp)
-            val tvSummary = view.findViewById<TextView>(R.id.tvOverlaySummary)
+            val tvReason = view.findViewById<TextView>(R.id.tvOverlayReason)
 
-            val yellowKm = minOf(settings.minPerKmYellow, settings.minPerKmGreen)
-            val yellowHour = minOf(settings.minPerHourYellow, settings.minPerHourGreen)
+            val strokePx = (1.5f * density).toInt().coerceAtLeast(2)
+            root.visibility = View.VISIBLE
+            root.setPadding(strokePx, strokePx, strokePx, strokePx)
+            root.background = makeCardBackground(palette, density)
+            headerBar.background = makeHeaderBackground(palette, density)
+            tvIcon.background = makeIconCircleDrawable(density)
+            tvIcon.text = palette.iconSymbol
+            tvVerdictLabel.text = calc.verdictLabel
 
-            barPerKm.background = makeBarDrawable(
-                metricColor(calc.grossPerKm, settings.minPerKmGreen, yellowKm),
-                density
-            )
-            barPerHour.background = makeBarDrawable(
-                metricColor(calc.grossPerHour, settings.minPerHourGreen, yellowHour),
-                density
-            )
-            barPerMin.background = makeBarDrawable(
-                metricColor(calc.grossPerMin, settings.minPerHourGreen / 60.0, yellowHour / 60.0),
-                density
-            )
-            barRating.background = makeBarDrawable(ratingColor(offer.passengerRating), density)
-
-            tvPerKm.text = String.format(ptBr, "%.2f", calc.grossPerKm)
-            tvPerHour.text = String.format(ptBr, "%.2f", calc.grossPerHour)
-            tvPerMin.text = String.format(ptBr, "%.2f", calc.grossPerMin)
-            tvNet.text = String.format(ptBr, "Líq %.2f", calc.netProfitBRL)
-            tvNet.setTextColor(
-                if (calc.netProfitBRL >= 0) Color.parseColor("#DCFCE7") else Color.parseColor("#FEE2E2")
-            )
-
-            val ratingLabel = if (offer.passengerRating == "—" || offer.passengerRating.isBlank()) {
-                "— ★"
-            } else {
-                "${offer.passengerRating.replace(".", ",")} ★"
-            }
-            tvRating.text = ratingLabel
-            tvFare.text = RideCalculator.formatBRL(offer.fareBRL)
-
-            val categoryShort = offer.category.take(12)
+            val categoryClean = offer.category.trim()
             tvApp.text = when {
-                categoryShort == "Padrão" -> offer.appName
-                categoryShort.startsWith(offer.appName, ignoreCase = true) -> categoryShort
-                else -> "${offer.appName} $categoryShort"
+                categoryClean.isBlank() || categoryClean.equals("Padrão", ignoreCase = true) -> offer.appName
+                else -> "${offer.appName} · $categoryClean"
             }
-            tvSummary.text = "${formatDurationCompact(calc.totalTimeMin)} · ${String.format(ptBr, "%.2f", calc.totalDistanceKm)}km"
+
+            val heroColor = Color.parseColor(palette.heroHex)
+            tvPerKm.setTextColor(heroColor)
+            tvPerHour.setTextColor(heroColor)
+
+            tvPerKm.text = RideCalculator.formatBRL(calc.grossPerKm)
+            tvPerHour.text = RideCalculator.formatBRL(calc.grossPerHour)
+            tvNetPerKm.text = "Líq: ${RideCalculator.formatBRL(calc.netPerKm)}/km"
+            tvNetPerHour.text = "Líq: ${RideCalculator.formatBRL(calc.netPerHour)}/h"
+
+            tvTotalDist.text = String.format(Locale.US, "%.1f km", calc.totalDistanceKm)
+            tvTotalTime.text = "${calc.totalTimeMin} min"
+            tvNet.text = RideCalculator.formatBRL(calc.netProfitBRL)
+            tvNet.setTextColor(
+                if (calc.netProfitBRL >= 0) Color.WHITE else Color.parseColor("#FDA4AF")
+            )
+            tvReason.text = buildVerdictReason(calc, settings)
 
             val (screenW, screenH) = getScreenSize()
             val validBounds = windowBounds.width() >= (100 * density).toInt() &&
@@ -228,16 +248,26 @@ class FloatingOverlayManager(private val context: Context) {
             val isMultiWindowSplit = isHorizontalSplit || isVerticalSplit
 
             val desiredWidth = when {
-                isTabletDevice && !isMultiWindowSplit -> (260 * density).toInt()
-                isHorizontalSplit && safeWidth < (screenW * 0.40f) -> (210 * density).toInt()
-                else -> (224 * density).toInt()
+                isTabletDevice && !isMultiWindowSplit -> (360 * density).toInt()
+                isHorizontalSplit && safeWidth < (screenW * 0.40f) -> (260 * density).toInt()
+                isHorizontalSplit -> (300 * density).toInt()
+                else -> (332 * density).toInt()
             }
-            val maxPaneWidth = (safeWidth - (16 * density).toInt()).coerceAtLeast((150 * density).toInt())
+            val maxPaneWidth = (safeWidth - (16 * density).toInt()).coerceAtLeast((200 * density).toInt())
             val popupWidth = desiredWidth
-                .coerceAtMost((safeWidth * 0.86f).toInt())
+                .coerceAtMost((safeWidth * 0.94f).toInt())
                 .coerceAtMost(maxPaneWidth)
-                .coerceAtLeast((150 * density).toInt())
+                .coerceAtLeast((200 * density).toInt())
                 .coerceAtMost(screenW)
+
+            // Ajusta levemente a fonte dos números principais em split-screen de 3 janelas estreitas
+            if (popupWidth < (280 * density).toInt()) {
+                tvPerKm.textSize = 17f
+                tvPerHour.textSize = 17f
+                tvVerdictLabel.textSize = 12.5f
+                tvApp.textSize = 10f
+            }
+
             val sideMargin = (12 * density).toInt()
             val rawTargetX = if (isHorizontalSplit) {
                 // Em tela dividida lado a lado (2 ou 3 partes), centraliza o pop-up dentro da janela do app correspondente
@@ -251,8 +281,8 @@ class FloatingOverlayManager(private val context: Context) {
             }
             val maxX = (screenW - popupWidth).coerceAtLeast(0)
             val targetX = rawTargetX.coerceIn(0, maxX)
-            val topOffset = if (isVerticalSplit) (18 * density).toInt() else (38 * density).toInt()
-            val estPopupHeight = (180 * density).toInt()
+            val topOffset = if (isVerticalSplit) (18 * density).toInt() else (42 * density).toInt()
+            val estPopupHeight = (240 * density).toInt()
             val paneMaxY = (effBottom - estPopupHeight).coerceAtLeast(effTop)
             val globalMaxY = (screenH - estPopupHeight).coerceAtLeast(0)
             val targetY = (effTop + topOffset)
@@ -275,14 +305,8 @@ class FloatingOverlayManager(private val context: Context) {
                 }
             }
 
-            // Fecha o pop-up ao tocar no botão '✕', no próprio cartão OU em qualquer lugar da tela pela 1ª vez
+            // Fecha o pop-up ao tocar no próprio cartão OU em qualquer lugar da tela pela 1ª vez
             val shownAtMono = SystemClock.elapsedRealtime()
-            val closeBtn = view.findViewById<View>(R.id.tvOverlayClose)
-            closeBtn?.setOnClickListener {
-                if (dismissPopupImmediate(packageName)) {
-                    onUserDismissed?.invoke(packageName)
-                }
-            }
             view.setOnClickListener {
                 if (dismissPopupImmediate(packageName)) {
                     onUserDismissed?.invoke(packageName)
