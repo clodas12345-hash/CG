@@ -1988,6 +1988,9 @@ object RideParser {
                 if (partnerIdx in usedIndexes) continue
                 val nextLower = next.lowercase()
                 if (nextLower.contains("/km") || nextLower.contains("km/h") || nextLower.contains("para retirada") || nextLower.contains("chegue antes")) continue
+                val curIsPostAge = cur.endsWith(".") && Regex("^\\d+\\s*(?:min|seg|h)\\.$", RegexOption.IGNORE_CASE).matches(cur)
+                val nextIsPostAge = next.endsWith(".") && Regex("^\\d+\\s*(?:min|seg|h)\\.$", RegexOption.IGNORE_CASE).matches(next)
+                if (curIsPostAge || nextIsPostAge) continue
 
                 val durCur = PURE_DURATION_REGEX.find(cur) ?: RELAXED_DURATION_LINE_REGEX.find(cur)
                 val distNext = PURE_DIST_REGEX.find(next) ?: RELAXED_DIST_LINE_REGEX.find(next)
@@ -2484,7 +2487,8 @@ object RideParser {
                     !lower.contains("mais de 45") &&
                     !lower.contains("tarifa base") &&
                     !lower.contains("est. de") &&
-                    !lower.contains("chegue antes")
+                    !lower.contains("chegue antes") &&
+                    !(lower.trim().endsWith(".") && Regex("^\\d+\\s*(?:min|seg|h)\\.$", RegexOption.IGNORE_CASE).matches(lower.trim()))
             }.joinToString(" | ")
 
             val distancesKm = mutableListOf<Double>()
