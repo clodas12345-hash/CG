@@ -21,6 +21,9 @@ import type { GestureEffect } from './DriverPhoneSimulator';
 import { SemaphoreOverlayCard } from './SemaphoreOverlayCard';
 
 interface TabletSplitSimulatorProps {
+  paneCount?: 2 | 3;
+  orientation?: 'horizontal' | 'vertical';
+  onChangeOrientation?: (orientation: 'horizontal' | 'vertical') => void;
   splitOffers: Record<SplitZoneId, RideOffer | null>;
   splitCalcs: Record<SplitZoneId, RideCalculation | null>;
   automation: AutomationConfig;
@@ -42,6 +45,18 @@ const ZONE_LABELS: Record<SplitZoneId, string> = {
   left: 'Tela 1 · Esquerda',
   center: 'Tela 2 · Centro',
   right: 'Tela 3 · Direita',
+};
+
+const ZONE_LABELS_SPLIT2_H: Record<SplitZoneId, string> = {
+  left: 'Tela 1 · Esquerda',
+  center: 'Tela 2 · Centro',
+  right: 'Tela 2 · Direita',
+};
+
+const ZONE_LABELS_SPLIT2_V: Record<SplitZoneId, string> = {
+  left: 'Tela 1 · Superior',
+  center: 'Tela 2 · Centro',
+  right: 'Tela 2 · Inferior',
 };
 
 const APP_STYLES: Record<
@@ -76,6 +91,9 @@ const APP_STYLES: Record<
 };
 
 export function TabletSplitSimulator({
+  paneCount = 3,
+  orientation = 'horizontal',
+  onChangeOrientation,
   splitOffers,
   splitCalcs,
   automation,
@@ -92,6 +110,16 @@ export function TabletSplitSimulator({
   onAcceptZoneRide,
   onRejectZoneRide,
 }: TabletSplitSimulatorProps) {
+  const isSplit2 = paneCount === 2;
+  const activeZones: SplitZoneId[] = isSplit2 ? ['left', 'right'] : ['left', 'center', 'right'];
+  const zoneLabels = isSplit2
+    ? orientation === 'vertical'
+      ? ZONE_LABELS_SPLIT2_V
+      : ZONE_LABELS_SPLIT2_H
+    : ZONE_LABELS;
+  const safeClickerZone: SplitZoneId = activeZones.includes(automation.activeClickerZone)
+    ? automation.activeClickerZone
+    : 'left';
   const clickerSurfaceRef = useRef<HTMLDivElement>(null);
   const [dismissedZones, setDismissedZones] = useState<
     Record<SplitZoneId, boolean>
@@ -119,7 +147,7 @@ export function TabletSplitSimulator({
     zoneId: SplitZoneId,
     e: React.MouseEvent<HTMLDivElement>
   ) => {
-    if (zoneId !== automation.activeClickerZone || splitOffers[zoneId]) return;
+    if (zoneId !== safeClickerZone || splitOffers[zoneId]) return;
     const rect = clickerSurfaceRef.current?.getBoundingClientRect();
     if (!rect) return;
     const x = Math.round(((e.clientX - rect.left) / rect.width) * 100);
@@ -135,19 +163,50 @@ export function TabletSplitSimulator({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs text-slate-600 dark:text-slate-400">
-          Leitura simultânea das 3 divisões da tela do tablet · Clicador isolado na{' '}
+          Leitura simultânea das {paneCount} divisões da tela · Clicador isolado na{' '}
           <strong className="text-slate-900 dark:text-white">
-            {ZONE_LABELS[automation.activeClickerZone]} ({automation.splitZones[automation.activeClickerZone]})
+            {zoneLabels[safeClickerZone]} ({automation.splitZones[safeClickerZone]})
           </strong>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isSplit2 && onChangeOrientation && (
+            <div
+              className="inline-flex p-0.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
+              role="group"
+              aria-label="Orientação da divisão em 2"
+            >
+              <button
+                type="button"
+                onClick={() => onChangeOrientation('horizontal')}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  orientation === 'horizontal'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Lado a Lado
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeOrientation('vertical')}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  orientation === 'vertical'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Superior / Inferior
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onTriggerAllRides}
             className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white transition-colors whitespace-nowrap min-h-[40px]"
           >
-            Simular Corrida nas 3 Telas
+            Simular Corrida nas {paneCount} Telas
           </button>
 
           <button
@@ -174,16 +233,24 @@ export function TabletSplitSimulator({
         </div>
       </div>
 
-      {/* Landscape Tablet Frame */}
-      <div className="w-full rounded-[1.75rem] border-4 border-slate-800 dark:border-slate-700 bg-slate-950 shadow-2xl overflow-hidden">
-        {/* Tablet Top Status Bar */}
+      {/* Adaptive Multi-Window Frame */}
+      <div
+        className={`w-full mx-auto border-4 border-slate-800 dark:border-slate-700 bg-slate-950 shadow-2xl overflow-hidden rounded-[1.75rem] ${
+          isSplit2 && orientation === 'vertical' ? 'max-w-[440px]' : ''
+        }`}
+      >
+        {/* Top Status Bar */}
         <div className="px-4 py-2 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
           <span className="font-medium">
-            Tablet · Tela Dividida em 3 Partes
+            {isSplit2
+              ? orientation === 'vertical'
+                ? 'Celular / Tablet Retrato · Dividida em 2'
+                : 'Tablet / Celular Paisagem · Dividida em 2'
+              : 'Tablet · Tela Dividida em 3 Partes'}
           </span>
           <div className="flex items-center gap-4 font-mono tabular-nums">
             <span>
-              Clicador: {automation.splitZones[automation.activeClickerZone]} ({ZONE_LABELS[automation.activeClickerZone]})
+              Clicador: {automation.splitZones[safeClickerZone]} ({zoneLabels[safeClickerZone]})
             </span>
             <span
               className={
@@ -223,13 +290,21 @@ export function TabletSplitSimulator({
           </div>
         )}
 
-        {/* 3 Split Screen Panes */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-800">
-          {(['left', 'center', 'right'] as SplitZoneId[]).map((zoneId) => {
+        {/* Split Screen Panes (2 or 3) */}
+        <div
+          className={
+            isSplit2
+              ? orientation === 'vertical'
+                ? 'grid grid-cols-1 divide-y divide-slate-800'
+                : 'grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-800'
+              : 'grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-800'
+          }
+        >
+          {activeZones.map((zoneId) => {
             const assignedApp = automation.splitZones[zoneId];
             const offer = splitOffers[zoneId];
             const calc = splitCalcs[zoneId];
-            const isClickerPane = automation.activeClickerZone === zoneId;
+            const isClickerPane = safeClickerZone === zoneId;
             const style = APP_STYLES[assignedApp];
 
             return (
@@ -238,7 +313,7 @@ export function TabletSplitSimulator({
                 <div className="p-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] font-medium text-slate-400">
-                      {ZONE_LABELS[zoneId]}
+                      {zoneLabels[zoneId]}
                     </span>
                     <select
                       value={assignedApp}
@@ -248,7 +323,7 @@ export function TabletSplitSimulator({
                           e.target.value as SplitApp
                         )
                       }
-                      aria-label={`Aplicativo da ${ZONE_LABELS[zoneId]}`}
+                      aria-label={`Aplicativo da ${zoneLabels[zoneId]}`}
                       className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-white"
                     >
                       <option value="99">99</option>
@@ -297,7 +372,9 @@ export function TabletSplitSimulator({
                 <div
                   ref={isClickerPane ? clickerSurfaceRef : undefined}
                   onClick={(e) => handlePaneClick(zoneId, e)}
-                  className={`relative h-[500px] overflow-hidden select-none ${
+                  className={`relative overflow-hidden select-none ${
+                    isSplit2 && orientation === 'vertical' ? 'h-[310px]' : 'h-[500px]'
+                  } ${
                     isClickerPane && !offer
                       ? 'cursor-crosshair'
                       : 'cursor-default'
@@ -368,7 +445,9 @@ export function TabletSplitSimulator({
                               </span>
                             </div>
                             <p className="text-slate-400">
-                              Toque nesta tela para posicionar o clique. As outras 2 telas não recebem cliques.
+                              {isSplit2
+                                ? 'Toque nesta tela para posicionar o clique. A outra tela não recebe cliques.'
+                                : 'Toque nesta tela para posicionar o clique. As outras 2 telas não recebem cliques.'}
                             </p>
                           </>
                         ) : (

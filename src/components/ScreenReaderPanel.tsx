@@ -149,6 +149,7 @@ export function ScreenReaderPanel({
       setIsAnalyzing(true);
       setErrorMessage(null);
       try {
+        const isSplitMode = readerMode === 'tablet_3' || readerMode === 'split_2';
         const response = await fetch('/api/analyze-ride', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -156,7 +157,11 @@ export function ScreenReaderPanel({
             imageBase64: base64DataUrl,
             mimeType,
             splitMode: readerMode,
-            zoneApps: readerMode === 'tablet_3' ? splitZones : undefined,
+            zoneApps: isSplitMode
+              ? readerMode === 'split_2'
+                ? { left: splitZones.left, right: splitZones.right }
+                : splitZones
+              : undefined,
           }),
         });
         const data = await response.json();
@@ -164,8 +169,12 @@ export function ScreenReaderPanel({
           throw new Error(data?.error || 'Falha ao ler a tela via servidor.');
         }
 
-        if (data.splitMode === 'tablet_3' && Array.isArray(data.zones)) {
-          const ordered: SplitZoneId[] = ['left', 'center', 'right'];
+        if (
+          (data.splitMode === 'tablet_3' || data.splitMode === 'split_2') &&
+          Array.isArray(data.zones)
+        ) {
+          const ordered: SplitZoneId[] =
+            data.splitMode === 'split_2' ? ['left', 'right'] : ['left', 'center', 'right'];
           const parsedZones: ParsedZoneResult[] = ordered.map((zId) => {
             const found = (data.zones as ApiRideAnalysis[]).find(
               (z) => z.zoneId === zId
@@ -334,7 +343,8 @@ export function ScreenReaderPanel({
       const video = videoRef.current;
       if (!video || video.readyState < 2 || isAnalyzing) return;
       const canvas = document.createElement('canvas');
-      const maxWidth = readerMode === 'tablet_3' ? 1400 : 960;
+      const maxWidth =
+        readerMode === 'tablet_3' ? 1400 : readerMode === 'split_2' ? 1200 : readerMode === 'tablet_1' ? 1100 : 960;
       const scale = Math.min(1, maxWidth / (video.videoWidth || maxWidth));
       canvas.width = Math.round((video.videoWidth || 1280) * scale);
       canvas.height = Math.round((video.videoHeight || 800) * scale);
@@ -394,37 +404,36 @@ export function ScreenReaderPanel({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Leitor de Tela por IA (Celular ou Tablet 3 Telas)
+                Leitor de Tela por IA (Celular ou Tablet)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Analisa automaticamente uma tela única ou as 3 janelas divididas do tablet ao mesmo tempo.
+                Analisa automaticamente tela única (celular ou tablet), dividida em 2 ou em 3 janelas ao mesmo tempo.
               </p>
             </div>
 
-            {/* Single vs 3-Split Mode Selector */}
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-              <button
-                type="button"
-                onClick={() => setReaderMode('tablet_3')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  readerMode === 'tablet_3'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Tablet 3 Telas Divididas
-              </button>
-              <button
-                type="button"
-                onClick={() => setReaderMode('phone')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  readerMode === 'phone'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Tela Única
-              </button>
+            {/* Single / 2-Split / 3-Split Mode Selector */}
+            <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 dark:bg-slate-800 gap-0.5">
+              {(
+                [
+                  { id: 'tablet_3', label: '3 Telas' },
+                  { id: 'split_2', label: '2 Telas' },
+                  { id: 'tablet_1', label: 'Tablet 1' },
+                  { id: 'phone', label: 'Celular 1' },
+                ] as Array<{ id: DeviceLayoutMode; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setReaderMode(opt.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    readerMode === opt.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -436,9 +445,15 @@ export function ScreenReaderPanel({
                 <strong className="text-slate-900 dark:text-white">{splitZones.center}</strong> ·{' '}
                 <strong className="text-slate-900 dark:text-white">{splitZones.right}</strong>
               </p>
+            ) : readerMode === 'split_2' ? (
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Ordem esperada (lado a lado ou topo/base):{' '}
+                <strong className="text-slate-900 dark:text-white">{splitZones.left}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-white">{splitZones.right}</strong>
+              </p>
             ) : (
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Identificação automática de Uber, 99 ou InDrive
+                Identificação automática de Uber, 99 ou InDrive ({readerMode === 'tablet_1' ? 'tablet tela inteira' : 'celular tela inteira'})
               </span>
             )}
 
@@ -491,7 +506,13 @@ export function ScreenReaderPanel({
               <span className="font-medium text-slate-700 dark:text-slate-200">
                 {capturePausedSec > 0
                   ? `Corrida detectada — leitura pausada por ${capturePausedSec}s`
-                  : `Lendo ${readerMode === 'tablet_3' ? 'as 3 divisões' : 'a tela'} a cada ${captureIntervalSec}s`}
+                  : `Lendo ${
+                      readerMode === 'tablet_3'
+                        ? 'as 3 divisões'
+                        : readerMode === 'split_2'
+                          ? 'as 2 divisões'
+                          : 'a tela'
+                    } a cada ${captureIntervalSec}s`}
               </span>
               <div className="flex items-center gap-2">
                 <label className="text-slate-500 dark:text-slate-400">
@@ -552,7 +573,7 @@ export function ScreenReaderPanel({
                   Cole um print do tablet (Ctrl+V) ou clique em Enviar Print
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  No modo Tablet 3 Telas, a IA lê Esquerda, Centro e Direita separadamente e gera 3 cálculos independentes de R$/km e R$/hora.
+                  Nos modos Dividida em 2 ou 3 Telas, a IA lê cada janela separadamente e gera cálculos independentes de R$/km e R$/hora.
                 </p>
               </div>
             )}
@@ -563,22 +584,34 @@ export function ScreenReaderPanel({
                 <span>
                   {readerMode === 'tablet_3'
                     ? 'Analisando as 3 divisões da tela...'
-                    : 'Lendo dados da corrida na tela...'}
+                    : readerMode === 'split_2'
+                      ? 'Analisando as 2 divisões da tela...'
+                      : 'Lendo dados da corrida na tela...'}
                 </span>
               </div>
             )}
           </div>
 
-          {/* 3-Column Tablet Split Results */}
+          {/* 2- or 3-Column Split Results */}
           {tabletResults && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+            <div
+              className={`grid grid-cols-1 gap-4 pt-2 ${
+                tabletResults.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'
+              }`}
+            >
               {tabletResults.map((z) => (
                 <div
                   key={z.zoneId}
                   className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2.5"
                 >
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    <span>{ZONE_TITLES[z.zoneId]}</span>
+                    <span>
+                      {tabletResults.length === 2
+                        ? z.zoneId === 'left'
+                          ? 'Esquerda / Superior'
+                          : 'Direita / Inferior'
+                        : ZONE_TITLES[z.zoneId]}
+                    </span>
                     <span className="font-mono text-slate-500 dark:text-slate-400">
                       {z.offer.app}
                     </span>

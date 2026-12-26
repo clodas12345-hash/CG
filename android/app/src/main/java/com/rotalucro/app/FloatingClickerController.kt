@@ -55,6 +55,20 @@ class FloatingClickerController(
     private val handler = Handler(Looper.getMainLooper())
     private val density = context.resources.displayMetrics.density
 
+    private fun getScreenDimensions(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val bounds = wm.maximumWindowMetrics.bounds
+                if (bounds.width() > 0 && bounds.height() > 0) {
+                    return bounds.width() to bounds.height()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        val dm = context.resources.displayMetrics
+        return dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+    }
+
     private var barView: DraggableBarLayout? = null
     private var barParams: WindowManager.LayoutParams? = null
     private var playButton: TextView? = null
@@ -134,11 +148,11 @@ class FloatingClickerController(
             }
 
             val step = steps[currentStepIndex % steps.size]
-            val dm = context.resources.displayMetrics
-            val sx = step.startXRatio.coerceIn(0.05f, 0.95f) * dm.widthPixels
-            val sy = step.startYRatio.coerceIn(0.06f, 0.92f) * dm.heightPixels
-            val ex = step.endXRatio.coerceIn(0.05f, 0.95f) * dm.widthPixels
-            val ey = step.endYRatio.coerceIn(0.06f, 0.92f) * dm.heightPixels
+            val (screenW, screenH) = getScreenDimensions()
+            val sx = step.startXRatio.coerceIn(0.05f, 0.95f) * screenW
+            val sy = step.startYRatio.coerceIn(0.06f, 0.92f) * screenH
+            val ex = step.endXRatio.coerceIn(0.05f, 0.95f) * screenW
+            val ey = step.endYRatio.coerceIn(0.06f, 0.92f) * screenH
 
             val targetBounds = resolveTargetBounds?.invoke()
             if (targetBounds != null && targetBounds.width() > 40 && targetBounds.height() > 40) {
@@ -580,7 +594,7 @@ class FloatingClickerController(
 
         var downX = 0f
         var downY = 0f
-        val dm = context.resources.displayMetrics
+        val (screenW, screenH) = getScreenDimensions()
         val capture = View(context).apply {
             setBackgroundColor(Color.parseColor("#22059669"))
             setOnTouchListener { _, event ->
@@ -594,11 +608,11 @@ class FloatingClickerController(
                         val upX = event.rawX
                         val upY = event.rawY
                         val dist = hypot(upX - downX, upY - downY)
-                        val sx = (downX / dm.widthPixels).coerceIn(0.05f, 0.95f)
-                        val sy = (downY / dm.heightPixels).coerceIn(0.08f, 0.90f)
+                        val sx = (downX / screenW).coerceIn(0.05f, 0.95f)
+                        val sy = (downY / screenH).coerceIn(0.08f, 0.90f)
                         if (dist > 36 * density) {
-                            val ex = (upX / dm.widthPixels).coerceIn(0.05f, 0.95f)
-                            val ey = (upY / dm.heightPixels).coerceIn(0.08f, 0.90f)
+                            val ex = (upX / screenW).coerceIn(0.05f, 0.95f)
+                            val ey = (upY / screenH).coerceIn(0.08f, 0.90f)
                             addSwipeStep(sx, sy, ex, ey)
                             Toast.makeText(context, "Arraste gravado!", Toast.LENGTH_SHORT).show()
                         } else {
@@ -685,7 +699,7 @@ class FloatingClickerController(
     private fun rebuildHandleWindows() {
         clearHandleWindows()
         if (!targetsVisible) return
-        val dm = context.resources.displayMetrics
+        val (screenW, screenH) = getScreenDimensions()
         val size = handleSizePx
         val half = size / 2
         val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -699,9 +713,9 @@ class FloatingClickerController(
         for (i in steps.indices) {
             val step = steps[i]
             if (step.type == ClickerStepType.SWIPE) {
-                addSingleHandle(i, isEndHandle = true, label = step.id.toString(), xRatio = step.endXRatio, yRatio = step.endYRatio, dmWidth = dm.widthPixels, dmHeight = dm.heightPixels, size = size, half = half, flags = flags)
+                addSingleHandle(i, isEndHandle = true, label = step.id.toString(), xRatio = step.endXRatio, yRatio = step.endYRatio, dmWidth = screenW, dmHeight = screenH, size = size, half = half, flags = flags)
             }
-            addSingleHandle(i, isEndHandle = false, label = step.id.toString(), xRatio = step.startXRatio, yRatio = step.startYRatio, dmWidth = dm.widthPixels, dmHeight = dm.heightPixels, size = size, half = half, flags = flags)
+            addSingleHandle(i, isEndHandle = false, label = step.id.toString(), xRatio = step.startXRatio, yRatio = step.startYRatio, dmWidth = screenW, dmHeight = screenH, size = size, half = half, flags = flags)
         }
     }
 
@@ -774,7 +788,7 @@ class FloatingClickerController(
 
     @SuppressLint("ClickableViewAccessibility")
     private fun createFloatingBar() {
-        val dm = context.resources.displayMetrics
+        val (screenW, screenH) = getScreenDimensions()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -783,8 +797,8 @@ class FloatingClickerController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (dm.widthPixels - (54 * density).toInt()).coerceAtLeast(0)
-            y = (dm.heightPixels * 0.22f).toInt()
+            x = (screenW - (54 * density).toInt()).coerceAtLeast(0)
+            y = (screenH * 0.22f).toInt()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -931,14 +945,14 @@ class FloatingClickerController(
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            val dm = context.resources.displayMetrics
+            val (screenW, screenH) = getScreenDimensions()
             when (event.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     if (isDragging) {
                         val dx = (event.rawX - touchStartX).toInt()
                         val dy = (event.rawY - touchStartY).toInt()
-                        params.x = (dragStartX + dx).coerceIn(0, (dm.widthPixels - width).coerceAtLeast(0))
-                        params.y = (dragStartY + dy).coerceIn(0, (dm.heightPixels - height).coerceAtLeast(0))
+                        params.x = (dragStartX + dx).coerceIn(0, (screenW - width).coerceAtLeast(0))
+                        params.y = (dragStartY + dy).coerceIn(0, (screenH - height).coerceAtLeast(0))
                         try { wm.updateViewLayout(this, params) } catch (_: Exception) {}
                         return true
                     }
@@ -1071,7 +1085,7 @@ class FloatingClickerController(
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
             if (isPlaying || !targetsVisible) return false
-            val dm = context.resources.displayMetrics
+            val (screenW, screenH) = getScreenDimensions()
             val size = handleSizePx
             val half = size / 2f
             when (event.actionMasked) {
@@ -1085,13 +1099,13 @@ class FloatingClickerController(
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchStartX).toInt()
                     val dy = (event.rawY - touchStartY).toInt()
-                    params.x = (dragStartX + dx).coerceIn(0, (dm.widthPixels - size).coerceAtLeast(0))
-                    params.y = (dragStartY + dy).coerceIn(0, (dm.heightPixels - size).coerceAtLeast(0))
+                    params.x = (dragStartX + dx).coerceIn(0, (screenW - size).coerceAtLeast(0))
+                    params.y = (dragStartY + dy).coerceIn(0, (screenH - size).coerceAtLeast(0))
                     try { wm.updateViewLayout(this, params) } catch (_: Exception) {}
 
                     if (stepIndex in steps.indices) {
-                        val nx = ((params.x + half) / dm.widthPixels.toFloat()).coerceIn(0.05f, 0.95f)
-                        val ny = ((params.y + half) / dm.heightPixels.toFloat()).coerceIn(0.06f, 0.92f)
+                        val nx = ((params.x + half) / screenW.toFloat()).coerceIn(0.05f, 0.95f)
+                        val ny = ((params.y + half) / screenH.toFloat()).coerceIn(0.06f, 0.92f)
                         val cur = steps[stepIndex]
                         steps[stepIndex] = if (isEndHandle) {
                             cur.copy(endXRatio = nx, endYRatio = ny)

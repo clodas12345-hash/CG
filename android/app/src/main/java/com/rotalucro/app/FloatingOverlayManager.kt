@@ -219,19 +219,28 @@ class FloatingOverlayManager(private val context: Context) {
             val effLeft = if (validBounds) windowBounds.left.coerceAtLeast(0) else 0
             val effTop = if (validBounds) windowBounds.top.coerceAtLeast(0) else 0
             val safeWidth = if (validBounds) windowBounds.width().coerceAtMost(screenW - effLeft) else screenW
+            val safeHeight = if (validBounds) windowBounds.height().coerceAtMost(screenH - effTop) else screenH
+            val effBottom = (effTop + safeHeight).coerceAtMost(screenH)
 
-            val desiredWidth = (224 * density).toInt()
+            val isTabletDevice = context.resources.configuration.smallestScreenWidthDp >= 600
+            val isHorizontalSplit = safeWidth < (screenW * 0.78f)
+            val isVerticalSplit = safeHeight < (screenH * 0.78f)
+            val isMultiWindowSplit = isHorizontalSplit || isVerticalSplit
+
+            val desiredWidth = when {
+                isTabletDevice && !isMultiWindowSplit -> (260 * density).toInt()
+                isHorizontalSplit && safeWidth < (screenW * 0.40f) -> (210 * density).toInt()
+                else -> (224 * density).toInt()
+            }
             val maxPaneWidth = (safeWidth - (16 * density).toInt()).coerceAtLeast((150 * density).toInt())
             val popupWidth = desiredWidth
-                .coerceAtMost((safeWidth * 0.82f).toInt())
+                .coerceAtMost((safeWidth * 0.86f).toInt())
                 .coerceAtMost(maxPaneWidth)
                 .coerceAtLeast((150 * density).toInt())
                 .coerceAtMost(screenW)
             val sideMargin = (12 * density).toInt()
-            val isMultiWindowSplit = safeWidth < (screenW * 0.78f)
-            val rawTargetX = if (isMultiWindowSplit) {
-                // Em tela dividida no tablet, centraliza perfeitamente o pop-up dentro da área do app correspondente (99 à esquerda, Uber à direita)
-                // sem invadir a área central (Waze)
+            val rawTargetX = if (isHorizontalSplit) {
+                // Em tela dividida lado a lado (2 ou 3 partes), centraliza o pop-up dentro da janela do app correspondente
                 effLeft + ((safeWidth - popupWidth) / 2).coerceAtLeast(0)
             } else {
                 when (settings.popupPosition) {
@@ -242,8 +251,13 @@ class FloatingOverlayManager(private val context: Context) {
             }
             val maxX = (screenW - popupWidth).coerceAtLeast(0)
             val targetX = rawTargetX.coerceIn(0, maxX)
-            val maxY = (screenH - (180 * density).toInt()).coerceAtLeast(0)
-            val targetY = (effTop + (38 * density).toInt()).coerceIn(0, maxY)
+            val topOffset = if (isVerticalSplit) (18 * density).toInt() else (38 * density).toInt()
+            val estPopupHeight = (180 * density).toInt()
+            val paneMaxY = (effBottom - estPopupHeight).coerceAtLeast(effTop)
+            val globalMaxY = (screenH - estPopupHeight).coerceAtLeast(0)
+            val targetY = (effTop + topOffset)
+                .coerceIn(effTop, paneMaxY)
+                .coerceIn(0, globalMaxY)
 
             fun buildParams(winType: Int, flags: Int): WindowManager.LayoutParams = WindowManager.LayoutParams(
                 popupWidth,

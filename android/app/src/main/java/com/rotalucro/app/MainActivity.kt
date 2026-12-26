@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.media.projection.MediaProjectionManager
@@ -161,6 +162,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        applyResponsiveLayout(resources.configuration)
 
         setupSpinners()
         setupInteractiveControls()
@@ -3611,6 +3613,38 @@ class MainActivity : AppCompatActivity() {
             } else {
                 "Analisar horas e comparações do dia"
             }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyResponsiveLayout(newConfig)
+    }
+
+    /**
+     * Adapta espaçamento horizontal e legibilidade das abas principais para:
+     * - Tela única de celular ou painel estreito (split em 2 ou 3)
+     * - Tela dividida larga / tablet em retrato
+     * - Tablet em tela única / paisagem ampla (centraliza conteúdo em largura confortável)
+     */
+    private fun applyResponsiveLayout(config: Configuration) {
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val widthDp = config.screenWidthDp
+        val horizontalPadPx = when {
+            widthDp >= 960 -> (((widthDp - 780) / 2f).coerceAtLeast(24f) * density).toInt()
+            widthDp >= 720 -> (48f * density).toInt()
+            widthDp >= 540 -> (24f * density).toInt()
+            else -> (14f * density).toInt()
+        }
+        val scrollTabs = listOf(
+            binding.scrollTabGanhos,
+            binding.scrollTabClicador,
+            binding.scrollTabHistorico,
+            binding.scrollTabCalor
+        )
+        scrollTabs.forEach { sv ->
+            sv.clipToPadding = false
+            sv.setPadding(horizontalPadPx, sv.paddingTop, horizontalPadPx, sv.paddingBottom)
         }
     }
 }

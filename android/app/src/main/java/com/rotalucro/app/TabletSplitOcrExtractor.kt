@@ -30,6 +30,8 @@ class TabletSplitOcrExtractor {
         LEFT("Esquerda"),
         CENTER("Centro"),
         RIGHT("Direita"),
+        TOP("Superior"),
+        BOTTOM("Inferior"),
         FULL("Tela cheia")
     }
 
@@ -553,13 +555,60 @@ class TabletSplitOcrExtractor {
         )
 
         fun resolveRegionForBounds(bounds: Rect, screenWidth: Int): SplitRegion {
+            return resolveRegionForBounds(bounds, screenWidth, 0)
+        }
+
+        fun resolveRegionForBounds(bounds: Rect, screenWidth: Int, screenHeight: Int): SplitRegion {
             if (screenWidth <= 0 || bounds.width() <= 0) return SplitRegion.FULL
-            if (bounds.width() >= (screenWidth * 0.78f).toInt()) return SplitRegion.FULL
+            val fullWidth = bounds.width() >= (screenWidth * 0.78f).toInt()
+            val hasHeight = screenHeight > 0 && bounds.height() > 0
+            val fullHeight = !hasHeight || bounds.height() >= (screenHeight * 0.78f).toInt()
+
+            if (fullWidth && fullHeight) return SplitRegion.FULL
+
+            // Divisão vertical em 2 partes (superior / inferior — comum em celular ou tablet em retrato)
+            if (fullWidth && !fullHeight) {
+                val centerYRatio = bounds.exactCenterY() / screenHeight.toFloat()
+                return if (centerYRatio < 0.50f) SplitRegion.TOP else SplitRegion.BOTTOM
+            }
+
+            // Divisão horizontal em 2 partes (lado a lado)
+            val widthRatio = bounds.width().toFloat() / screenWidth.toFloat()
             val centerRatio = bounds.exactCenterX() / screenWidth.toFloat()
+            if (widthRatio >= 0.40f) {
+                return if (centerRatio < 0.50f) SplitRegion.LEFT else SplitRegion.RIGHT
+            }
+
+            // Divisão horizontal em 3 partes
             return when {
                 centerRatio < 0.36f -> SplitRegion.LEFT
                 centerRatio > 0.64f -> SplitRegion.RIGHT
                 else -> SplitRegion.CENTER
+            }
+        }
+
+        fun defaultHalfBounds(
+            screenWidth: Int,
+            screenHeight: Int,
+            region: SplitRegion,
+            vertical: Boolean
+        ): Rect {
+            val w = screenWidth.coerceAtLeast(1)
+            val h = screenHeight.coerceAtLeast(1)
+            return if (vertical) {
+                val halfH = (h / 2).coerceAtLeast(1)
+                when (region) {
+                    SplitRegion.TOP, SplitRegion.LEFT -> Rect(0, 0, w, halfH)
+                    SplitRegion.BOTTOM, SplitRegion.RIGHT -> Rect(0, halfH, w, h)
+                    else -> Rect(0, 0, w, h)
+                }
+            } else {
+                val halfW = (w / 2).coerceAtLeast(1)
+                when (region) {
+                    SplitRegion.LEFT, SplitRegion.TOP -> Rect(0, 0, halfW, h)
+                    SplitRegion.RIGHT, SplitRegion.BOTTOM -> Rect(halfW, 0, w, h)
+                    else -> Rect(0, 0, w, h)
+                }
             }
         }
 
@@ -571,6 +620,8 @@ class TabletSplitOcrExtractor {
                 SplitRegion.LEFT -> Rect(0, 0, third.coerceAtLeast(1), h)
                 SplitRegion.CENTER -> Rect(third, 0, (third * 2).coerceAtLeast(third + 1), h)
                 SplitRegion.RIGHT -> Rect(third * 2, 0, w, h)
+                SplitRegion.TOP -> Rect(0, 0, w, (h / 2).coerceAtLeast(1))
+                SplitRegion.BOTTOM -> Rect(0, (h / 2).coerceAtLeast(1), w, h)
                 SplitRegion.FULL -> Rect(0, 0, w, h)
             }
         }

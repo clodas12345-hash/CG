@@ -199,26 +199,33 @@ export function AutomationSettingsPanel({
           </button>
         </div>
 
-        {/* Tablet Split-Screen Zone Isolation */}
-        {deviceLayout === 'tablet_3' && (
+        {/* Multi-Window Split-Screen Zone Isolation (2 or 3 panes) */}
+        {(deviceLayout === 'tablet_3' || deviceLayout === 'split_2') && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-3">
             <div>
               <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                Zona exclusiva do clicador (Tela Dividida em 3)
+                Zona exclusiva do clicador (Tela Dividida em {deviceLayout === 'split_2' ? '2' : '3'})
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Escolha apenas uma parte da tela para o clicador trabalhar; as outras 2 ficam somente em leitura de ganhos.
+                {deviceLayout === 'split_2'
+                  ? 'Escolha apenas uma metade da tela para o clicador trabalhar; a outra fica somente em leitura de ganhos.'
+                  : 'Escolha apenas uma parte da tela para o clicador trabalhar; as outras 2 ficam somente em leitura de ganhos.'}
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'left', label: 'Esquerda' },
-                  { id: 'center', label: 'Centro' },
-                  { id: 'right', label: 'Direita' },
-                ] as Array<{ id: SplitZoneId; label: string }>
-              ).map((z) => (
+            <div className={`grid gap-2 ${deviceLayout === 'split_2' ? 'grid-cols-2' : 'grid-cols-3'}`}>
+              {((
+                deviceLayout === 'split_2'
+                  ? [
+                      { id: 'left', label: 'Esquerda / Sup.' },
+                      { id: 'right', label: 'Direita / Inf.' },
+                    ]
+                  : [
+                      { id: 'left', label: 'Esquerda' },
+                      { id: 'center', label: 'Centro' },
+                      { id: 'right', label: 'Direita' },
+                    ]
+              ) as Array<{ id: SplitZoneId; label: string }>).map((z) => (
                 <button
                   key={z.id}
                   type="button"
@@ -255,7 +262,7 @@ export function AutomationSettingsPanel({
                       : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  Qualquer das 3 telas
+                  Qualquer das {deviceLayout === 'split_2' ? '2' : '3'} telas
                 </button>
                 <button
                   type="button"

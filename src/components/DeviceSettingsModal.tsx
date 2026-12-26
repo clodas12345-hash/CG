@@ -227,7 +227,7 @@ export function DeviceSettingsModal({
                 <strong>1. Metas e semáforo:</strong> defina seus valores mínimos de R$/km, R$/hora e o custo do veículo por km. O Click Certo classifica corridas em <strong>Verde (Ótima)</strong>, <strong>Amarela (Avaliar)</strong> ou <strong>Vermelha (Ruim)</strong>.
               </p>
               <p>
-                <strong>2. Tablet com tela dividida em 3:</strong> abra Uber, 99 e InDrive divididos na tela. O leitor acompanha as 3 janelas de forma independente, enquanto o clicador automático atua em apenas 1 janela escolhida.
+                <strong>2. Celular e Tablet (1, 2 ou 3 telas):</strong> o Click Certo se ajusta automaticamente à tela única do celular, tela única do tablet, tela dividida em 2 (lado a lado ou superior/inferior) e tela dividida em 3 partes. Cada janela aberta é lida de forma independente, enquanto o clicador automático atua em apenas 1 janela escolhida.
               </p>
               <p>
                 <strong>3. Pop-up e pausa de 10 segundos:</strong> quando aparece uma corrida, o clicador pausa automaticamente por 10s. Ao tocar no pop-up flutuante, ele fecha na hora para liberar o clique direto na corrida.

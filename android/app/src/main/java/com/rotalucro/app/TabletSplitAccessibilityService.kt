@@ -14,6 +14,7 @@ import android.graphics.Rect
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -202,6 +203,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var pausedUntilMs: Long = 0L
     @Volatile
     private var touchPausedUntilMs: Long = 0L
+    @Volatile
+    private var last99OfferCuePauseMs: Long = 0L
+    @Volatile
+    private var was99OfferEvidenceVisible: Boolean = false
     @Volatile
     private var syntheticDownIgnoreUntilMs: Long = 0L
     @Volatile
@@ -425,6 +430,131 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         touchPausedUntilMs = System.currentTimeMillis() + (pauseSec * 1000L)
     }
 
+    private fun pauseClickerForRide(appName: String, settings: DriverSettings, reason: String) {
+        if (isSensitiveAppActive) return
+        val now = System.currentTimeMillis()
+        val baseSec = settings.pauseOnRideSec.coerceIn(5, 30)
+        // Na 99 Motorista, garante pausa mínima de 10s igual ao toque manual na tela
+        val pauseSec = if (appName == "99") maxOf(baseSec, 10) else baseSec
+        val targetUntil = now + (pauseSec * 1000L)
+        if (targetUntil > pausedUntilMs) {
+            pausedUntilMs = targetUntil
+        }
+        ClickCertoDiagLog.logThrottled(
+            key = "clicker_pause_${appName}",
+            tag = "CLICADOR",
+            message = "Clicador pausado por ${pauseSec}s ($appName · $reason)",
+            minIntervalMs = 2_000L
+        )
+    }
+
+    private fun pauseClickerFor99CueIfNew(settings: DriverSettings, reason: String, forceOnNewNotification: Boolean = false) {
+        if (!isAnyClickerActive(settings) || isSensitiveAppActive) return
+        val now = System.currentTimeMillis()
+        if (forceOnNewNotification) {
+            if ((now - last99OfferCuePauseMs) >= 3_000L) {
+                last99OfferCuePauseMs = now
+                was99OfferEvidenceVisible = true
+                pauseClickerForRide("99", settings, reason)
+            }
+            return
+        }
+        val alreadyPaused = now < pausedUntilMs
+        if (!was99OfferEvidenceVisible && !alreadyPaused) {
+            last99OfferCuePauseMs = now
+            was99OfferEvidenceVisible = true
+            pauseClickerForRide("99", settings, reason)
+        } else {
+            was99OfferEvidenceVisible = true
+        }
+    }
+
+    private fun is99IncomingRideCardEvidence(lines: List<String>): Boolean {
+        if (lines.isEmpty()) return false
+        var hasFare = false
+        var hasActionOrHeaderCue = false
+        var hasTimeDistPair = false
+        var hasPassengerOrCategory = false
+        var hasNoiseBanner = false
+
+        val fareRegex = Regex("""r\$\s*\d+([.,]\d{1,2})?""")
+        val timeDistRegex = Regex("""\b\d+\s*(min|minutos?)\b.*\b\d+([.,]\d+)?\s*(km|m)\b|\b\d+([.,]\d+)?\s*(km|m)\b.*\b\d+\s*(min|minutos?)\b""")
+
+        for (raw in lines) {
+            val s = raw.trim().lowercase(Locale.ROOT)
+            if (s.isEmpty()) continue
+            if (s.contains("99 abastece") || s.contains("99abastece") || s.contains("combustível") ||
+                s.contains("combustivel") || s.contains("missão") || s.contains("missao") ||
+                s.contains("ganhos de hoje") || s.contains("ganhos do dia")
+            ) {
+                hasNoiseBanner = true
+            }
+            if (fareRegex.containsMatchIn(s)) {
+                hasFare = true
+            }
+            if (s.contains("aceitar") || s.contains("recusar") || s.contains("deslize para aceitar") ||
+                s.contains("escolher") || s.contains("solicitaç") || s.contains("solicitac") ||
+                s.contains("pedido de viagem") || s.contains("nova corrida") || s.contains("nova chamada") ||
+                s.contains("não afeta a ta") || s.contains("nao afeta a ta") ||
+                s.contains("tarifa base dinâmica") || s.contains("tarifa base dinamica")
+            ) {
+                hasActionOrHeaderCue = true
+            }
+            if (timeDistRegex.containsMatchIn(s)) {
+                hasTimeDistPair = true
+            }
+            if (s.contains("corridas") || s.contains("★") || s.contains("pop ·") || s.contains("plus ·") ||
+                s.contains("negocia") || s.contains("eletric") || s.contains("electric") ||
+                s.contains("99moto") || s.contains("99pop") || s.contains("99plus") || s.contains("prioritário") || s.contains("prioritario")
+            ) {
+                hasPassengerOrCategory = true
+            }
+        }
+
+        if (!hasFare) return false
+        if (hasActionOrHeaderCue) return true
+        return !hasNoiseBanner && hasTimeDistPair && hasPassengerOrCategory
+    }
+
+    private fun is99IncomingRideEvent(event: AccessibilityEvent, isNotification: Boolean): Boolean {
+        val parts = mutableListOf<String>()
+        event.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+        event.text?.forEach { item ->
+            item?.toString()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+        }
+        if (parts.isEmpty()) return false
+        val joined = parts.joinToString(" ").lowercase(Locale.ROOT)
+        if (joined.contains("abastece") || joined.contains("combustível") || joined.contains("combustivel") ||
+            joined.contains("missão") || joined.contains("missao")
+        ) {
+            return false
+        }
+        val strongCue = joined.contains("nova corrida") ||
+            joined.contains("nova chamada") ||
+            joined.contains("nova solicitação") ||
+            joined.contains("nova solicitacao") ||
+            joined.contains("corrida disponível") ||
+            joined.contains("corrida disponivel") ||
+            joined.contains("pedido de viagem") ||
+            joined.contains("aceitar por") ||
+            joined.contains("deslize para aceitar") ||
+            joined.contains("não afeta a ta") ||
+            joined.contains("nao afeta a ta") ||
+            joined.contains("escolher uma") ||
+            (joined.contains("r$") && (
+                joined.contains("aceitar") ||
+                    joined.contains("recusar") ||
+                    joined.contains("escolher") ||
+                    joined.contains("solicitaç") ||
+                    joined.contains("solicitac") ||
+                    joined.contains("negocia")
+                ))
+        if (isNotification) {
+            return strongCue || joined.contains("chamada de corrida") || joined.contains("passageiro")
+        }
+        return strongCue
+    }
+
     private fun cancelClickerLoop() {
         handler.removeCallbacks(clickerRunnable)
         clickerLoopScheduled = false
@@ -474,6 +604,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         ScreenCaptureOcrService.setSensitivePaused(true)
         hasVisibleMonitoredInLastScan = false
         last99WindowBounds = null
+        was99OfferEvidenceVisible = false
         lastTargetInForegroundForClicker = false
         if (last99InForeground) {
             last99InForeground = false
@@ -603,8 +734,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun dispatchServiceGesture(path: Path, durationMs: Long): Boolean {
+    private fun dispatchServiceGesture(
+        path: Path,
+        durationMs: Long,
+        allowDuringRidePause: Boolean = false
+    ): Boolean {
         if (!isServiceRunning || isSensitiveAppActive) return false
+        if (!allowDuringRidePause && isClickerPausedNow()) return false
         val safeDuration = durationMs.coerceIn(20L, 10_000L)
         val nowMono = SystemClock.elapsedRealtime()
         syntheticDownIgnoreUntilMs = nowMono + 320L
@@ -811,6 +947,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (cardLines.isEmpty()) {
             try { checkInTripTransition(appKey, root) } catch (_: Throwable) {}
             if (appName == "99") {
+                if (!ocrActiveOfferApps.containsKey(appKey)) {
+                    was99OfferEvidenceVisible = false
+                }
                 ClickCertoDiagLog.logThrottled(
                     key = "tree_empty_99",
                     tag = "ÁRVORE",
@@ -850,6 +989,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             perAppDiagStatus[appName] = "$appName: cartaz (${cardLines.size} txt, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount)"
             updateCombinedDiagStatus()
             if (appName == "99") {
+                if (is99IncomingRideCardEvidence(cardLines)) {
+                    pauseClickerFor99CueIfNew(settings, reason = "cartaz_99")
+                } else {
+                    was99OfferEvidenceVisible = false
+                }
                 ClickCertoDiagLog.logThrottled(
                     key = "tree_no_offer_99",
                     tag = "ÁRVORE",
@@ -926,12 +1070,27 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val dm = resources.displayMetrics
+        val (fullW, fullH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+                val maxBounds = wm.maximumWindowMetrics.bounds
+                if (maxBounds.width() > 0 && maxBounds.height() > 0) {
+                    maxBounds.width() to maxBounds.height()
+                } else {
+                    dm.widthPixels to dm.heightPixels
+                }
+            } catch (_: Throwable) {
+                dm.widthPixels to dm.heightPixels
+            }
+        } else {
+            dm.widthPixels to dm.heightPixels
+        }
         val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
             bounds
         } else {
-            Rect(0, 0, dm.widthPixels, dm.heightPixels)
+            Rect(0, 0, fullW, fullH)
         }
-        val region = TabletSplitOcrExtractor.resolveRegionForBounds(effectiveBounds, dm.widthPixels)
+        val region = TabletSplitOcrExtractor.resolveRegionForBounds(effectiveBounds, fullW, fullH)
         val minCooldownMs = if (isOcrOverlayOpen) 2_600L else 1_800L
         val nowMono = SystemClock.elapsedRealtime()
         val lastAttempt = lastOcrAttemptByRegionMs[region.name] ?: 0L
@@ -1183,6 +1342,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             "$appName oferta detectada [$source]: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category}, ${calc.totalDistanceKm.let { String.format(Locale.US, "%.1f", it) }}km, ${RideCalculator.formatBRL(calc.grossPerKm)}/km, ${RideCalculator.formatBRL(calc.grossPerHour)}/h, Líq ${RideCalculator.formatBRL(calc.netProfitBRL)})"
         )
 
+        // Pausa o clicador autônomo IMEDIATAMENTE antes de exibir o pop-up (mínimo 10s na 99 Motorista)
+        if (appName == "99") {
+            was99OfferEvidenceVisible = true
+            last99OfferCuePauseMs = now
+        }
+        pauseClickerForRide(appName, settings, source)
+
         // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente na main thread livre
         if (::overlayManager.isInitialized) {
             ClickCertoDiagLog.log(
@@ -1233,9 +1399,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             handler.postDelayed(dismissTask, 18_000L)
         }
         ensureForegroundWatchdog()
-
-        // Pausa o clicador autônomo pelo tempo configurado (padrão 10 segundos)
-        pausedUntilMs = now + (settings.pauseOnRideSec * 1000L)
 
         // 2) Leitura em voz alta suave (apenas 1 vez a cada 30 segundos para a mesma corrida)
         val lastSpokenSame = recentOfferSpokenMs[rideIdentityKey] ?: 0L
@@ -1632,7 +1795,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 val path = Path().apply {
                     moveTo(rect.exactCenterX(), rect.exactCenterY())
                 }
-                clicked = dispatchServiceGesture(path, 60L)
+                clicked = dispatchServiceGesture(path, 60L, allowDuringRidePause = true)
             }
         }
 
@@ -2220,6 +2383,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
         } else {
             last99WindowBounds = null
+            was99OfferEvidenceVisible = false
         }
 
         // Saiu do modo de proteção bancária ao não haver mais nenhum app financeiro em tela
@@ -2421,6 +2585,15 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val hasOfferCue = !isWindowChange && eventLooksLikeOfferCue(event)
         val settings = getSettingsFast(forceRefresh = isWindowChange)
         val appKey = appSlotKey(eventPkg)
+        if (DriverSettings.is99Package(eventPkg) &&
+            is99IncomingRideEvent(event, isNotification = eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED)
+        ) {
+            pauseClickerFor99CueIfNew(
+                settings = settings,
+                reason = if (eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) "notificacao_99" else "evento_99",
+                forceOnNewNotification = eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+            )
+        }
         if (!isPackageEnabledForReading(eventPkg, settings)) {
             lastSeenAppPackage = eventPkg
             val appName = DriverSettings.appNameFromPackage(eventPkg)
@@ -2532,6 +2705,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         clickerLoopScheduled = false
         last99InForeground = false
         last99WindowBounds = null
+        was99OfferEvidenceVisible = false
         lastTargetInForegroundForClicker = false
         rescanRequested.set(false)
         handler.removeCallbacksAndMessages(null)

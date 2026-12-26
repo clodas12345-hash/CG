@@ -2,6 +2,7 @@ import {
   Activity,
   CalendarDays,
   Cloud,
+  Columns2,
   Flame,
   History,
   Moon,
@@ -35,6 +36,7 @@ import type {
   RideApp,
   RideCalculation,
   RideOffer,
+  Split2Orientation,
   SplitZoneId,
 } from './types/ride';
 import { DEFAULT_AUTO_ACCEPT_CONFIG } from './types/ride';
@@ -108,9 +110,23 @@ function loadInitialHistory(): AnalyzedRideRecord[] {
   }
 }
 
+function detectDeviceLayout(): DeviceLayoutMode {
+  if (typeof window === 'undefined') return 'tablet_3';
+  const w = window.innerWidth;
+  if (w < 640) return 'phone';
+  if (w < 1024) return 'split_2';
+  return 'tablet_3';
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('simulator');
-  const [deviceLayout, setDeviceLayout] = useState<DeviceLayoutMode>('tablet_3');
+  const [autoLayout, setAutoLayout] = useState<boolean>(true);
+  const [deviceLayout, setDeviceLayout] = useState<DeviceLayoutMode>(detectDeviceLayout);
+  const [split2Orientation, setSplit2Orientation] = useState<Split2Orientation>(() =>
+    typeof window !== 'undefined' && window.innerWidth < window.innerHeight
+      ? 'vertical'
+      : 'horizontal'
+  );
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       return localStorage.getItem(STORAGE_THEME_KEY) !== 'light';
@@ -240,6 +256,25 @@ export default function App() {
       // ignore storage errors
     }
   }, [isDark]);
+
+  // Ajusta automaticamente entre celular e tablet conforme tamanho/rotação da tela
+  useEffect(() => {
+    const handleResize = () => {
+      if (autoLayout) {
+        setDeviceLayout(detectDeviceLayout());
+      }
+      setSplit2Orientation(window.innerWidth < window.innerHeight ? 'vertical' : 'horizontal');
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [autoLayout]);
+
+  // Garante que o clicador não fique apontado para a zona 'center' ao mudar para divisão em 2
+  useEffect(() => {
+    if (deviceLayout === 'split_2' && automation.activeClickerZone === 'center') {
+      setAutomation((prev) => ({ ...prev, activeClickerZone: 'left' }));
+    }
+  }, [deviceLayout, automation.activeClickerZone]);
 
   useEffect(() => {
     try {
@@ -400,32 +435,41 @@ export default function App() {
   );
 
   const triggerAllSplitRides = useCallback(() => {
-    const leftOffer: RideOffer = {
-      ...createSimulatedRide(automation.splitZones.left),
-      zoneId: 'left',
+    const zones: SplitZoneId[] =
+      deviceLayout === 'split_2' ? ['left', 'right'] : ['left', 'center', 'right'];
+    const nextOffers: Record<SplitZoneId, RideOffer | null> = {
+      left: null,
+      center: null,
+      right: null,
     };
-    const centerOffer: RideOffer = {
-      ...createSimulatedRide(automation.splitZones.center),
-      zoneId: 'center',
-    };
-    const rightOffer: RideOffer = {
-      ...createSimulatedRide(automation.splitZones.right),
-      zoneId: 'right',
-    };
-    setSplitOffers({
-      left: leftOffer,
-      center: centerOffer,
-      right: rightOffer,
+    let lastOffer: RideOffer | null = null;
+    let lastCalc: RideCalculation | null = null;
+
+    zones.forEach((zId) => {
+      const offer: RideOffer = {
+        ...createSimulatedRide(automation.splitZones[zId]),
+        zoneId: zId,
+      };
+      const calc = calculateRideMetrics(offer, settings);
+      nextOffers[zId] = offer;
+      appendToHistory(offer, calc);
+      lastOffer = offer;
+      lastCalc = calc;
     });
-    const leftCalc = calculateRideMetrics(leftOffer, settings);
-    const centerCalc = calculateRideMetrics(centerOffer, settings);
-    const rightCalc = calculateRideMetrics(rightOffer, settings);
-    appendToHistory(leftOffer, leftCalc);
-    appendToHistory(centerOffer, centerCalc);
-    appendToHistory(rightOffer, rightCalc);
-    notifyRideOffer(rightOffer, rightCalc);
+
+    setSplitOffers(nextOffers);
+    if (lastOffer && lastCalc) {
+      notifyRideOffer(lastOffer, lastCalc);
+    }
     setPauseRemainingMs(automation.pauseOnRideSec * 1000);
-  }, [appendToHistory, automation.pauseOnRideSec, automation.splitZones, notifyRideOffer, settings]);
+  }, [
+    appendToHistory,
+    automation.pauseOnRideSec,
+    automation.splitZones,
+    deviceLayout,
+    notifyRideOffer,
+    settings,
+  ]);
 
   const dispatchGesture = useCallback(
     (type: 'tap' | 'swipe_down') => {
@@ -466,11 +510,14 @@ export default function App() {
         setPauseRemainingMs((prev) => {
           const next = Math.max(0, prev - 100);
           if (next === 0) {
-            if (deviceLayout === 'phone' && activeOffer && activeCalc) {
+            const isSingleMode = deviceLayout === 'phone' || deviceLayout === 'tablet_1';
+            if (isSingleMode && activeOffer && activeCalc) {
               appendToHistory(activeOffer, activeCalc, 'expired');
               setActiveOffer(null);
-            } else if (deviceLayout === 'tablet_3') {
-              (['left', 'center', 'right'] as SplitZoneId[]).forEach((zId) => {
+            } else if (!isSingleMode) {
+              const activeZones: SplitZoneId[] =
+                deviceLayout === 'split_2' ? ['left', 'right'] : ['left', 'center', 'right'];
+              activeZones.forEach((zId) => {
                 const zOffer = splitOffers[zId];
                 const zCalc = splitCalcs[zId];
                 if (zOffer && zCalc) {
@@ -489,12 +536,18 @@ export default function App() {
         return;
       }
 
-      const clickerBlockedByOffer =
-        deviceLayout === 'phone'
-          ? Boolean(activeOffer)
-          : automation.pauseTriggerScope === 'any_zone'
-            ? Boolean(splitOffers.left || splitOffers.center || splitOffers.right)
-            : Boolean(splitOffers[automation.activeClickerZone]);
+      const isSingleMode = deviceLayout === 'phone' || deviceLayout === 'tablet_1';
+      const activeZones: SplitZoneId[] =
+        deviceLayout === 'split_2' ? ['left', 'right'] : ['left', 'center', 'right'];
+      const safeClickerZone: SplitZoneId = activeZones.includes(automation.activeClickerZone)
+        ? automation.activeClickerZone
+        : 'left';
+
+      const clickerBlockedByOffer = isSingleMode
+        ? Boolean(activeOffer)
+        : automation.pauseTriggerScope === 'any_zone'
+          ? activeZones.some((zId) => Boolean(splitOffers[zId]))
+          : Boolean(splitOffers[safeClickerZone]);
 
       if (!automation.enabled || clickerBlockedByOffer) {
         return;
@@ -516,15 +569,13 @@ export default function App() {
         cycleCounterRef.current += 1;
 
         if (automation.autoSimulateRides && cycleCounterRef.current % 3 === 0) {
-          if (deviceLayout === 'phone') {
+          if (isSingleMode) {
             triggerRideOffer(selectedApp);
           } else {
-            // Alternate spawning a ride in the clicker zone or a random zone so user sees both behaviors
-            const zones: SplitZoneId[] = ['left', 'center', 'right'];
             const targetZone =
               cycleCounterRef.current % 6 === 0
-                ? zones[Math.floor(Math.random() * zones.length)]
-                : automation.activeClickerZone;
+                ? activeZones[Math.floor(Math.random() * activeZones.length)]
+                : safeClickerZone;
             triggerSplitZoneRide(targetZone);
           }
         }
@@ -575,10 +626,12 @@ export default function App() {
     const offer = splitOffers[zoneId];
     const calc = splitCalcs[zoneId];
     if (!offer || !calc) return;
+    const activeZones: SplitZoneId[] =
+      deviceLayout === 'split_2' ? ['left', 'right'] : ['left', 'center', 'right'];
     appendToHistory(offer, calc, 'accepted');
     setSplitOffers((prev) => {
       const next = { ...prev, [zoneId]: null };
-      const stillAny = next.left || next.center || next.right;
+      const stillAny = activeZones.some((zId) => Boolean(next[zId]));
       if (!stillAny || zoneId === automation.activeClickerZone) {
         setPauseRemainingMs(0);
       }
@@ -590,10 +643,12 @@ export default function App() {
     const offer = splitOffers[zoneId];
     const calc = splitCalcs[zoneId];
     if (!offer || !calc) return;
+    const activeZones: SplitZoneId[] =
+      deviceLayout === 'split_2' ? ['left', 'right'] : ['left', 'center', 'right'];
     appendToHistory(offer, calc, 'rejected');
     setSplitOffers((prev) => {
       const next = { ...prev, [zoneId]: null };
-      const stillAny = next.left || next.center || next.right;
+      const stillAny = activeZones.some((zId) => Boolean(next[zId]));
       if (!stillAny || zoneId === automation.activeClickerZone) {
         setPauseRemainingMs(0);
       }
@@ -825,50 +880,106 @@ export default function App() {
               Calculadora de Ganhos e Automação Multi-Tela
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Leitura independente em tela dividida em 3 partes (99, Uber e InDrive) com clicador isolado em apenas uma tela e pausa de 10s.
+              Adapta-se automaticamente a celular ou tablet em tela única, dividida em 2 ou dividida em 3 partes (99, Uber e InDrive), com clicador isolado e pausa de 10s.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             {activeTab === 'simulator' && (
               <div
-                className="inline-flex p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                className="inline-flex flex-wrap p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 gap-0.5"
                 role="tablist"
                 aria-label="Modo de dispositivo"
               >
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={deviceLayout === 'tablet_3'}
+                  aria-selected={autoLayout}
                   onClick={() => {
-                    setDeviceLayout('tablet_3');
+                    setAutoLayout(true);
+                    setDeviceLayout(detectDeviceLayout());
                     setPauseRemainingMs(0);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    deviceLayout === 'tablet_3'
-                      ? 'bg-emerald-600 text-white'
+                  title="Ajusta automaticamente conforme o tamanho da tela do celular ou tablet"
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    autoLayout
+                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  <Tablet className="w-3.5 h-3.5" />
-                  Tablet 3 Telas
+                  Auto
                 </button>
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={deviceLayout === 'phone'}
+                  aria-selected={!autoLayout && deviceLayout === 'phone'}
                   onClick={() => {
+                    setAutoLayout(false);
                     setDeviceLayout('phone');
                     setPauseRemainingMs(0);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
                     deviceLayout === 'phone'
                       ? 'bg-emerald-600 text-white'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   <Smartphone className="w-3.5 h-3.5" />
-                  Celular 1 Tela
+                  Celular 1
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!autoLayout && deviceLayout === 'tablet_1'}
+                  onClick={() => {
+                    setAutoLayout(false);
+                    setDeviceLayout('tablet_1');
+                    setPauseRemainingMs(0);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                    deviceLayout === 'tablet_1'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Tablet className="w-3.5 h-3.5" />
+                  Tablet 1
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!autoLayout && deviceLayout === 'split_2'}
+                  onClick={() => {
+                    setAutoLayout(false);
+                    setDeviceLayout('split_2');
+                    setPauseRemainingMs(0);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                    deviceLayout === 'split_2'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Columns2 className="w-3.5 h-3.5" />
+                  Dividida 2
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!autoLayout && deviceLayout === 'tablet_3'}
+                  onClick={() => {
+                    setAutoLayout(false);
+                    setDeviceLayout('tablet_3');
+                    setPauseRemainingMs(0);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                    deviceLayout === 'tablet_3'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Tablet className="w-3.5 h-3.5" />
+                  Tablet 3
                 </button>
               </div>
             )}
@@ -895,13 +1006,16 @@ export default function App() {
 
         {activeTab === 'simulator' && (
           <div className="space-y-6">
-            {deviceLayout === 'tablet_3' ? (
+            {deviceLayout === 'tablet_3' || deviceLayout === 'split_2' ? (
               <div className="space-y-6">
                 <div
                   onPointerDownCapture={handleSimulatorScreenTouch}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5"
                 >
                   <TabletSplitSimulator
+                    paneCount={deviceLayout === 'split_2' ? 2 : 3}
+                    orientation={split2Orientation}
+                    onChangeOrientation={setSplit2Orientation}
                     splitOffers={splitOffers}
                     splitCalcs={splitCalcs}
                     automation={automation}
@@ -950,13 +1064,59 @@ export default function App() {
                   onOpenSpRegionsMap={() => setActiveTab('heatmap')}
                 />
               </div>
+            ) : deviceLayout === 'tablet_1' ? (
+              <div className="space-y-6">
+                <div
+                  onPointerDownCapture={handleSimulatorScreenTouch}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5"
+                >
+                  <DriverPhoneSimulator
+                    deviceVariant="tablet_1"
+                    selectedApp={selectedApp}
+                    onSelectApp={setSelectedApp}
+                    activeOffer={activeOffer}
+                    activeCalc={activeCalc}
+                    automation={automation}
+                    onUpdateTapPoint={(xPercent, yPercent) =>
+                      setAutomation((prev) => ({
+                        ...prev,
+                        tapXPercent: xPercent,
+                        tapYPercent: yPercent,
+                      }))
+                    }
+                    onToggleAutomation={() =>
+                      setAutomation((prev) => ({ ...prev, enabled: !prev.enabled }))
+                    }
+                    pauseRemainingMs={Math.max(pauseRemainingMs, touchPauseRemainingMs)}
+                    nextActionInMs={nextActionInMs}
+                    actionCount={actionCount}
+                    lastGesture={lastGesture}
+                    onTriggerRide={triggerRideOffer}
+                    onAcceptRide={handleAcceptRide}
+                    onRejectRide={handleRejectRide}
+                  />
+                </div>
+
+                <AutomationSettingsPanel
+                  deviceLayout={deviceLayout}
+                  settings={settings}
+                  onChangeSettings={setSettings}
+                  automation={automation}
+                  onChangeAutomation={setAutomation}
+                  onManualAction={dispatchGesture}
+                  autoAcceptConfig={autoAcceptConfig}
+                  onChangeAutoAccept={handleAutoAcceptChange}
+                  onOpenSpRegionsMap={() => setActiveTab('heatmap')}
+                />
+              </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
                 <div
                   onPointerDownCapture={handleSimulatorScreenTouch}
-                  className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
+                  className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5"
                 >
                   <DriverPhoneSimulator
+                    deviceVariant="phone"
                     selectedApp={selectedApp}
                     onSelectApp={setSelectedApp}
                     activeOffer={activeOffer}

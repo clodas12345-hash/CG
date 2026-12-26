@@ -138,6 +138,31 @@ const TABLET_SPLIT_SCHEMA = {
   required: ["zones"],
 };
 
+const TABLET_SPLIT_2_SCHEMA = {
+  type: "object",
+  properties: {
+    zones: {
+      type: "array",
+      description:
+        "Exactly 2 entries corresponding to the 2 split-screen panes (left/top mapped to 'left', right/bottom mapped to 'right').",
+      items: {
+        type: "object",
+        properties: {
+          zoneId: {
+            type: "string",
+            enum: ["left", "right"],
+            description:
+              "Position of this pane in the 2-way split screen ('left' for left or top pane, 'right' for right or bottom pane).",
+          },
+          ...SINGLE_RIDE_PROPERTIES,
+        },
+        required: ["zoneId", ...SINGLE_RIDE_REQUIRED],
+      },
+    },
+  },
+  required: ["zones"],
+};
+
 const REAL_APP_TRAINING_RULES =
   "REGRAS DE LEITURA TREINADAS EM TELAS REAIS DO BRASIL:\n" +
   "0) TELA DIVIDIDA EM 3 PARTES NO TABLET (Esquerda='left': 99 Motorista | Centro='center': Waze Navegação | Direita='right': Uber Driver):\n" +
@@ -207,26 +232,38 @@ async function startServer() {
           ? mimeType
           : "image/jpeg";
 
-      const isTabletSplit = splitMode === "tablet_3";
+      const isTabletSplit3 = splitMode === "tablet_3";
+      const isSplit2 = splitMode === "split_2";
+      const isMultiSplit = isTabletSplit3 || isSplit2;
 
-      const systemInstruction = isTabletSplit
+      const systemInstruction = isTabletSplit3
         ? "Você é um leitor OCR especializado em tablets Android com TELA DIVIDIDA EM 3 PARTES (Esquerda = 'left' geralmente 99 Motorista, Centro = 'center' geralmente Waze, Direita = 'right' geralmente Uber Driver). " +
           "Analise SIMULTANEAMENTE cada uma das 3 divisões da tela de forma totalmente independente. Se houver oferta na 99 e na Uber ao mesmo tempo, retorne hasRideOffer=true em ambas. " +
           "A janela do Waze ou mapas sem chamada de corrida (mesmo exibindo ganhos do dia no topo ou bolhas de dinâmica) deve SEMPRE retornar hasRideOffer=false e fareBRL=0.\n\n" +
           REAL_APP_TRAINING_RULES
-        : "Você é um leitor OCR especializado em telas de aplicativos de transporte no Brasil (Uber Driver, 99 Motorista e InDrive). " +
-          "Analise a captura de tela com precisão máxima. Se houver um cartão de oferta/chamada de corrida (ou lista '< Solicitações' da 99 — neste caso, leia SEMPRE o 1º cartão do topo da tela), defina hasRideOffer=true e extraia todos os valores em Reais (R$), quilômetros (km) e minutos (min). " +
-          "Se a tela estiver apenas buscando corridas / mapa ocioso / ganhos do dia / Waze sem oferta, defina hasRideOffer=false.\n\n" +
-          REAL_APP_TRAINING_RULES;
+        : isSplit2
+          ? "Você é um leitor OCR especializado em celulares e tablets Android com TELA DIVIDIDA EM 2 PARTES (horizontal lado a lado ou vertical superior/inferior). " +
+            "Mapeie a primeira janela (esquerda ou superior) como zoneId='left' e a segunda janela (direita ou inferior) como zoneId='right'. " +
+            "Analise SIMULTANEAMENTE ambas as janelas de forma totalmente independente. Se houver oferta nas duas ao mesmo tempo, retorne hasRideOffer=true em ambas. " +
+            "Qualquer janela de Waze ou mapa ocioso sem chamada de corrida deve retornar hasRideOffer=false e fareBRL=0.\n\n" +
+            REAL_APP_TRAINING_RULES
+          : "Você é um leitor OCR especializado em telas de aplicativos de transporte no Brasil (Uber Driver, 99 Motorista e InDrive). " +
+            "Analise a captura de tela com precisão máxima. Se houver um cartão de oferta/chamada de corrida (ou lista '< Solicitações' da 99 — neste caso, leia SEMPRE o 1º cartão do topo da tela), defina hasRideOffer=true e extraia todos os valores em Reais (R$), quilômetros (km) e minutos (min). " +
+            "Se a tela estiver apenas buscando corridas / mapa ocioso / ganhos do dia / Waze sem oferta, defina hasRideOffer=false.\n\n" +
+            REAL_APP_TRAINING_RULES;
 
       const zoneHint =
-        isTabletSplit && zoneApps
+        isTabletSplit3 && zoneApps
           ? ` Dica de configuração do tablet: Esquerda=${zoneApps.left ?? "99"}, Centro=${zoneApps.center ?? "Waze"}, Direita=${zoneApps.right ?? "Uber"}.`
-          : "";
+          : isSplit2 && zoneApps
+            ? ` Dica de configuração da tela dividida em 2: Esquerda/Superior=${zoneApps.left ?? "99"}, Direita/Inferior=${zoneApps.right ?? "Uber"}.`
+            : "";
 
-      const promptText = isTabletSplit
+      const promptText = isTabletSplit3
         ? `Analise simultaneamente as 3 partes da tela dividida do tablet (left, center, right) seguindo as regras reais da 99 (incluindo Negocia e Solicitações), Waze e Uber (ignorando ganhos do dia no topo, bolhas de dinâmica no mapa e anúncios como 99 Abastece). Retorne os dados independentes de cada janela para cálculo de R$/km e R$/hora.${zoneHint}`
-        : "Extraia com precisão os dados da chamada de corrida (Uber, 99 ou InDrive) visível nesta foto/print para cálculo de R$/km, R$/hora e lucro líquido. Na tela '< Solicitações' / 'Escolha uma' da 99, reconheça sempre como app='99' e leia SEMPRE o 1º cartão do topo da tela. Ignore ganhos do dia, bolhas de dinâmica do mapa e anúncios. Atenção a metros (ex: '843 m' = 0.843 km, '835 m' = 0.835 km), durações com horas ('1 h e 3 min' = 63 min), bônus 'incluído', 'Tarifa base dinâmica incl.', 'R$/km' e bolhas flutuantes. Retorne apenas o JSON estruturado.";
+        : isSplit2
+          ? `Analise simultaneamente as 2 partes da tela dividida ('left' = esquerda ou superior, 'right' = direita ou inferior) seguindo as regras reais da 99, Uber, InDrive e Waze (ignorando ganhos do dia no topo, bolhas de dinâmica no mapa e anúncios). Retorne os dados independentes de cada janela para cálculo de R$/km e R$/hora.${zoneHint}`
+          : "Extraia com precisão os dados da chamada de corrida (Uber, 99 ou InDrive) visível nesta foto/print para cálculo de R$/km, R$/hora e lucro líquido. Na tela '< Solicitações' / 'Escolha uma' da 99, reconheça sempre como app='99' e leia SEMPRE o 1º cartão do topo da tela. Ignore ganhos do dia, bolhas de dinâmica do mapa e anúncios. Atenção a metros (ex: '843 m' = 0.843 km, '835 m' = 0.835 km), durações com horas ('1 h e 3 min' = 63 min), bônus 'incluído', 'Tarifa base dinâmica incl.', 'R$/km' e bolhas flutuantes. Retorne apenas o JSON estruturado.";
 
       const interaction = await ai.interactions.create({
         model: "gemini-4-hydrogen",
@@ -248,7 +285,11 @@ async function startServer() {
         response_format: {
           type: "text",
           mime_type: "application/json",
-          schema: isTabletSplit ? TABLET_SPLIT_SCHEMA : RIDE_ANALYSIS_SCHEMA,
+          schema: isTabletSplit3
+            ? TABLET_SPLIT_SCHEMA
+            : isSplit2
+              ? TABLET_SPLIT_2_SCHEMA
+              : RIDE_ANALYSIS_SCHEMA,
         },
         store: false,
       });
@@ -260,10 +301,16 @@ async function startServer() {
       }
 
       const parsed = JSON.parse(rawText);
-      if (isTabletSplit) {
-        res.json({ splitMode: "tablet_3", zones: parsed.zones ?? [] });
+      if (isMultiSplit) {
+        res.json({
+          splitMode: isSplit2 ? "split_2" : "tablet_3",
+          zones: parsed.zones ?? [],
+        });
       } else {
-        res.json({ splitMode: "phone", analysis: parsed });
+        res.json({
+          splitMode: splitMode === "tablet_1" ? "tablet_1" : "phone",
+          analysis: parsed,
+        });
       }
     } catch (error: unknown) {
       const errObj = error as { status?: number; message?: string };

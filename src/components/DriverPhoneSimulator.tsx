@@ -26,6 +26,7 @@ export interface GestureEffect {
 }
 
 interface DriverPhoneSimulatorProps {
+  deviceVariant?: 'phone' | 'tablet_1';
   selectedApp: Exclude<RideApp, 'Outro'>;
   onSelectApp: (app: Exclude<RideApp, 'Outro'>) => void;
   activeOffer: RideOffer | null;
@@ -43,6 +44,7 @@ interface DriverPhoneSimulatorProps {
 }
 
 export function DriverPhoneSimulator({
+  deviceVariant = 'phone',
   selectedApp,
   onSelectApp,
   activeOffer,
@@ -58,6 +60,7 @@ export function DriverPhoneSimulator({
   onAcceptRide,
   onRejectRide,
 }: DriverPhoneSimulatorProps) {
+  const isTabletSingle = deviceVariant === 'tablet_1';
   const screenRef = useRef<HTMLDivElement>(null);
   const [popupDismissed, setPopupDismissed] = useState(false);
 
@@ -170,13 +173,19 @@ export function DriverPhoneSimulator({
         </div>
       </div>
 
-      {/* Smartphone Frame */}
-      <div className="w-full max-w-[390px] rounded-[2rem] border-4 border-slate-800 dark:border-slate-700 bg-slate-950 shadow-2xl overflow-hidden">
+      {/* Smartphone or Single-Screen Tablet Frame */}
+      <div
+        className={`w-full border-4 border-slate-800 dark:border-slate-700 bg-slate-950 shadow-2xl overflow-hidden ${
+          isTabletSingle ? 'max-w-[820px] rounded-[1.75rem]' : 'max-w-[390px] rounded-[2rem]'
+        }`}
+      >
         {/* Simulated App Header */}
         <div
           className={`px-4 py-3 flex items-center justify-between text-xs font-semibold ${appAccent.topBar}`}
         >
-          <span>{appAccent.label}</span>
+          <span>
+            {appAccent.label} · {isTabletSingle ? 'Tablet 1 Tela' : 'Celular 1 Tela'}
+          </span>
           <span className="font-mono tabular-nums opacity-85">
             {isPausedByRide
               ? `Pausa ${(pauseRemainingMs / 1000).toFixed(1)}s`
@@ -195,35 +204,64 @@ export function DriverPhoneSimulator({
               ? 'Automação pausada enquanto há corrida na tela'
               : 'Clique para posicionar o alvo do clicador automático'
           }
-          className="relative h-[580px] bg-slate-900 text-slate-100 select-none overflow-hidden cursor-crosshair"
+          className={`relative bg-slate-900 text-slate-100 select-none overflow-hidden cursor-crosshair ${
+            isTabletSingle ? 'h-[480px] sm:h-[520px]' : 'h-[580px]'
+          }`}
         >
           {/* Stylized Vector Street Grid Map */}
           <svg
             className="absolute inset-0 w-full h-full opacity-35 pointer-events-none"
-            viewBox="0 0 390 580"
+            viewBox={isTabletSingle ? '0 0 820 520' : '0 0 390 580'}
+            preserveAspectRatio="xMidYMid slice"
             fill="none"
             aria-hidden="true"
           >
-            <rect width="390" height="580" fill="#0F172A" />
-            <path
-              d="M0 110 L390 155 M0 245 L390 215 M0 380 L390 420 M0 490 L390 465"
-              stroke="#334155"
-              strokeWidth="2"
-            />
-            <path
-              d="M75 0 L105 580 M195 0 L175 580 M310 0 L285 580"
-              stroke="#334155"
-              strokeWidth="2"
-            />
-            <path
-              d="M40 0 L345 580"
-              stroke="#475569"
-              strokeWidth="4"
-              strokeDasharray="6 6"
-            />
-            <circle cx="192" cy="285" r="56" stroke="#1E293B" strokeWidth="1.5" />
-            <circle cx="192" cy="285" r="105" stroke="#1E293B" strokeWidth="1.5" />
-            <circle cx="192" cy="285" r="7" fill="#38BDF8" />
+            <rect width={isTabletSingle ? '820' : '390'} height={isTabletSingle ? '520' : '580'} fill="#0F172A" />
+            {isTabletSingle ? (
+              <>
+                <path
+                  d="M0 100 L820 140 M0 250 L820 220 M0 390 L820 430"
+                  stroke="#334155"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M140 0 L175 520 M410 0 L385 520 M670 0 L635 520"
+                  stroke="#334155"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M60 0 L760 520"
+                  stroke="#475569"
+                  strokeWidth="4"
+                  strokeDasharray="6 6"
+                />
+                <circle cx="400" cy="250" r="70" stroke="#1E293B" strokeWidth="1.5" />
+                <circle cx="400" cy="250" r="140" stroke="#1E293B" strokeWidth="1.5" />
+                <circle cx="400" cy="250" r="8" fill="#38BDF8" />
+              </>
+            ) : (
+              <>
+                <path
+                  d="M0 110 L390 155 M0 245 L390 215 M0 380 L390 420 M0 490 L390 465"
+                  stroke="#334155"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M75 0 L105 580 M195 0 L175 580 M310 0 L285 580"
+                  stroke="#334155"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M40 0 L345 580"
+                  stroke="#475569"
+                  strokeWidth="4"
+                  strokeDasharray="6 6"
+                />
+                <circle cx="192" cy="285" r="56" stroke="#1E293B" strokeWidth="1.5" />
+                <circle cx="192" cy="285" r="105" stroke="#1E293B" strokeWidth="1.5" />
+                <circle cx="192" cy="285" r="7" fill="#38BDF8" />
+              </>
+            )}
           </svg>
 
           {/* 10s Ride Detection Pause Banner */}
@@ -371,7 +409,7 @@ export function DriverPhoneSimulator({
                   title="Clique na tela para fechar o pop-up e tocar na corrida"
                   className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/40 cursor-pointer"
                 >
-                  <div className="w-full">
+                  <div className={isTabletSingle ? 'w-full max-w-md' : 'w-full'}>
                     <SemaphoreOverlayCard
                       offer={activeOffer}
                       calc={activeCalc}
@@ -383,7 +421,11 @@ export function DriverPhoneSimulator({
               )}
 
               {/* Native-style Incoming Ride Request Card */}
-              <div className="rounded-2xl bg-slate-900 border border-slate-700 p-4 shadow-2xl space-y-3">
+              <div
+                className={`rounded-2xl bg-slate-900 border border-slate-700 p-4 shadow-2xl space-y-3 ${
+                  isTabletSingle ? 'w-full max-w-md mx-auto' : ''
+                }`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-xs text-slate-400">

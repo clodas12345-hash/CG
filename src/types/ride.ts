@@ -6,7 +6,9 @@ export type VerdictLevel = 'green' | 'yellow' | 'red';
 
 export type AutomationMode = 'tap' | 'swipe_down' | 'alternate';
 
-export type DeviceLayoutMode = 'phone' | 'tablet_3';
+export type DeviceLayoutMode = 'phone' | 'tablet_1' | 'split_2' | 'tablet_3';
+
+export type Split2Orientation = 'horizontal' | 'vertical';
 
 export type SplitZoneId = 'left' | 'center' | 'right';
 
