@@ -58,6 +58,17 @@
   }
 }
 
+@keyframes hourPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 currentColor;
+  }
+  50% {
+    transform: scale(1.045);
+    box-shadow: 0 0 18px -2px currentColor;
+  }
+}
+
 .animate-swipe-trail {
   animation: swipeTrail 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -66,9 +77,14 @@
   animation: tapRipple 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.animate-hour-pulse {
+  animation: hourPulse 1.25s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-swipe-trail,
-  .animate-tap-ripple {
+  .animate-tap-ripple,
+  .animate-hour-pulse {
     animation: none;
   }
 }

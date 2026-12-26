@@ -59,7 +59,10 @@ class TabletSplitOcrExtractor {
         val left: Int,
         val centerY: Int,
         val height: Int,
-        val text: String
+        val text: String,
+        val centerX: Int = left,
+        val width: Int = 0,
+        val bottom: Int = top + height
     )
 
     private data class DistanceHit(
@@ -476,6 +479,15 @@ class TabletSplitOcrExtractor {
             RegexOption.IGNORE_CASE
         )
 
+        private val PURE_DURATION_BADGE_REGEX = Regex(
+            "^\\s*(?:~\\s*)?(?:\\d{1,2}\\s*h(?:oras?)?(?:\\s*e?\\s*\\d{1,2}\\s*(?:min(?:uto)?s?|m)?)?|\\d{1,3}\\s*min(?:uto)?s?)\\s*$",
+            RegexOption.IGNORE_CASE
+        )
+        private val PURE_DISTANCE_BADGE_REGEX = Regex(
+            "^\\s*(?:~\\s*)?\\d+(?:[.,]\\d+)?\\s*(?:km|m)\\s*$",
+            RegexOption.IGNORE_CASE
+        )
+
         private val STREET_ADDRESS_REGEX = Regex(
             "^(?:rua|r\\.|r|av\\.?|avenida|al\\.?|alameda|praça|praca|pç\\.?|pça\\.?|rod\\.?|rodovia|" +
                 "est\\.?|estrada|trav\\.?|travessa|tv\\.?|viaduto|largo|cond\\.?|condomínio|condominio|" +
@@ -808,13 +820,17 @@ class TabletSplitOcrExtractor {
                             TOP_PILL_OFFER_SAFE_MARKERS.none { cleanedLower.contains(it) }
                         if (isTopEarningsPill) continue
                         val h = box.height().coerceAtLeast(1)
+                        val w = box.width().coerceAtLeast(0)
                         items.add(
                             PositionedLine(
                                 top = box.top,
                                 left = box.left,
                                 centerY = box.centerY(),
                                 height = h,
-                                text = cleaned
+                                text = cleaned,
+                                centerX = box.centerX(),
+                                width = w,
+                                bottom = box.bottom
                             )
                         )
                     } else {
@@ -824,7 +840,10 @@ class TabletSplitOcrExtractor {
                                 left = 0,
                                 centerY = items.size * 24,
                                 height = 20,
-                                text = cleaned
+                                text = cleaned,
+                                centerX = 0,
+                                width = 0,
+                                bottom = items.size * 24 + 20
                             )
                         )
                     }
@@ -838,11 +857,59 @@ class TabletSplitOcrExtractor {
                     .toList()
             }
 
-            items.sortWith(compareBy<PositionedLine> { it.centerY }.thenBy { it.left })
+            // Pareia selos empilhados no mapa (ex.: inDrive "45 min" acima de "42,1 km" lado a lado com "11 min" acima de "10,9 km")
+            // ANTES da junção horizontal, para não misturar as linhas dos dois selos na mesma faixa Y.
+            val consumedByBadge = mutableSetOf<Int>()
+            val badgePairs = mutableListOf<Pair<Int, String>>()
+            for (i in items.indices) {
+                if (i in consumedByBadge) continue
+                val a = items[i]
+                if (a.width <= 0) continue
+                val aIsDur = PURE_DURATION_BADGE_REGEX.matches(a.text)
+                val aIsDist = !aIsDur && PURE_DISTANCE_BADGE_REGEX.matches(a.text)
+                if (!aIsDur && !aIsDist) continue
+
+                var bestIdx = -1
+                var bestScore = Int.MAX_VALUE
+                for (j in items.indices) {
+                    if (j == i || j in consumedByBadge) continue
+                    val b = items[j]
+                    if (b.width <= 0) continue
+                    val bIsDur = PURE_DURATION_BADGE_REGEX.matches(b.text)
+                    val bIsDist = !bIsDur && PURE_DISTANCE_BADGE_REGEX.matches(b.text)
+                    if (!((aIsDur && bIsDist) || (aIsDist && bIsDur))) continue
+
+                    val topItem = if (a.centerY <= b.centerY) a else b
+                    val botItem = if (a.centerY <= b.centerY) b else a
+                    val maxH = maxOf(topItem.height, botItem.height).coerceAtLeast(12)
+                    val maxW = maxOf(topItem.width, botItem.width).coerceAtLeast(24)
+                    val vGap = botItem.top - topItem.bottom
+                    val dx = abs(topItem.centerX - botItem.centerX)
+                    if (vGap in -maxH..(maxH * 2) && dx <= (maxW * 0.75f + 24f).toInt()) {
+                        val score = dx + maxOf(0, vGap) * 2
+                        if (score < bestScore) {
+                            bestScore = score
+                            bestIdx = j
+                        }
+                    }
+                }
+                if (bestIdx >= 0) {
+                    val b = items[bestIdx]
+                    val durText = if (aIsDur) a.text else b.text
+                    val distText = if (aIsDist) a.text else b.text
+                    val sortY = minOf(a.centerY, b.centerY)
+                    badgePairs.add(sortY to "$durText $distText")
+                    consumedByBadge.add(i)
+                    consumedByBadge.add(bestIdx)
+                }
+            }
+
+            val remainingItems = items.filterIndexed { idx, _ -> idx !in consumedByBadge }
+                .sortedWith(compareBy<PositionedLine> { it.centerY }.thenBy { it.left })
 
             // Agrupa linhas visualmente na mesma faixa horizontal (ex.: "R$" e "24,50" lado a lado)
             val rows = mutableListOf<MutableList<PositionedLine>>()
-            for (item in items) {
+            for (item in remainingItems) {
                 val lastRow = rows.lastOrNull()
                 if (lastRow != null) {
                     val refY = lastRow.map { it.centerY }.average()
@@ -856,7 +923,8 @@ class TabletSplitOcrExtractor {
                 rows.add(mutableListOf(item))
             }
 
-            val output = ArrayList<String>(items.size + rows.size)
+            val output = ArrayList<String>(remainingItems.size + rows.size + badgePairs.size)
+            badgePairs.sortedBy { it.first }.forEach { output.add(it.second) }
             for (row in rows) {
                 row.sortBy { it.left }
                 if (row.size == 1) {

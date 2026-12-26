@@ -183,6 +183,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val ocrInProgress = AtomicBoolean(false)
     private val lastOcrAttemptByRegionMs = ConcurrentHashMap<String, Long>()
     private val ocrActiveOfferApps = ConcurrentHashMap<String, Long>()
+    private val estimatedA11yOfferApps = ConcurrentHashMap<String, String>()
     private val ocrNoMatchCountByApp = ConcurrentHashMap<String, Int>()
     private val activeOfferRideKey = ConcurrentHashMap<String, String>()
 
@@ -599,6 +600,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
         ocrActiveOfferApps.clear()
+        estimatedA11yOfferApps.clear()
         ocrNoMatchCountByApp.clear()
         activeOfferRideKey.clear()
         ocrExtractor.clearRegionCache()
@@ -1020,9 +1022,40 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             return false
         }
 
-        // Acessibilidade leu a oferta com sucesso: assume controle normal sobre o overlay da 99
+        // Não sobrescreve uma leitura OCR exata (com selos reais do mapa) por uma estimativa A11Y sem selos
+        if (offer.metricsEstimated && ocrActiveOfferApps.containsKey(appKey)) {
+            activeOfferLastSeenMs[appKey] = SystemClock.elapsedRealtime()
+            missedOfferScanCount[appKey] = 0
+            foundOfferPackages?.add(appKey)
+            return true
+        }
+
+        // No inDrive, quando a Acessibilidade não conseguiu ler os dois selos do mapa (ex.: "11 min / 10,9 km"
+        // e "45 min / 42,1 km") e caiu em estimativa baseada no R$/km arredondado, tenta o OCR ANTES de abrir
+        // o pop-up (assim o pop-up não cobre os selos). Se o OCR falhar ou não encontrar selos, cai no fallback.
+        if (offer.metricsEstimated && appName == "InDrive" && ScreenCaptureOcrService.isCaptureActive) {
+            val hasOpenAppOverlay = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
+            if (!hasOpenAppOverlay) {
+                foundOfferPackages?.add(appKey)
+                maybeRunOcrFallback(
+                    pkg = pkg,
+                    bounds = bounds,
+                    settings = settings,
+                    triggerReason = "indrive_estimativa_sem_selos",
+                    fallbackEstimatedOffer = offer
+                )
+                return true
+            }
+        }
+
+        // Acessibilidade leu a oferta com sucesso: assume controle normal sobre o overlay
         ocrActiveOfferApps.remove(appKey)
         ocrNoMatchCountByApp.remove(appKey)
+        if (offer.metricsEstimated) {
+            estimatedA11yOfferApps[appKey] = appKey
+        } else {
+            estimatedA11yOfferApps.remove(appKey)
+        }
         return handleDetectedOffer(
             pkg = pkg,
             appKey = appKey,
@@ -1031,7 +1064,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             bounds = bounds,
             settings = settings,
             foundOfferPackages = foundOfferPackages,
-            source = "A11Y"
+            source = if (offer.metricsEstimated) "A11Y-EST" else "A11Y"
         )
     }
 
@@ -1039,9 +1072,31 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         pkg: String,
         bounds: Rect,
         settings: DriverSettings,
-        triggerReason: String = "arvore_vazia"
+        triggerReason: String = "arvore_vazia",
+        fallbackEstimatedOffer: RideOffer? = null
     ) {
         val appName = DriverSettings.appNameFromPackage(pkg)
+        val appKey = appSlotKey(pkg)
+        val showFallbackEstimated = {
+            val est = fallbackEstimatedOffer
+            if (est != null && !isSensitiveAppActive && isServiceRunning) {
+                handler.post {
+                    if (!isSensitiveAppActive && isServiceRunning && !ocrActiveOfferApps.containsKey(appKey)) {
+                        estimatedA11yOfferApps[appKey] = appKey
+                        handleDetectedOffer(
+                            pkg = pkg,
+                            appKey = appKey,
+                            appName = appName,
+                            offer = est,
+                            bounds = bounds,
+                            settings = getSettingsFast(),
+                            foundOfferPackages = null,
+                            source = "A11Y-EST"
+                        )
+                    }
+                }
+            }
+        }
         if (!isMonitoredPackage(pkg)) return
         if (!isPackageEnabledForReading(pkg, settings)) {
             ClickCertoDiagLog.logThrottled(
@@ -1069,13 +1124,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName OCR pulado ($triggerReason): captura MediaProjection inativa$errDetail",
                 minIntervalMs = 6_000L
             )
+            showFallbackEstimated()
             return
         }
 
-        val appKey = appSlotKey(pkg)
         val hasOpenAppOverlay = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
         val isOcrOverlayOpen = hasOpenAppOverlay && ocrActiveOfferApps.containsKey(appKey)
-        if (hasOpenAppOverlay && !isOcrOverlayOpen) {
+        val isEstimatedOverlayOpen = hasOpenAppOverlay && estimatedA11yOfferApps.containsKey(appKey)
+        if (hasOpenAppOverlay && !isOcrOverlayOpen && !isEstimatedOverlayOpen) {
             ClickCertoDiagLog.logThrottled(
                 key = "ocr_skip_a11y_popup_$appName",
                 tag = "OCR",
@@ -1117,6 +1173,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName OCR em cooldown (${region.label}): ${nowMono - lastAttempt}ms/${minCooldownMs}ms",
                 minIntervalMs = 6_000L
             )
+            showFallbackEstimated()
             return
         }
         if (!ocrInProgress.compareAndSet(false, true)) {
@@ -1126,6 +1183,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName OCR pulado (${region.label}): leitura anterior ainda em andamento",
                 minIntervalMs = 5_000L
             )
+            showFallbackEstimated()
             return
         }
         lastOcrAttemptByRegionMs[region.name] = nowMono
@@ -1139,6 +1197,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     minIntervalMs = 4_000L
                 )
                 ocrInProgress.set(false)
+                showFallbackEstimated()
                 return@requestCaptureFrame
             }
             if (!isServiceRunning || isSensitiveAppActive || !isMonitoredPackage(pkg)) {
@@ -1177,17 +1236,32 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                             handler.post {
                                 if (!isSensitiveAppActive && isServiceRunning) {
                                     ocrNoMatchCountByApp.remove(appKey)
+                                    val chosenOffer = if (fallbackEstimatedOffer != null && result.offer.metricsEstimated) {
+                                        fallbackEstimatedOffer
+                                    } else {
+                                        result.offer
+                                    }
+                                    val upgradingFromEstimated = !chosenOffer.metricsEstimated && estimatedA11yOfferApps.containsKey(appKey)
+                                    val chosenSource = if (chosenOffer === fallbackEstimatedOffer) "A11Y-EST" else "OCR-${result.region.label}"
+                                    if (chosenOffer.metricsEstimated) {
+                                        estimatedA11yOfferApps[appKey] = appKey
+                                    } else {
+                                        estimatedA11yOfferApps.remove(appKey)
+                                    }
                                     handleDetectedOffer(
                                         pkg = result.packageName,
                                         appKey = appKey,
                                         appName = appName,
-                                        offer = result.offer,
+                                        offer = chosenOffer,
                                         bounds = effectiveBounds,
                                         settings = getSettingsFast(),
                                         foundOfferPackages = null,
-                                        source = "OCR-${result.region.label}",
+                                        source = chosenSource,
+                                        allowEstimatedUpgrade = upgradingFromEstimated,
                                         onShown = {
-                                            ocrActiveOfferApps[appKey] = SystemClock.elapsedRealtime()
+                                            if (chosenOffer !== fallbackEstimatedOffer) {
+                                                ocrActiveOfferApps[appKey] = SystemClock.elapsedRealtime()
+                                            }
                                         }
                                     )
                                 }
@@ -1228,6 +1302,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                         }
                     }
                     safeReleaseFrame()
+                    showFallbackEstimated()
                 },
                 onError = { reg, errMsg ->
                     ClickCertoDiagLog.logThrottled(
@@ -1237,6 +1312,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                         minIntervalMs = 4_000L
                     )
                     safeReleaseFrame()
+                    showFallbackEstimated()
                 }
             )
         }
@@ -1248,6 +1324,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 minIntervalMs = 5_000L
             )
             ocrInProgress.set(false)
+            showFallbackEstimated()
         }
     }
 
@@ -1260,6 +1337,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         settings: DriverSettings,
         foundOfferPackages: MutableSet<String>?,
         source: String = "A11Y",
+        allowEstimatedUpgrade: Boolean = false,
         onShown: (() -> Unit)? = null
     ): Boolean {
         val now = System.currentTimeMillis()
@@ -1317,7 +1395,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val isSameOfferStillVisible = (signature == lastSig || rideIdentityKey == lastRideKey) &&
             (now - (lastOfferTimestamps[appKey] ?: 0L)) < visibleCooldownMs
         val nowMono = SystemClock.elapsedRealtime()
-        if (withinSameRideWindow || isSameOfferStillVisible || recentlyDismissedSame) {
+        if (!allowEstimatedUpgrade && (withinSameRideWindow || isSameOfferStillVisible || recentlyDismissedSame)) {
             if (appName == "99") {
                 ClickCertoDiagLog.logThrottled(
                     key = "offer_suppressed_99",
@@ -1891,6 +1969,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferLastSeenMs.remove(appKey)
         missedOfferScanCount.remove(appKey)
         ocrActiveOfferApps.remove(appKey)
+        estimatedA11yOfferApps.remove(appKey)
         ocrNoMatchCountByApp.remove(appKey)
         activeOfferRideKey.remove(appKey)
     }
@@ -2733,6 +2812,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
         ocrActiveOfferApps.clear()
+        estimatedA11yOfferApps.clear()
         ocrNoMatchCountByApp.clear()
         activeOfferRideKey.clear()
         floatingClicker?.hide(preserveSavedState = true)
@@ -2761,6 +2841,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         activeOfferLastSeenMs.clear()
         missedOfferScanCount.clear()
         ocrActiveOfferApps.clear()
+        estimatedA11yOfferApps.clear()
         ocrNoMatchCountByApp.clear()
         activeOfferRideKey.clear()
         floatingClicker?.hide(preserveSavedState = true)
@@ -2798,6 +2879,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             voiceSpeaker.shutdown()
         }
         ocrActiveOfferApps.clear()
+        estimatedA11yOfferApps.clear()
         ocrNoMatchCountByApp.clear()
         activeOfferRideKey.clear()
         ocrExtractor.close()

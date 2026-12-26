@@ -320,7 +320,8 @@ data class RideOffer(
     val timestamp: Long,
     val category: String = "Padrão",
     val originLat: Double? = null,
-    val originLng: Double? = null
+    val originLng: Double? = null,
+    val metricsEstimated: Boolean = false
 )
 
 data class RideCalculation(

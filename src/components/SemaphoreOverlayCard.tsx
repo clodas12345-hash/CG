@@ -21,6 +21,7 @@ export function SemaphoreOverlayCard({
         'bg-emerald-950/95 border-emerald-500/50 text-emerald-50 dark:bg-emerald-950/95',
       headerBg: 'bg-emerald-600 text-white',
       metricHighlight: 'text-emerald-300',
+      hourBox: 'bg-emerald-500/25 border-emerald-300/70 text-emerald-300/50',
       Icon: CheckCircle2,
     },
     yellow: {
@@ -28,6 +29,7 @@ export function SemaphoreOverlayCard({
         'bg-amber-950/95 border-amber-500/50 text-amber-50 dark:bg-amber-950/95',
       headerBg: 'bg-amber-600 text-white',
       metricHighlight: 'text-amber-300',
+      hourBox: 'bg-amber-500/25 border-amber-300/70 text-amber-300/50',
       Icon: AlertTriangle,
     },
     red: {
@@ -35,6 +37,7 @@ export function SemaphoreOverlayCard({
         'bg-rose-950/95 border-rose-500/50 text-rose-50 dark:bg-rose-950/95',
       headerBg: 'bg-rose-600 text-white',
       metricHighlight: 'text-rose-300',
+      hourBox: 'bg-rose-500/25 border-rose-300/75 text-rose-300/50',
       Icon: XCircle,
     },
   }[calc.verdict];
@@ -63,12 +66,12 @@ export function SemaphoreOverlayCard({
       </div>
 
       <div className={compact ? 'p-3 space-y-2.5' : 'p-4 space-y-3'}>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-[0.88fr_1.28fr] gap-2.5 items-center">
           <div>
             <p className="text-[11px] text-white/70">Ganho por km</p>
             <p
               className={`font-mono tabular-nums font-bold ${
-                compact ? 'text-xl' : 'text-2xl'
+                compact ? 'text-lg' : 'text-xl'
               } ${verdictStyles.metricHighlight}`}
             >
               {formatBRL(calc.grossPerKm)}
@@ -79,17 +82,19 @@ export function SemaphoreOverlayCard({
             </p>
           </div>
 
-          <div>
-            <p className="text-[11px] text-white/70">Ganho por hora</p>
+          <div
+            className={`rounded-xl border px-2.5 py-2 animate-hour-pulse ${verdictStyles.hourBox}`}
+          >
+            <p className="text-[11px] font-bold text-white">Ganho por hora</p>
             <p
-              className={`font-mono tabular-nums font-bold ${
-                compact ? 'text-xl' : 'text-2xl'
-              } ${verdictStyles.metricHighlight}`}
+              className={`font-mono tabular-nums font-extrabold text-white leading-tight ${
+                compact ? 'text-2xl' : 'text-[28px]'
+              }`}
             >
               {formatBRL(calc.grossPerHour)}
-              <span className="text-xs font-normal text-white/70">/h</span>
+              <span className="text-xs font-bold text-white/90">/h</span>
             </p>
-            <p className="text-[11px] font-mono tabular-nums text-white/65">
+            <p className="text-[11px] font-mono tabular-nums font-semibold text-white/90">
               Líq: {formatBRL(calc.netPerHour)}/h
             </p>
           </div>

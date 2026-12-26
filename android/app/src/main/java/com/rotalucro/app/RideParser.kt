@@ -2561,23 +2561,41 @@ object RideParser {
         val tripKm: Double
         val pickupMin: Int
         val tripMin: Int
+        var metricsEstimated = false
+
+        val approxPickupKm = Regex("~\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)", RegexOption.IGNORE_CASE)
+            .find(joinedAll)
+            ?.let { m -> parseDistanceKm(m.groupValues[1], m.groupValues[2]) }
 
         if (structuredPairs.size >= 2) {
-            pickupMin = structuredPairs[0].mins
-            pickupKm = structuredPairs[0].km
-            tripMin = structuredPairs[1].mins
-            tripKm = structuredPairs[1].km
+            val firstPair = structuredPairs[0]
+            val secondPair = structuredPairs[1]
+            // No inDrive, o selo verde (viagem) pode aparecer à esquerda/acima do selo azul (embarque):
+            // usa "~X km" do cartão para identificar com precisão qual selo é o embarque e qual é a viagem.
+            if (isInDrive && approxPickupKm != null) {
+                val d0 = abs(firstPair.km - approxPickupKm)
+                val d1 = abs(secondPair.km - approxPickupKm)
+                val pickupPair = if (d1 + 0.05 < d0) secondPair else firstPair
+                val tripPair = if (pickupPair === firstPair) secondPair else firstPair
+                pickupMin = pickupPair.mins
+                pickupKm = pickupPair.km
+                tripMin = tripPair.mins
+                tripKm = tripPair.km
+            } else {
+                pickupMin = firstPair.mins
+                pickupKm = firstPair.km
+                tripMin = secondPair.mins
+                tripKm = secondPair.km
+            }
         } else if ((isInDrive || isUber || is99) && appDisplayedRatePerKm != null) {
-            val approxPickupKm = Regex("~\\s*(\\d+(?:[.,]\\d+)?)\\s*(km|m)", RegexOption.IGNORE_CASE)
-                .find(joinedAll)
-                ?.let { m -> parseDistanceKm(m.groupValues[1], m.groupValues[2]) }
+            metricsEstimated = true
             val singlePair = structuredPairs.getOrNull(0)
             val estimatedTotalKm = (fareBRL / appDisplayedRatePerKm).coerceIn(1.0, 200.0)
             if (singlePair != null && approxPickupKm != null && singlePair.km > approxPickupKm + 1.0) {
                 // O único par visível é o da viagem; embarque vem de "~X km"
                 pickupKm = approxPickupKm
                 tripKm = singlePair.km
-                pickupMin = (pickupKm * 2.5).toInt().coerceIn(1, 30)
+                pickupMin = estimateLegMinutes(pickupKm, isPickup = true)
                 tripMin = singlePair.mins
             } else if ((isUber || is99) && singlePair != null && estimatedTotalKm > singlePair.km + 0.3) {
                 // Uber/99 mostra apenas 1 dos 2 trechos + "Est. de R$X/km": estima o trecho faltante pela taxa total exibida
@@ -2586,10 +2604,10 @@ object RideParser {
                     pickupKm = singlePair.km
                     pickupMin = singlePair.mins
                     tripKm = remainderKm
-                    tripMin = (tripKm * 2.3).toInt().coerceIn(3, 180)
+                    tripMin = estimateLegMinutes(tripKm, isPickup = false)
                 } else {
                     pickupKm = remainderKm
-                    pickupMin = (pickupKm * 2.5).toInt().coerceIn(1, 30)
+                    pickupMin = estimateLegMinutes(pickupKm, isPickup = true)
                     tripKm = singlePair.km
                     tripMin = singlePair.mins
                 }
@@ -2597,8 +2615,8 @@ object RideParser {
                 val resolvedPickupKm = approxPickupKm ?: singlePair?.km ?: 1.0
                 pickupKm = resolvedPickupKm
                 tripKm = (estimatedTotalKm - resolvedPickupKm).coerceAtLeast(0.5)
-                pickupMin = singlePair?.mins ?: (pickupKm * 2.5).toInt().coerceIn(1, 30)
-                tripMin = (tripKm * 2.4).toInt().coerceIn(3, 180)
+                pickupMin = singlePair?.mins ?: estimateLegMinutes(pickupKm, isPickup = true)
+                tripMin = estimateLegMinutes(tripKm, isPickup = false)
             }
         } else {
             val safeText = lines.filter { line ->
@@ -2639,14 +2657,15 @@ object RideParser {
             if (singlePair != null) {
                 val otherDist = distancesKm.firstOrNull { abs(it - singlePair.km) > 0.02 }
                 val otherTime = timesMin.firstOrNull { it != singlePair.mins }
+                if (otherDist == null || otherTime == null) metricsEstimated = true
                 if (singlePair.km <= 3.5 && singlePair.mins <= 12) {
                     pickupKm = singlePair.km
                     pickupMin = singlePair.mins
                     tripKm = otherDist ?: 4.5
-                    tripMin = otherTime ?: (tripKm * 2.4).toInt().coerceIn(3, 180)
+                    tripMin = otherTime ?: estimateLegMinutes(tripKm, isPickup = false)
                 } else {
                     pickupKm = otherDist ?: 0.8
-                    pickupMin = otherTime ?: (pickupKm * 2.5).toInt().coerceIn(1, 30)
+                    pickupMin = otherTime ?: estimateLegMinutes(pickupKm, isPickup = true)
                     tripKm = singlePair.km
                     tripMin = singlePair.mins
                 }
@@ -2660,6 +2679,7 @@ object RideParser {
                     )
                     return null
                 }
+                if (distancesKm.size < 2 || timesMin.size < 2) metricsEstimated = true
                 pickupKm = distancesKm.getOrElse(0) { 0.8 }
                 tripKm = distancesKm.getOrElse(1) { distancesKm.getOrElse(0) { 4.5 } }
                 pickupMin = timesMin.getOrElse(0) { 3 }
@@ -2791,7 +2811,32 @@ object RideParser {
             originRegion = region,
             passengerRating = rating,
             timestamp = System.currentTimeMillis(),
-            category = category
+            category = category,
+            metricsEstimated = metricsEstimated
         )
+    }
+
+    /**
+     * Estima tempo de trecho por faixa de distância quando os selos reais do mapa não estão disponíveis.
+     * Evita superestimar viagens rodoviárias longas com velocidade urbana lenta (~24 km/h).
+     */
+    private fun estimateLegMinutes(km: Double, isPickup: Boolean): Int {
+        val safeKm = km.coerceAtLeast(0.1)
+        val rawMinutes = if (isPickup) {
+            if (safeKm <= 4.0) {
+                safeKm * 2.2
+            } else {
+                8.8 + (safeKm - 4.0) * 1.25
+            }
+        } else {
+            when {
+                safeKm <= 10.0 -> safeKm * 2.2
+                safeKm <= 25.0 -> 22.0 + (safeKm - 10.0) * 1.6
+                else -> 46.0 + (safeKm - 25.0) * 1.15
+            }
+        }
+        val minVal = if (isPickup) 1 else 3
+        val maxVal = if (isPickup) 35 else 180
+        return rawMinutes.toInt().coerceIn(minVal, maxVal)
     }
 }

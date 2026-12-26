@@ -1,6 +1,9 @@
 package com.rotalucro.app
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -19,6 +22,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
@@ -27,7 +31,8 @@ class FloatingOverlayManager(private val context: Context) {
 
     private data class OverlayEntry(
         val view: View,
-        val wm: WindowManager
+        val wm: WindowManager,
+        val pulseAnimator: AnimatorSet? = null
     )
 
     private val defaultWindowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -126,6 +131,43 @@ class FloatingOverlayManager(private val context: Context) {
         }
     }
 
+    private fun makeHourHighlightBackground(palette: VerdictPalette, density: Float): GradientDrawable {
+        val base = Color.parseColor(palette.headerHex)
+        val fill = Color.argb(64, Color.red(base), Color.green(base), Color.blue(base))
+        val stroke = Color.parseColor(palette.heroHex)
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 11f * density
+            setColor(fill)
+            setStroke((1.6f * density).toInt().coerceAtLeast(2), stroke)
+        }
+    }
+
+    private fun startHourPulseAnimator(hourBox: View, hourValue: View): AnimatorSet {
+        val scaleX = ObjectAnimator.ofFloat(hourBox, View.SCALE_X, 1.0f, 1.045f).apply {
+            duration = 620L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+        }
+        val scaleY = ObjectAnimator.ofFloat(hourBox, View.SCALE_Y, 1.0f, 1.045f).apply {
+            duration = 620L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+        }
+        val alpha = ObjectAnimator.ofFloat(hourValue, View.ALPHA, 1.0f, 0.80f).apply {
+            duration = 620L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+        }
+        return AnimatorSet().apply {
+            playTogether(scaleX, scaleY, alpha)
+            start()
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
     fun showSemaphorePopup(
         packageName: String,
@@ -166,6 +208,7 @@ class FloatingOverlayManager(private val context: Context) {
             val tvVerdictLabel = view.findViewById<TextView>(R.id.tvOverlayVerdictLabel)
             val tvApp = view.findViewById<TextView>(R.id.tvOverlayApp)
             val tvPerKm = view.findViewById<TextView>(R.id.tvOverlayPerKm)
+            val perHourBox = view.findViewById<LinearLayout>(R.id.overlayPerHourBox)
             val tvPerHour = view.findViewById<TextView>(R.id.tvOverlayPerHour)
             val tvNetPerKm = view.findViewById<TextView>(R.id.tvOverlayNetPerKm)
             val tvNetPerHour = view.findViewById<TextView>(R.id.tvOverlayNetPerHour)
@@ -178,6 +221,7 @@ class FloatingOverlayManager(private val context: Context) {
             root.setPadding(strokePx, strokePx, strokePx, strokePx)
             root.background = makeCardBackground(palette, density)
             headerBar.background = makeHeaderBackground(palette, density)
+            perHourBox.background = makeHourHighlightBackground(palette, density)
             tvIcon.background = makeIconCircleDrawable(density)
             tvIcon.text = palette.iconSymbol
             tvVerdictLabel.text = calc.verdictLabel
@@ -190,7 +234,7 @@ class FloatingOverlayManager(private val context: Context) {
 
             val heroColor = Color.parseColor(palette.heroHex)
             tvPerKm.setTextColor(heroColor)
-            tvPerHour.setTextColor(heroColor)
+            tvPerHour.setTextColor(Color.WHITE)
 
             tvPerKm.text = RideCalculator.formatBRL(calc.grossPerKm)
             tvPerHour.text = RideCalculator.formatBRL(calc.grossPerHour)
@@ -235,8 +279,8 @@ class FloatingOverlayManager(private val context: Context) {
 
             // Ajusta levemente a fonte dos números principais em split-screen de 3 janelas estreitas
             if (popupWidth < (280 * density).toInt()) {
-                tvPerKm.textSize = 17f
-                tvPerHour.textSize = 17f
+                tvPerKm.textSize = 15f
+                tvPerHour.textSize = 20.5f
                 tvVerdictLabel.textSize = 12.5f
                 tvApp.textSize = 10f
             }
@@ -348,7 +392,12 @@ class FloatingOverlayManager(private val context: Context) {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY -> "APPLICATION_OVERLAY"
                     else -> "type=$addedWinType"
                 }
-                activeOverlays[packageName] = OverlayEntry(view, addedWm)
+                val pulse = try {
+                    startHourPulseAnimator(perHourBox, tvPerHour)
+                } catch (_: Throwable) {
+                    null
+                }
+                activeOverlays[packageName] = OverlayEntry(view, addedWm, pulse)
                 activePackageSnapshot = activeOverlays.keys.toSet()
                 ClickCertoDiagLog.log("POPUP", "Pop-up exibido ($packageName, $typeLabel, ${popupWidth}px em x=$targetX, y=$targetY)")
             } else {
@@ -368,6 +417,10 @@ class FloatingOverlayManager(private val context: Context) {
     private fun dismissPopupImmediate(packageName: String): Boolean {
         val entry = activeOverlays.remove(packageName) ?: return false
         activePackageSnapshot = activeOverlays.keys.toSet()
+        try {
+            entry.pulseAnimator?.cancel()
+        } catch (_: Throwable) {
+        }
         try {
             entry.view.visibility = View.GONE
         } catch (_: Throwable) {
