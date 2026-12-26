@@ -542,7 +542,6 @@ export function TabletSplitSimulator({
                               offer={offer}
                               calc={calc}
                               compact
-                              dismissHint="Toque na tela para fechar o pop-up e tocar na corrida"
                             />
                           </div>
                         </div>

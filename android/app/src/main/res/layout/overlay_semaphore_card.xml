@@ -290,37 +290,6 @@
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
-
-        <!-- Linha de motivo do veredito -->
-        <TextView
-            android:id="@+id/tvOverlayReason"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:maxLines="2"
-            android:text="Abaixo do mínimo por km e por hora."
-            android:textColor="#E8FFFFFF"
-            android:textSize="11.5sp" />
-
-        <!-- Divisor 2 -->
-        <View
-            android:id="@+id/overlayDivider2"
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="9dp"
-            android:layout_marginBottom="8dp"
-            android:background="#33FFFFFF" />
-
-        <!-- Rodapé para fechar com 1 toque -->
-        <TextView
-            android:id="@+id/tvOverlayFooter"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:lineSpacingExtra="2dp"
-            android:text="Toque em qualquer ponto da tela para fechar este\npop-up e acessar a corrida"
-            android:textColor="#F0FFFFFF"
-            android:textSize="11.5sp" />
     </LinearLayout>
 
 </LinearLayout>

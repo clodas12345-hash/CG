@@ -414,7 +414,6 @@ export function DriverPhoneSimulator({
                       offer={activeOffer}
                       calc={activeCalc}
                       compact
-                      dismissHint="Toque em qualquer ponto da tela para fechar este pop-up e acessar a corrida"
                     />
                   </div>
                 </div>

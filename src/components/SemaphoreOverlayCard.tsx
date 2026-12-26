@@ -7,7 +7,6 @@ interface SemaphoreOverlayCardProps {
   calc: RideCalculation;
   compact?: boolean;
   onDismiss?: () => void;
-  dismissHint?: string;
 }
 
 export function SemaphoreOverlayCard({
@@ -15,7 +14,6 @@ export function SemaphoreOverlayCard({
   calc,
   compact = false,
   onDismiss,
-  dismissHint,
 }: SemaphoreOverlayCardProps) {
   const verdictStyles = {
     green: {
@@ -119,16 +117,6 @@ export function SemaphoreOverlayCard({
             </span>
           </div>
         </div>
-
-        <p className="text-[11px] text-white/75 leading-snug">
-          {calc.verdictReason}
-        </p>
-
-        {dismissHint && (
-          <p className="text-[11px] font-medium text-white/90 pt-1 border-t border-white/15 text-center">
-            {dismissHint}
-          </p>
-        )}
       </div>
     </div>
   );

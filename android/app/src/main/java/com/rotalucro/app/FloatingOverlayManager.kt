@@ -126,31 +126,6 @@ class FloatingOverlayManager(private val context: Context) {
         }
     }
 
-    private fun buildVerdictReason(calc: RideCalculation, settings: DriverSettings): String {
-        val refPerKm = if (settings.evaluateOn == "net") calc.netPerKm else calc.grossPerKm
-        val refPerHour = if (settings.evaluateOn == "net") calc.netPerHour else calc.grossPerHour
-        val yellowKm = minOf(settings.minPerKmYellow, settings.minPerKmGreen)
-        val yellowHour = minOf(settings.minPerHourYellow, settings.minPerHourGreen)
-        val badKm = refPerKm < yellowKm
-        val badHour = refPerHour < yellowHour
-        return when (calc.verdict) {
-            RideVerdict.RED -> when {
-                badKm && badHour -> "Abaixo do mínimo por km e por hora."
-                badKm -> "Abaixo do mínimo por km."
-                else -> "Abaixo do mínimo por hora."
-            }
-            RideVerdict.YELLOW -> when {
-                refPerKm < settings.minPerKmGreen && refPerHour < settings.minPerHourGreen ->
-                    "Entre o mínimo e a meta ideal por km e hora."
-                refPerKm < settings.minPerKmGreen ->
-                    "Ganho por hora ok, mas km abaixo da meta ideal."
-                else ->
-                    "Ganho por km ok, mas hora abaixo da meta ideal."
-            }
-            RideVerdict.GREEN -> "Acima da meta ideal por km e por hora."
-        }
-    }
-
     @SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
     fun showSemaphorePopup(
         packageName: String,
@@ -197,7 +172,6 @@ class FloatingOverlayManager(private val context: Context) {
             val tvTotalDist = view.findViewById<TextView>(R.id.tvOverlayTotalDist)
             val tvTotalTime = view.findViewById<TextView>(R.id.tvOverlayTotalTime)
             val tvNet = view.findViewById<TextView>(R.id.tvOverlayNet)
-            val tvReason = view.findViewById<TextView>(R.id.tvOverlayReason)
 
             val strokePx = (1.5f * density).toInt().coerceAtLeast(2)
             root.visibility = View.VISIBLE
@@ -229,7 +203,6 @@ class FloatingOverlayManager(private val context: Context) {
             tvNet.setTextColor(
                 if (calc.netProfitBRL >= 0) Color.WHITE else Color.parseColor("#FDA4AF")
             )
-            tvReason.text = buildVerdictReason(calc, settings)
 
             val (screenW, screenH) = getScreenSize()
             val validBounds = windowBounds.width() >= (100 * density).toInt() &&
@@ -282,7 +255,7 @@ class FloatingOverlayManager(private val context: Context) {
             val maxX = (screenW - popupWidth).coerceAtLeast(0)
             val targetX = rawTargetX.coerceIn(0, maxX)
             val topOffset = if (isVerticalSplit) (18 * density).toInt() else (42 * density).toInt()
-            val estPopupHeight = (240 * density).toInt()
+            val estPopupHeight = (170 * density).toInt()
             val paneMaxY = (effBottom - estPopupHeight).coerceAtLeast(effTop)
             val globalMaxY = (screenH - estPopupHeight).coerceAtLeast(0)
             val targetY = (effTop + topOffset)
