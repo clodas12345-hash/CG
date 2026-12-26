@@ -17,6 +17,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -741,6 +742,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     ): Boolean {
         if (!isServiceRunning || isSensitiveAppActive) return false
         if (!allowDuringRidePause && isClickerPausedNow()) return false
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isInteractive) return false
         val safeDuration = durationMs.coerceIn(20L, 10_000L)
         val nowMono = SystemClock.elapsedRealtime()
         syntheticDownIgnoreUntilMs = nowMono + 320L
@@ -879,12 +882,26 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             ClickCertoDiagLog.log("SERVIÇO", "Falha ao configurar AccessibilityService: ${e.javaClass.simpleName}")
         }
         isServiceRunning = true
+        val hadSavedAutoPlay = cachedSettings.clickerEnabled || cachedSettings.floatingBarKeepPlaying
+        if (hadSavedAutoPlay) {
+            cachedSettings = cachedSettings.copy(
+                clickerEnabled = false,
+                floatingBarKeepPlaying = false
+            )
+            RideStorage.saveSettings(this, cachedSettings)
+            lastSettingsLoadMs = SystemClock.elapsedRealtime()
+            settingsCacheDirty = false
+            ClickCertoDiagLog.log(
+                "CLICADOR",
+                "Clicador automático pausado ao conectar Acessibilidade para evitar toques indesejados"
+            )
+        }
         syncClickerStateFromSettings()
-        if ((cachedSettings.floatingBarKeepOpen || cachedSettings.floatingBarKeepPlaying) &&
+        if (cachedSettings.floatingBarKeepOpen &&
             !isSensitiveAppActive &&
             Settings.canDrawOverlays(this)
         ) {
-            floatingClicker?.show(autoStartIfSaved = cachedSettings.floatingBarKeepPlaying)
+            floatingClicker?.show(autoStartIfSaved = false)
         }
         KeepAliveAutomationService.sync(applicationContext)
     }
