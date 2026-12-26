@@ -1279,6 +1279,8 @@ object RideParser {
         val isUber = DriverSettings.isUberPackage(packageName)
         val is99 = DriverSettings.is99Package(packageName)
         val isInDrive = DriverSettings.isInDrivePackage(packageName)
+        val isMonitoredOfferApp = isUber || is99 || isInDrive
+        val appDiagLabel = DriverSettings.appNameFromPackage(packageName)
         val minPreferredPairs = 2
 
         fun evaluateWindowLines(lines: List<String>, allowSinglePair: Boolean): List<String>? {
@@ -1289,12 +1291,14 @@ object RideParser {
             val isInTripBlocked = IN_TRIP_BLOCK_KEYWORDS.any { joined.contains(it) } && !hasAcceptOrPickCta
             if (isInTripBlocked) return null
 
+            val hasInDriveModalAction = joined.contains("fechar") || joined.contains("pular")
             val hasInDriveOffer = isInDrive && (
                 hasOfferBtnInAll ||
                     joined.contains("pedido de viagem") ||
                     joined.contains("ofereça sua tarifa") ||
                     joined.contains("ofereca sua tarifa") ||
-                    joined.contains("aceitar por r$")
+                    joined.contains("aceitar por") ||
+                    ((joined.contains("preço justo") || joined.contains("preco justo")) && hasInDriveModalAction)
                 )
             val is99List = is99 &&
                 (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
@@ -1364,7 +1368,8 @@ object RideParser {
             )
 
             if (isInDrive) {
-                if (hasInDriveOffer && (pairs.size >= 2 || (allowSinglePair && (pairs.isNotEmpty() || hasRatePerKm)))) {
+                val hasInDriveModalPair = hasRatePerKm && joined.contains("~") && hasInDriveModalAction
+                if ((hasInDriveOffer || hasInDriveModalPair) && (pairs.size >= 2 || (allowSinglePair && (pairs.isNotEmpty() || hasRatePerKm)))) {
                     return lines
                 }
                 return null
@@ -1391,16 +1396,16 @@ object RideParser {
             return null
         }
 
-        // 1) CAMINHO ULTRA-RÁPIDO (1 passagem no topo/Z-order da janela, com cap no MapView):
-        // Para a 99, nunca descarta nós por isVisibleToUser pois bottom sheets e cartões de oferta
-        // possuem nós intermediários que retornam isVisibleToUser=false no framework de acessibilidade
-        val filterInvisibleNodes = if (is99) false else (try { root.isVisibleToUser } catch (_: Throwable) { false })
-        val fastMaxNodes = if (is99) 380 else 260
-        val fastMaxVisited = if (is99) 760 else 480
-        val fastLines = ArrayList<String>(if (is99) 192 else 128)
+        // 1) CAMINHO ULTRA-RÁPIDO (1 passagem no topo/Z-order da janela, com cap controlado no MapView):
+        // Para Uber, 99 e InDrive, nunca descarta nós por isVisibleToUser pois bottom sheets e modais
+        // sobre o mapa podem conter nós intermediários que retornam isVisibleToUser=false na acessibilidade.
+        val filterInvisibleNodes = if (isMonitoredOfferApp) false else (try { root.isVisibleToUser } catch (_: Throwable) { false })
+        val fastMaxNodes = if (isMonitoredOfferApp) 380 else 260
+        val fastMaxVisited = if (isMonitoredOfferApp) 760 else 480
+        val fastLines = ArrayList<String>(if (isMonitoredOfferApp) 192 else 128)
         val fastVisited = intArrayOf(0)
         val fastTruncated = booleanArrayOf(false)
-        val mapContainersSeen = if (is99) mutableListOf<String>() else null
+        val mapContainersSeen = if (isMonitoredOfferApp) mutableListOf<String>() else null
         collectNodes(
             node = root,
             out = fastLines,
@@ -1410,36 +1415,36 @@ object RideParser {
             maxVisitedNodes = fastMaxVisited,
             visitedCounter = fastVisited,
             filterInvisible = filterInvisibleNodes,
-            is99MapStrategy = is99,
+            is99MapStrategy = isMonitoredOfferApp,
             mapContainersSeen = mapContainersSeen,
             truncatedFlag = fastTruncated
         )
-        val fastComplete = if (is99) {
+        val fastComplete = if (isMonitoredOfferApp) {
             !fastTruncated[0] && fastVisited[0] < fastMaxVisited && fastLines.size < (fastMaxNodes - 10)
         } else {
             fastVisited[0] < fastMaxVisited && fastLines.size < (fastMaxNodes - 10)
         }
-        evaluateWindowLines(fastLines, allowSinglePair = isInDrive || is99 || fastComplete)?.let {
-            if (is99) {
+        evaluateWindowLines(fastLines, allowSinglePair = isInDrive || is99 || isUber || fastComplete)?.let {
+            if (isMonitoredOfferApp) {
                 ClickCertoDiagLog.logThrottled(
-                    key = "99_extract_fast_ok",
-                    tag = "99_PARSER",
-                    message = "FastPass 99: ${it.size} linhas, nós=${fastVisited[0]}/$fastMaxVisited, trunc=${fastTruncated[0]}, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.joinToString(",").orEmpty()}] txt=${compactTextsPreview(it)}",
+                    key = "${appDiagLabel}_extract_fast_ok",
+                    tag = "${appDiagLabel}_PARSER",
+                    message = "FastPass $appDiagLabel: ${it.size} linhas, nós=${fastVisited[0]}/$fastMaxVisited, trunc=${fastTruncated[0]}, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.joinToString(",").orEmpty()}] txt=${compactTextsPreview(it)}",
                     minIntervalMs = 2_500L
                 )
             }
             return it
         }
 
-        // Só encerra cedo quando toda a janela foi percorrida sem truncamento (incluindo mapas na 99) e não havia R$ nem botão
+        // Só encerra cedo quando toda a janela foi percorrida sem truncamento (incluindo mapas) e não havia R$ nem botão
         if (fastComplete &&
             !fastLines.any { it.contains("R$", ignoreCase = true) || isOfferButtonText(it) }
         ) {
-            if (is99) {
+            if (isMonitoredOfferApp) {
                 ClickCertoDiagLog.logThrottled(
-                    key = "99_extract_fast_empty",
-                    tag = "99_PARSER",
-                    message = "99 descartada (sem R$ nem botão, trunc=false): nós=${fastVisited[0]}/$fastMaxVisited, txt=${fastLines.size}, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.joinToString(",").orEmpty()}] amostra=${compactTextsPreview(fastLines)}",
+                    key = "${appDiagLabel}_extract_fast_empty",
+                    tag = "${appDiagLabel}_PARSER",
+                    message = "$appDiagLabel descartada (sem R$ nem botão, trunc=false): nós=${fastVisited[0]}/$fastMaxVisited, txt=${fastLines.size}, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.joinToString(",").orEmpty()}] amostra=${compactTextsPreview(fastLines)}",
                     minIntervalMs = 3_500L
                 )
             }
@@ -1449,28 +1454,28 @@ object RideParser {
         // 2) Busca focada a partir do botão Aceitar/Escolher/Tenho interesse (quando há lista Radar ou árvore profunda)
         val buttonNodes = mutableListOf<AccessibilityNodeInfo>()
         val btnVisited = intArrayOf(0)
-        val btnMaxVisited = if (is99) 1280 else 640
+        val btnMaxVisited = if (isMonitoredOfferApp) 1280 else 640
         findOfferButtonNodes(
             node = root,
             out = buttonNodes,
             maxVisitedNodes = btnMaxVisited,
             visitedCounter = btnVisited,
             filterInvisible = filterInvisibleNodes,
-            allowMapSubtreeDescend = is99,
-            maxDepth = if (is99) 56 else 46,
+            allowMapSubtreeDescend = isMonitoredOfferApp,
+            maxDepth = if (isMonitoredOfferApp) 56 else 46,
             mapDescendBudget = 220,
             mapContainersSeen = mapContainersSeen
         )
-        if (is99) {
+        if (isMonitoredOfferApp) {
             val btnLabels = buttonNodes.take(4).mapNotNull { n ->
                 val t = try { n.text?.toString()?.trim() } catch (_: Throwable) { null }
                 val d = try { n.contentDescription?.toString()?.trim() } catch (_: Throwable) { null }
                 (t?.takeIf { it.isNotEmpty() } ?: d?.takeIf { it.isNotEmpty() })?.take(22)
             }
             ClickCertoDiagLog.logThrottled(
-                key = "99_btn_scan",
-                tag = "99_PARSER",
-                message = "Busca botões 99: encontrados=${buttonNodes.size} [${btnLabels.joinToString(",")}], nós=${btnVisited[0]}/$btnMaxVisited, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.distinct()?.joinToString(",").orEmpty()}]",
+                key = "${appDiagLabel}_btn_scan",
+                tag = "${appDiagLabel}_PARSER",
+                message = "Busca botões $appDiagLabel: encontrados=${buttonNodes.size} [${btnLabels.joinToString(",")}], nós=${btnVisited[0]}/$btnMaxVisited, mapas=${mapContainersSeen?.size ?: 0} [${mapContainersSeen?.distinct()?.joinToString(",").orEmpty()}]",
                 minIntervalMs = 2_500L
             )
         }
@@ -1519,25 +1524,26 @@ object RideParser {
                             reverseTopLevel = false,
                             maxVisitedNodes = 360,
                             filterInvisible = filterInvisibleNodes,
-                            is99MapStrategy = is99,
+                            is99MapStrategy = isMonitoredOfferApp,
                             mapContainersSeen = mapContainersSeen
                         )
                         if (candidateLines.size >= 4) {
                             val fares = extractMainFareOccurrences(candidateLines)
                             val pairs = extractTimeDistancePairs(candidateLines)
+                            val hasRateInCard = isMonitoredOfferApp && candidateLines.any { it.contains("/km", ignoreCase = true) }
                             if (fares.isNotEmpty() && pairs.size >= minPreferredPairs) {
                                 val res = if (is99) sliceTop99ListCard(candidateLines) else candidateLines
-                                if (is99) {
+                                if (isMonitoredOfferApp) {
                                     ClickCertoDiagLog.logThrottled(
-                                        key = "99_extract_btn_ok",
-                                        tag = "99_PARSER",
-                                        message = "Card 99 via botão: ${res.size} linhas, pares=${pairs.size}, fares=${fares.size}, txt=${compactTextsPreview(res)}",
+                                        key = "${appDiagLabel}_extract_btn_ok",
+                                        tag = "${appDiagLabel}_PARSER",
+                                        message = "Card $appDiagLabel via botão: ${res.size} linhas, pares=${pairs.size}, fares=${fares.size}, txt=${compactTextsPreview(res)}",
                                         minIntervalMs = 2_500L
                                     )
                                 }
                                 return res
                             }
-                            if (singlePairFallback == null && fares.isNotEmpty() && pairs.isNotEmpty()) {
+                            if (singlePairFallback == null && fares.isNotEmpty() && (pairs.isNotEmpty() || hasRateInCard)) {
                                 singlePairFallback = candidateLines
                             }
                         }
@@ -1549,33 +1555,33 @@ object RideParser {
             }
         }
 
-        // 3) Varredura profunda se a passagem rápida truncou (inclusive dentro de mapa na 99) ou havia botão sem pares completos
+        // 3) Varredura profunda se a passagem rápida truncou (inclusive dentro de mapa) ou havia botão sem pares completos
         var deepVisitedCount = 0
         val deepTruncated = booleanArrayOf(false)
         if (!fastComplete || buttonNodes.isNotEmpty()) {
-            val deepLines = ArrayList<String>(if (is99) 240 else 160)
+            val deepLines = ArrayList<String>(if (isMonitoredOfferApp) 240 else 160)
             val deepVisited = intArrayOf(0)
-            val deepMaxVisited = if (is99) 1600 else 900
+            val deepMaxVisited = if (isMonitoredOfferApp) 1600 else 900
             collectNodes(
                 node = root,
                 out = deepLines,
                 windowBounds = resolvedWindowBounds,
-                maxNodes = if (is99) 620 else 420,
+                maxNodes = if (isMonitoredOfferApp) 620 else 420,
                 reverseTopLevel = true,
                 maxVisitedNodes = deepMaxVisited,
                 visitedCounter = deepVisited,
                 filterInvisible = filterInvisibleNodes,
-                is99MapStrategy = is99,
+                is99MapStrategy = isMonitoredOfferApp,
                 mapContainersSeen = mapContainersSeen,
                 truncatedFlag = deepTruncated
             )
             deepVisitedCount = deepVisited[0]
             evaluateWindowLines(deepLines, allowSinglePair = true)?.let {
-                if (is99) {
+                if (isMonitoredOfferApp) {
                     ClickCertoDiagLog.logThrottled(
-                        key = "99_extract_deep_ok",
-                        tag = "99_PARSER",
-                        message = "DeepPass 99: ${it.size} linhas, nós=${deepVisited[0]}/$deepMaxVisited, trunc=${deepTruncated[0]}, mapas=${mapContainersSeen?.size ?: 0} txt=${compactTextsPreview(it)}",
+                        key = "${appDiagLabel}_extract_deep_ok",
+                        tag = "${appDiagLabel}_PARSER",
+                        message = "DeepPass $appDiagLabel: ${it.size} linhas, nós=${deepVisited[0]}/$deepMaxVisited, trunc=${deepTruncated[0]}, mapas=${mapContainersSeen?.size ?: 0} txt=${compactTextsPreview(it)}",
                         minIntervalMs = 2_500L
                     )
                 }
@@ -1583,11 +1589,11 @@ object RideParser {
             }
         } else {
             evaluateWindowLines(fastLines, allowSinglePair = true)?.let {
-                if (is99) {
+                if (isMonitoredOfferApp) {
                     ClickCertoDiagLog.logThrottled(
-                        key = "99_extract_fast_single_ok",
-                        tag = "99_PARSER",
-                        message = "FastPass(1par) 99: ${it.size} linhas, nós=${fastVisited[0]}/$fastMaxVisited, txt=${compactTextsPreview(it)}",
+                        key = "${appDiagLabel}_extract_fast_single_ok",
+                        tag = "${appDiagLabel}_PARSER",
+                        message = "FastPass(1par) $appDiagLabel: ${it.size} linhas, nós=${fastVisited[0]}/$fastMaxVisited, txt=${compactTextsPreview(it)}",
                         minIntervalMs = 2_500L
                     )
                 }
@@ -1597,22 +1603,22 @@ object RideParser {
 
         if (singlePairFallback != null) {
             val res = if (is99) sliceTop99ListCard(singlePairFallback) else singlePairFallback
-            if (is99) {
+            if (isMonitoredOfferApp) {
                 ClickCertoDiagLog.logThrottled(
-                    key = "99_extract_single_fb",
-                    tag = "99_PARSER",
-                    message = "Card 99 via fallback(1par): ${res.size} linhas, txt=${compactTextsPreview(res)}",
+                    key = "${appDiagLabel}_extract_single_fb",
+                    tag = "${appDiagLabel}_PARSER",
+                    message = "Card $appDiagLabel via fallback: ${res.size} linhas, txt=${compactTextsPreview(res)}",
                     minIntervalMs = 2_500L
                 )
             }
             return res
         }
 
-        if (is99) {
+        if (isMonitoredOfferApp) {
             ClickCertoDiagLog.logThrottled(
-                key = "99_extract_none",
-                tag = "99_PARSER",
-                message = "99 descartada em extractOfferCardLines: fast=${fastVisited[0]}/$fastMaxVisited(trunc=${fastTruncated[0]}), btn=${buttonNodes.size}(${btnVisited[0]}/$btnMaxVisited), deep=$deepVisitedCount(trunc=${deepTruncated[0]}), mapas=${mapContainersSeen?.distinct()?.joinToString(",").orEmpty()} amostra=${compactTextsPreview(fastLines)}",
+                key = "${appDiagLabel}_extract_none",
+                tag = "${appDiagLabel}_PARSER",
+                message = "$appDiagLabel descartada em extractOfferCardLines: fast=${fastVisited[0]}/$fastMaxVisited(trunc=${fastTruncated[0]}), btn=${buttonNodes.size}(${btnVisited[0]}/$btnMaxVisited), deep=$deepVisitedCount(trunc=${deepTruncated[0]}), mapas=${mapContainersSeen?.distinct()?.joinToString(",").orEmpty()} amostra=${compactTextsPreview(fastLines)}",
                 minIntervalMs = 3_000L
             )
         }
@@ -2227,11 +2233,16 @@ object RideParser {
         val hasOfferButton = lines.any { line -> isOfferButtonText(line) }
         val hasAcceptOrPickCta = lines.any { line -> isAcceptOrPickButtonText(line) }
         val hasStrongCard = hasStrongOfferHint(joinedAll, structuredPairs.size, hasAcceptOrPickCta)
+        val isMonitoredApp = isUber || is99 || isInDrive
+        val appDiagLabel = DriverSettings.appNameFromPackage(packageName)
+
         val hasInDriveHeader = isInDrive && (
             joinedAll.contains("pedido de viagem") ||
                 joinedAll.contains("ofereça sua tarifa") ||
                 joinedAll.contains("ofereca sua tarifa") ||
-                joinedAll.contains("aceitar por r$")
+                joinedAll.contains("aceitar por") ||
+                ((joinedAll.contains("preço justo") || joinedAll.contains("preco justo")) &&
+                    (joinedAll.contains("fechar") || joinedAll.contains("pular")))
             )
         val hasUberHeader = isUber && (
             joinedAll.contains("est. de") ||
@@ -2317,11 +2328,27 @@ object RideParser {
         if (isUber) {
             val validUber = (hasOfferButton || hasStrongCard || hasUberHeader) &&
                 (structuredPairs.isNotEmpty() || appDisplayedRatePerKm != null)
-            if (!validUber) return null
+            if (!validUber) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "Uber_parse_invalid",
+                    tag = "UBER_PARSER",
+                    message = "Oferta Uber descartada: estrutura inválida (btn=$hasOfferButton, strong=$hasStrongCard, header=$hasUberHeader, pares=${structuredPairs.size}, rateKm=${appDisplayedRatePerKm != null}, txt=${compactTextsPreview(lines)})",
+                    minIntervalMs = 3_000L
+                )
+                return null
+            }
         } else if (isInDrive) {
             val validInDrive = (hasOfferButton || hasInDriveHeader || hasStrongCard) &&
                 (structuredPairs.isNotEmpty() || appDisplayedRatePerKm != null)
-            if (!validInDrive) return null
+            if (!validInDrive) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "InDrive_parse_invalid",
+                    tag = "INDRIVE_PARSER",
+                    message = "Oferta InDrive descartada: estrutura inválida (btn=$hasOfferButton, strong=$hasStrongCard, header=$hasInDriveHeader, pares=${structuredPairs.size}, rateKm=${appDisplayedRatePerKm != null}, txt=${compactTextsPreview(lines)})",
+                    minIntervalMs = 3_000L
+                )
+                return null
+            }
         } else if (is99) {
             val valid99 = (hasOfferButton || hasStrongCard || has99PopupHeader || has99ListHeader) &&
                 (structuredPairs.isNotEmpty() || appDisplayedRatePerKm != null || hasLooseDistAndTime)
@@ -2365,11 +2392,11 @@ object RideParser {
         val fareOccurrences = extractMainFareOccurrences(fareSearchLines)
             .ifEmpty { extractMainFareOccurrences(lines) }
         if (fareOccurrences.isEmpty()) {
-            if (is99) {
+            if (isMonitoredApp) {
                 ClickCertoDiagLog.logThrottled(
-                    key = "99_parse_no_fare",
-                    tag = "99_PARSER",
-                    message = "Oferta 99 descartada: nenhum valor R$ principal (linhas=${lines.size}, txt=${compactTextsPreview(lines)})",
+                    key = "${appDiagLabel}_parse_no_fare",
+                    tag = "${appDiagLabel.uppercase()}_PARSER",
+                    message = "Oferta $appDiagLabel descartada: nenhum valor R$ principal (linhas=${lines.size}, txt=${compactTextsPreview(lines)})",
                     minIntervalMs = 3_000L
                 )
             }

@@ -939,9 +939,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName erro ao ler árvore: ${t.javaClass.simpleName}: ${t.message?.take(60).orEmpty()}",
                 minIntervalMs = 3_000L
             )
-            if (appName == "99") {
-                maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "excecao_arvore")
-            }
+            maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "excecao_arvore")
             return false
         }
         if (cardLines.isEmpty()) {
@@ -950,12 +948,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 if (!ocrActiveOfferApps.containsKey(appKey)) {
                     was99OfferEvidenceVisible = false
                 }
-                ClickCertoDiagLog.logThrottled(
-                    key = "tree_empty_99",
-                    tag = "ÁRVORE",
-                    message = "99 árvore consultada ($refreshKey): 0 linhas de cartaz",
-                    minIntervalMs = 3_500L
-                )
                 ClickCertoDiagLog.logThrottled(
                     key = "99_tree_dump",
                     tag = "99_DUMP",
@@ -971,8 +963,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     ),
                     minIntervalMs = 5_000L
                 )
-                maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "arvore_vazia")
             }
+            ClickCertoDiagLog.logThrottled(
+                key = "tree_empty_$appName",
+                tag = "ÁRVORE",
+                message = "$appName árvore consultada ($refreshKey): 0 linhas de cartaz",
+                minIntervalMs = 3_500L
+            )
+            maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "arvore_vazia")
             val nowMono = SystemClock.elapsedRealtime()
             val lastDiag = lastDiagByAppMs[appName] ?: 0L
             if ((nowMono - lastDiag) >= 2_500L) {
@@ -994,14 +992,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 } else {
                     was99OfferEvidenceVisible = false
                 }
-                ClickCertoDiagLog.logThrottled(
-                    key = "tree_no_offer_99",
-                    tag = "ÁRVORE",
-                    message = "99 árvore consultada ($refreshKey): ${cardLines.size} linhas, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount (oferta não validada)",
-                    minIntervalMs = 3_000L
-                )
-                maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "oferta_nao_validada")
             }
+            ClickCertoDiagLog.logThrottled(
+                key = "tree_no_offer_$appName",
+                tag = "ÁRVORE",
+                message = "$appName árvore consultada ($refreshKey): ${cardLines.size} linhas, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount (oferta não validada)",
+                minIntervalMs = 3_000L
+            )
+            maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "oferta_nao_validada")
             return false
         }
 
@@ -1026,21 +1024,22 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         settings: DriverSettings,
         triggerReason: String = "arvore_vazia"
     ) {
-        if (!DriverSettings.is99Package(pkg)) return
-        if (!settings.read99Enabled) {
+        val appName = DriverSettings.appNameFromPackage(pkg)
+        if (!isMonitoredPackage(pkg)) return
+        if (!isPackageEnabledForReading(pkg, settings)) {
             ClickCertoDiagLog.logThrottled(
-                key = "ocr_skip_disabled",
+                key = "ocr_skip_disabled_$appName",
                 tag = "OCR",
-                message = "99 OCR pulado ($triggerReason): leitura da 99 desativada (read99Enabled=false)",
+                message = "$appName OCR pulado ($triggerReason): leitura desativada",
                 minIntervalMs = 6_000L
             )
             return
         }
         if (!isServiceRunning || isSensitiveAppActive) {
             ClickCertoDiagLog.logThrottled(
-                key = "ocr_skip_guard",
+                key = "ocr_skip_guard_$appName",
                 tag = "OCR",
-                message = "99 OCR pulado ($triggerReason): serviceRunning=$isServiceRunning, pausaSeguranca=$isSensitiveAppActive",
+                message = "$appName OCR pulado ($triggerReason): serviceRunning=$isServiceRunning, pausaSeguranca=$isSensitiveAppActive",
                 minIntervalMs = 6_000L
             )
             return
@@ -1048,22 +1047,22 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (!ScreenCaptureOcrService.isCaptureActive) {
             val errDetail = ScreenCaptureOcrService.lastCaptureError?.let { " | erro=$it" }.orEmpty()
             ClickCertoDiagLog.logThrottled(
-                key = "ocr_skip_inactive",
+                key = "ocr_skip_inactive_$appName",
                 tag = "OCR",
-                message = "99 OCR pulado ($triggerReason): captura MediaProjection inativa$errDetail",
+                message = "$appName OCR pulado ($triggerReason): captura MediaProjection inativa$errDetail",
                 minIntervalMs = 6_000L
             )
             return
         }
 
         val appKey = appSlotKey(pkg)
-        val hasOpen99Overlay = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
-        val isOcrOverlayOpen = hasOpen99Overlay && ocrActiveOfferApps.containsKey(appKey)
-        if (hasOpen99Overlay && !isOcrOverlayOpen) {
+        val hasOpenAppOverlay = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
+        val isOcrOverlayOpen = hasOpenAppOverlay && ocrActiveOfferApps.containsKey(appKey)
+        if (hasOpenAppOverlay && !isOcrOverlayOpen) {
             ClickCertoDiagLog.logThrottled(
-                key = "ocr_skip_a11y_popup",
+                key = "ocr_skip_a11y_popup_$appName",
                 tag = "OCR",
-                message = "99 OCR pulado ($triggerReason): pop-up A11Y já aberto",
+                message = "$appName OCR pulado ($triggerReason): pop-up A11Y já aberto",
                 minIntervalMs = 5_000L
             )
             return
@@ -1096,18 +1095,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val lastAttempt = lastOcrAttemptByRegionMs[region.name] ?: 0L
         if (lastAttempt > 0L && (nowMono - lastAttempt) < minCooldownMs) {
             ClickCertoDiagLog.logThrottled(
-                key = "ocr_skip_cd_${region.name}",
+                key = "ocr_skip_cd_${appName}_${region.name}",
                 tag = "OCR",
-                message = "99 OCR em cooldown (${region.label}): ${nowMono - lastAttempt}ms/${minCooldownMs}ms",
+                message = "$appName OCR em cooldown (${region.label}): ${nowMono - lastAttempt}ms/${minCooldownMs}ms",
                 minIntervalMs = 6_000L
             )
             return
         }
         if (!ocrInProgress.compareAndSet(false, true)) {
             ClickCertoDiagLog.logThrottled(
-                key = "ocr_skip_busy_${region.name}",
+                key = "ocr_skip_busy_${appName}_${region.name}",
                 tag = "OCR",
-                message = "99 OCR pulado (${region.label}): leitura anterior ainda em andamento",
+                message = "$appName OCR pulado (${region.label}): leitura anterior ainda em andamento",
                 minIntervalMs = 5_000L
             )
             return
@@ -1117,19 +1116,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val accepted = ScreenCaptureOcrService.requestCaptureFrame { frame ->
             if (frame == null) {
                 ClickCertoDiagLog.logThrottled(
-                    key = "ocr_frame_null_${region.name}",
+                    key = "ocr_frame_null_${appName}_${region.name}",
                     tag = "OCR",
-                    message = "99 OCR (${region.label}): frame=null (nenhuma imagem nova recebida do MediaProjection)",
+                    message = "$appName OCR (${region.label}): frame=null (nenhuma imagem nova recebida do MediaProjection)",
                     minIntervalMs = 4_000L
                 )
                 ocrInProgress.set(false)
                 return@requestCaptureFrame
             }
-            if (!isServiceRunning || isSensitiveAppActive || !DriverSettings.is99Package(pkg)) {
+            if (!isServiceRunning || isSensitiveAppActive || !isMonitoredPackage(pkg)) {
                 ClickCertoDiagLog.logThrottled(
-                    key = "ocr_frame_aborted_${region.name}",
+                    key = "ocr_frame_aborted_${appName}_${region.name}",
                     tag = "OCR",
-                    message = "99 OCR (${region.label}): frame descartado por pausa de segurança ou serviço parado",
+                    message = "$appName OCR (${region.label}): frame descartado por pausa de segurança ou serviço parado",
                     minIntervalMs = 4_000L
                 )
                 try {
@@ -1164,7 +1163,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                                     handleDetectedOffer(
                                         pkg = result.packageName,
                                         appKey = appKey,
-                                        appName = "99",
+                                        appName = appName,
                                         offer = result.offer,
                                         bounds = effectiveBounds,
                                         settings = getSettingsFast(),
@@ -1184,16 +1183,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 onNoMatch = { reg, lineCount ->
                     if (lineCount == 0) {
                         ClickCertoDiagLog.logThrottled(
-                            key = "ocr_empty_${reg.name}",
+                            key = "ocr_empty_${appName}_${reg.name}",
                             tag = "OCR",
-                            message = "99 OCR (${reg.label}): 0 linhas lidas pelo ML Kit (possível tela preta/FLAG_SECURE ou recorte vazio)",
+                            message = "$appName OCR (${reg.label}): 0 linhas lidas pelo ML Kit (possível tela preta/FLAG_SECURE ou recorte vazio)",
                             minIntervalMs = 4_500L
                         )
                     } else {
                         ClickCertoDiagLog.logThrottled(
-                            key = "ocr_nomatch_${reg.name}",
+                            key = "ocr_nomatch_${appName}_${reg.name}",
                             tag = "OCR",
-                            message = "99 OCR (${reg.label}, $triggerReason): $lineCount linhas sem oferta válida",
+                            message = "$appName OCR (${reg.label}, $triggerReason): $lineCount linhas sem oferta válida",
                             minIntervalMs = 5_000L
                         )
                         if (lineCount >= 2 && ocrActiveOfferApps.containsKey(appKey)) {
@@ -1202,7 +1201,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                             if (misses >= 3) {
                                 ClickCertoDiagLog.log(
                                     "OCR",
-                                    "99 OCR (${reg.label}): oferta não visível em $misses leituras -> fechando pop-up OCR"
+                                    "$appName OCR (${reg.label}): oferta não visível em $misses leituras -> fechando pop-up OCR"
                                 )
                                 val prevRideKey = activeOfferRideKey.remove(appKey)
                                 if (prevRideKey != null) recentOfferShownMs.remove(prevRideKey)
@@ -1215,9 +1214,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 },
                 onError = { reg, errMsg ->
                     ClickCertoDiagLog.logThrottled(
-                        key = "ocr_err_${reg.name}",
+                        key = "ocr_err_${appName}_${reg.name}",
                         tag = "OCR",
-                        message = "99 OCR erro (${reg.label}): $errMsg",
+                        message = "$appName OCR erro (${reg.label}): $errMsg",
                         minIntervalMs = 4_000L
                     )
                     safeReleaseFrame()
@@ -1226,9 +1225,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         if (!accepted) {
             ClickCertoDiagLog.logThrottled(
-                key = "ocr_not_accepted_${region.name}",
+                key = "ocr_not_accepted_${appName}_${region.name}",
                 tag = "OCR",
-                message = "99 OCR (${region.label}, $triggerReason): solicitação recusada pelo ScreenCaptureOcrService",
+                message = "$appName OCR (${region.label}, $triggerReason): solicitação recusada pelo ScreenCaptureOcrService",
                 minIntervalMs = 5_000L
             )
             ocrInProgress.set(false)

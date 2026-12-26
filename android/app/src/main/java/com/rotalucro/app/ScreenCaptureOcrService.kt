@@ -219,7 +219,7 @@ class ScreenCaptureOcrService : Service() {
             return START_NOT_STICKY
         }
 
-        val notif = buildNotification("Fallback OCR pronto (somente 99, sem bancos).")
+        val notif = buildNotification("Fallback OCR pronto (Uber, 99 e InDrive, sem bancos).")
         if (!promoteToForeground(notif)) {
             lastCaptureError = "Falha ao promover serviço MediaProjection para foreground"
             ClickCertoDiagLog.log("OCR", lastCaptureError!!)
@@ -662,7 +662,7 @@ class ScreenCaptureOcrService : Service() {
     private fun buildNotification(content: String): Notification {
         return RideNotificationHelper.buildOcrCaptureNotification(
             context = applicationContext,
-            title = "CLICK CERTO · OCR 99 ativo",
+            title = "CLICK CERTO · OCR ativo",
             content = content
         )
     }
