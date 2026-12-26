@@ -367,7 +367,72 @@ object RideParser {
         "concluir viagem",
         "aguardando passageiro",
         "cheguei ao local",
-        "cheguei no local"
+        "cheguei no local",
+        // Navegação curva a curva (ex.: tela ativa da Uber com valor acumulado do dia no topo)
+        "vire à",
+        "vire a ",
+        "mantenha-se",
+        "siga na ",
+        "siga pela ",
+        "continue na ",
+        "continue pela ",
+        "pegue a saída",
+        "pegue a saida",
+        "na rotatória",
+        "na rotatoria",
+        "faça o retorno",
+        "faca o retorno",
+        "destino à direita",
+        "destino a direita",
+        "destino à esquerda",
+        "destino a esquerda",
+        "chegando ao destino",
+        "para avenida ",
+        "para rua ",
+        "para rodovia ",
+        "para estrada ",
+        "para marginal ",
+        "para alameda ",
+        "parking lot"
+    )
+
+    private val DAILY_EARNINGS_SCREEN_BLOCK_KEYWORDS = listOf(
+        "ganhos de hoje",
+        "ganhos do dia",
+        "ganho do dia",
+        "ganhos acumulados",
+        "valor acumulado",
+        "acumulado do dia",
+        "total do dia",
+        "faturamento do dia",
+        "resumo de ganhos",
+        "detalhes dos ganhos",
+        "atividade de ganhos",
+        "ganhos semanais",
+        "ganhos da semana",
+        "ganhos totais",
+        "meus ganhos",
+        "meta diária",
+        "meta diaria",
+        "meta semanal",
+        "horas online",
+        "tempo online",
+        "corridas concluídas",
+        "corridas concluidas",
+        "valor recebido",
+        "total recebido",
+        "saldo disponível",
+        "saldo disponivel",
+        "última viagem",
+        "ultima viagem",
+        "procurando viagens",
+        "você está online",
+        "voce esta online",
+        "você está offline",
+        "voce esta offline",
+        "você está conectado",
+        "voce esta conectado",
+        "meu painel"
     )
 
     private fun isOfferButtonText(raw: String?): Boolean {
@@ -391,12 +456,19 @@ object RideParser {
         "para retirada",
         "ganhos de hoje",
         "ganhos do dia",
+        "ganho do dia",
         "ganhos semanais",
         "ganhos da semana",
         "ganhos totais",
         "meus ganhos",
         "resumo de ganhos",
+        "detalhes dos ganhos",
         "ganhos acumulados",
+        "valor acumulado",
+        "acumulado do dia",
+        "acumulado",
+        "total do dia",
+        "faturamento do dia",
         "total de ganhos",
         "valor recebido",
         "total recebido",
@@ -408,6 +480,13 @@ object RideParser {
         "na carteira",
         "carteira digital",
         "gorjeta recebida",
+        "meta diária",
+        "meta diaria",
+        "meta semanal",
+        "horas online",
+        "tempo online",
+        "última viagem",
+        "ultima viagem",
         "promoção",
         "promocao",
         "missão",
@@ -425,14 +504,15 @@ object RideParser {
     )
 
     private val EARNINGS_PILL_ARROW_REGEX = Regex(
-        "^\\s*R\\$\\s*[\\d.,]+\\s*[▾▼⌄]\\s*$",
+        "^\\s*R\\$\\s*[\\d.,]+\\s*(?:[▾▼⌄↓]|\\s+[vV])\\s*$",
         RegexOption.IGNORE_CASE
     )
 
     private val EARNINGS_AMOUNT_ONLY_REGEX = Regex("^\\d{1,3}(?:\\.\\d{3})*,\\d{2}$")
 
     private val EARNINGS_ID_OR_DESC_KEYWORDS = listOf(
-        "today_earn", "daily_earn", "header_earn", "money_pill",
+        "today_earn", "daily_earn", "header_earn", "money_pill", "earn",
+        "ganho", "acumul", "daily", "today", "recebido", "faturamento", "revenue", "payout",
         "wallet", "balance", "saldo atual", "valor recebido",
         "abastece", "fuel", "missao", "missão", "quest", "mission"
     )
@@ -516,6 +596,13 @@ object RideParser {
         }
 
         if (combinedLower.contains("valor recebido") ||
+            combinedLower.contains("valor acumulado") ||
+            combinedLower.contains("acumulado do dia") ||
+            combinedLower.contains("ganhos de hoje") ||
+            combinedLower.contains("ganhos do dia") ||
+            combinedLower.contains("ganho do dia") ||
+            combinedLower.contains("ganhos acumulados") ||
+            combinedLower.contains("total do dia") ||
             combinedLower.contains("99 abastece") ||
             combinedLower.contains("99abastece") ||
             combinedLower.contains("posto de serviço") ||
@@ -534,14 +621,13 @@ object RideParser {
             return true
         }
 
-        // Bloqueia o campo de valor recebido no topo da janela principal em tela cheia da Uber ("R$ 67,05") e da 99 ("R$184,89")
-        // (apenas em janelas full-height >= 1350px, nunca em popups/diálogos flutuantes de corrida da 99).
+        // Bloqueia o campo de valor acumulado do dia no topo da janela da Uber/99/InDrive (ex.: "R$ 252,44 ▾")
+        // em celular, tablet em paisagem e tela dividida 1/2/3 partes (nunca bloqueia cards/popups reais de oferta).
         if (!isRealOfferText &&
             rawText.length <= 24 &&
             windowBounds != null &&
-            windowBounds.top <= 120 &&
             windowBounds.width() > 100 &&
-            windowBounds.height() >= 1350
+            windowBounds.height() >= 600
         ) {
             val rect = Rect()
             try {
@@ -549,16 +635,32 @@ object RideParser {
             } catch (_: Throwable) {
             }
             if (rect.width() > 0 && rect.height() > 0) {
-                val topZoneBottom = windowBounds.top + (windowBounds.height() * 0.055f)
-                val maxPillHeight = windowBounds.height() * 0.052f
-                if (rect.centerY() <= topZoneBottom && rect.height() <= maxPillHeight) {
+                val topZoneBottom = windowBounds.top + (windowBounds.height() * 0.135f)
+                val maxPillHeight = windowBounds.height() * 0.095f
+                val maxPillWidth = windowBounds.width() * 0.55f
+                if (rect.centerY() <= topZoneBottom && rect.height() <= maxPillHeight && rect.width() <= maxPillWidth) {
                     val parent = try { node.parent } catch (_: Throwable) { null }
-                    val parentCombined = if (parent != null) {
-                        val pt = try { parent.text?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-                        val pd = try { parent.contentDescription?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-                        val pid = try { parent.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-                        "$pt $pd $pid"
-                    } else ""
+                    val grandParent = try { parent?.parent } catch (_: Throwable) { null }
+                    val parentCombined = buildString {
+                        if (parent != null) {
+                            append(try { parent.text?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" })
+                            append(' ')
+                            append(try { parent.contentDescription?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" })
+                            append(' ')
+                            append(try { parent.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" })
+                        }
+                        if (grandParent != null && (try { parent?.childCount ?: 9 } catch (_: Throwable) { 9 }) <= 3) {
+                            append(' ')
+                            append(try { grandParent.contentDescription?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" })
+                            append(' ')
+                            append(try { grandParent.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" })
+                        }
+                    }
+                    val parentLooksLikeEarnings = parentCombined.isNotBlank() &&
+                        EARNINGS_ID_OR_DESC_KEYWORDS.any { parentCombined.contains(it) }
+                    if (parentLooksLikeEarnings) {
+                        return true
+                    }
                     val parentLooksLikeOffer = parentCombined.isNotBlank() && (
                         parentCombined.contains("solicita") ||
                             parentCombined.contains("aceitar") ||
@@ -1290,6 +1392,11 @@ object RideParser {
             val hasAcceptOrPickCta = lines.any { isAcceptOrPickButtonText(it) }
             val isInTripBlocked = IN_TRIP_BLOCK_KEYWORDS.any { joined.contains(it) } && !hasAcceptOrPickCta
             if (isInTripBlocked) return null
+            val isEarningsScreenBlocked = DAILY_EARNINGS_SCREEN_BLOCK_KEYWORDS.any { joined.contains(it) } && !hasAcceptOrPickCta
+            if (isEarningsScreenBlocked) return null
+            val hasEarningsPillOnly = lines.any { EARNINGS_PILL_ARROW_REGEX.matches(it) } &&
+                !hasOfferBtnInAll && !hasAcceptOrPickCta && !joined.contains("/km")
+            if (hasEarningsPillOnly) return null
 
             val hasInDriveModalAction = joined.contains("fechar") || joined.contains("pular")
             val hasInDriveOffer = isInDrive && (
@@ -1722,10 +1829,13 @@ object RideParser {
         val afterWindow = tail.take(28)
         val beforeStop = listOf(
             "tarifa base", "est. de", "para retirada", "adicional",
-            "ganhos de hoje", "ganhos do dia", "ganhos semanais", "ganhos da semana",
-            "ganhos totais", "meus ganhos", "resumo de ganhos", "ganhos acumulados", "total de ganhos",
+            "ganhos de hoje", "ganhos do dia", "ganho do dia", "ganhos semanais", "ganhos da semana",
+            "ganhos totais", "meus ganhos", "resumo de ganhos", "detalhes dos ganhos",
+            "ganhos acumulados", "valor acumulado", "acumulado do dia", "acumulado",
+            "total do dia", "faturamento do dia", "total de ganhos",
             "valor recebido", "total recebido", "faturamento", "receita",
             "saldo atual", "saldo disponível", "saldo disponivel", "na carteira", "carteira digital",
+            "meta diária", "meta diaria", "meta semanal", "horas online", "tempo online",
             "promoção", "promocao", "missão", "missao", "a mais por",
             "99 abastece", "99abastece", "posto de serviço", "posto de servico",
             "combustível", "combustivel", "hoje, mais tarde", "amanhã, mais tarde", "amanha, mais tarde"
@@ -1733,7 +1843,7 @@ object RideParser {
         val afterStop = listOf(
             "para retirada", "incluído para", "incluido para",
             "incluída para", "incluida para", "de dinâmica", "de dinamica",
-            "na tarifa base", "ganhos de hoje", "ganhos do dia",
+            "na tarifa base", "ganhos de hoje", "ganhos do dia", "valor acumulado", "acumulado do dia",
             "saldo atual", "valor recebido", "a mais por", "de gorjeta", "de pedágio", "de pedagio"
         )
         // Se houver outra ocorrência de "r$" separando no contexto antes/depois, limita ao trecho local
@@ -2279,15 +2389,31 @@ object RideParser {
                 joinedAll.contains("preço dinâmico") ||
                 joinedAll.contains("preco dinamico")
             )
-        // Permite corridas encadeadas (ex.: nova oferta com botão Aceitar/Escolher sobre tela "Finalizar viagem" da 99)
+        // Permite corridas encadeadas (ex.: nova oferta com botão Aceitar/Escolher sobre tela "Finalizar viagem" ou navegação)
         val isInTripScreen = IN_TRIP_BLOCK_KEYWORDS.any { joinedAll.contains(it) } && !hasAcceptOrPickCta
         if (isInTripScreen) {
-            if (is99) {
+            if (isMonitoredApp) {
                 ClickCertoDiagLog.logThrottled(
-                    key = "99_parse_intrip",
-                    tag = "99_PARSER",
-                    message = "Oferta 99 descartada: tela em viagem sem botão de nova oferta (txt=${compactTextsPreview(lines)})",
+                    key = "${appDiagLabel}_parse_intrip",
+                    tag = "${appDiagLabel.uppercase()}_PARSER",
+                    message = "Oferta $appDiagLabel descartada: tela em viagem/navegação sem botão de nova oferta (txt=${compactTextsPreview(lines)})",
                     minIntervalMs = 3_000L
+                )
+            }
+            return null
+        }
+
+        // Bloqueia terminantemente telas de valor acumulado do dia / ganhos / resumo sem botão de nova oferta
+        val isDailyEarningsScreen = DAILY_EARNINGS_SCREEN_BLOCK_KEYWORDS.any { joinedAll.contains(it) } && !hasAcceptOrPickCta
+        val hasDailyPillOnly = lines.any { EARNINGS_PILL_ARROW_REGEX.matches(it) } &&
+            !hasOfferButton && !hasAcceptOrPickCta && appDisplayedRatePerKm == null
+        if (isDailyEarningsScreen || hasDailyPillOnly) {
+            if (isMonitoredApp) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "${appDiagLabel}_parse_daily_earnings",
+                    tag = "${appDiagLabel.uppercase()}_PARSER",
+                    message = "Tela $appDiagLabel bloqueada: valor acumulado do dia / ganhos (sem oferta real)",
+                    minIntervalMs = 3_500L
                 )
             }
             return null

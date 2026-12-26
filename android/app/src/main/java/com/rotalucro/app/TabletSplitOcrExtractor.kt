@@ -193,7 +193,11 @@ class TabletSplitOcrExtractor {
                             onNoMatch(region, 0)
                             return@addOnSuccessListener
                         }
-                        val lines = normalizeOcrLines(visionText)
+                        val lines = normalizeOcrLines(
+                            visionText = visionText,
+                            croppedHeight = cropped.height,
+                            croppedWidth = cropped.width
+                        )
                         val rawPreview = if (lines.isEmpty()) {
                             "(vazio)"
                         } else {
@@ -482,6 +486,17 @@ class TabletSplitOcrExtractor {
 
         private val RATING_REGEX = Regex("(?:★|⭐)?\\s*\\b([34][.,]\\d{1,2}|5[.,]0{1,2})\\b")
 
+        private val EARNINGS_PILL_ARROW_REGEX = Regex(
+            "^\\s*R\\$\\s*[\\d.,]+\\s*(?:[▾▼⌄↓]|\\s+[vV])\\s*$",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val TOP_PILL_OFFER_SAFE_MARKERS = listOf(
+            "aceitar", "recusar", "escolher", "min", "km", "/km", "exclusivo",
+            "uberx", "uber x", "negocia", "solicitações", "solicitacoes",
+            "99pop", "99moto", "99plus", "99turbo", "99poupa", "dinheiro", "cartão", "cartao", "pix", "tarifa"
+        )
+
         private val IN_TRIP_BLOCK_MARKERS = listOf(
             "cancelar viagem",
             "cancelar corrida",
@@ -491,22 +506,103 @@ class TabletSplitOcrExtractor {
             "concluir viagem",
             "aguardando passageiro",
             "cheguei ao local",
-            "cheguei no local"
+            "cheguei no local",
+            // Navegação curva a curva (tela com valor acumulado do dia no topo)
+            "vire à",
+            "vire a ",
+            "mantenha-se",
+            "siga na ",
+            "siga pela ",
+            "continue na ",
+            "continue pela ",
+            "pegue a saída",
+            "pegue a saida",
+            "na rotatória",
+            "na rotatoria",
+            "faça o retorno",
+            "faca o retorno",
+            "destino à direita",
+            "destino a direita",
+            "destino à esquerda",
+            "destino a esquerda",
+            "chegando ao destino",
+            "para avenida ",
+            "para rua ",
+            "para rodovia ",
+            "para estrada ",
+            "para marginal ",
+            "para alameda ",
+            "parking lot"
+        )
+
+        private val DAILY_EARNINGS_BLOCK_MARKERS = listOf(
+            "ganhos de hoje",
+            "ganhos do dia",
+            "ganho do dia",
+            "ganhos acumulados",
+            "valor acumulado",
+            "acumulado do dia",
+            "total do dia",
+            "faturamento do dia",
+            "resumo de ganhos",
+            "detalhes dos ganhos",
+            "atividade de ganhos",
+            "ganhos semanais",
+            "ganhos da semana",
+            "ganhos totais",
+            "meus ganhos",
+            "meta diária",
+            "meta diaria",
+            "meta semanal",
+            "horas online",
+            "tempo online",
+            "corridas concluídas",
+            "corridas concluidas",
+            "valor recebido",
+            "total recebido",
+            "saldo disponível",
+            "saldo disponivel",
+            "última viagem",
+            "ultima viagem",
+            "procurando viagens",
+            "você está online",
+            "voce esta online",
+            "você está offline",
+            "voce esta offline",
+            "você está conectado",
+            "voce esta conectado",
+            "meu painel"
         )
 
         private val EARNINGS_SKIP_MARKERS = listOf(
             "ganhos de hoje",
             "ganhos do dia",
+            "ganho do dia",
             "ganhos semanais",
             "ganhos da semana",
             "ganhos totais",
             "meus ganhos",
+            "resumo de ganhos",
+            "detalhes dos ganhos",
+            "ganhos acumulados",
+            "valor acumulado",
+            "acumulado do dia",
+            "acumulado",
+            "total do dia",
+            "faturamento do dia",
             "valor recebido",
             "total recebido",
             "saldo atual",
             "saldo disponível",
             "saldo disponivel",
             "na carteira",
+            "meta diária",
+            "meta diaria",
+            "meta semanal",
+            "horas online",
+            "tempo online",
+            "última viagem",
+            "ultima viagem",
             "tarifa base",
             "est. de",
             "para retirada",
@@ -688,14 +784,29 @@ class TabletSplitOcrExtractor {
             return s
         }
 
-        fun normalizeOcrLines(visionText: Text): List<String> {
+        fun normalizeOcrLines(
+            visionText: Text,
+            croppedHeight: Int = 0,
+            croppedWidth: Int = 0
+        ): List<String> {
             val items = mutableListOf<PositionedLine>()
+            val topBandBottom = if (croppedHeight >= 300) (croppedHeight * 0.14f) else 0f
+            val maxPillWidth = if (croppedWidth >= 150) (croppedWidth * 0.55f) else Float.MAX_VALUE
             for (block in visionText.textBlocks) {
                 for (line in block.lines) {
                     val cleaned = normalizeOcrTextLine(line.text)
                     if (cleaned.isEmpty()) continue
+                    if (EARNINGS_PILL_ARROW_REGEX.matches(cleaned)) continue
                     val box = line.boundingBox
                     if (box != null) {
+                        val cleanedLower = cleaned.lowercase(Locale.ROOT)
+                        val isTopEarningsPill = topBandBottom > 0f &&
+                            box.centerY() <= topBandBottom &&
+                            box.width() <= maxPillWidth &&
+                            cleaned.length <= 24 &&
+                            (cleanedLower.contains("r$") || BARE_BRL_AMOUNT_REGEX.matches(cleaned)) &&
+                            TOP_PILL_OFFER_SAFE_MARKERS.none { cleanedLower.contains(it) }
+                        if (isTopEarningsPill) continue
                         val h = box.height().coerceAtLeast(1)
                         items.add(
                             PositionedLine(
@@ -786,10 +897,12 @@ class TabletSplitOcrExtractor {
             region: SplitRegion = SplitRegion.FULL
         ): RideOffer? {
             if (rawLines.isEmpty()) return null
-            val cleanedLines = rawLines.map { normalizeOcrTextLine(it) }.filter { it.isNotEmpty() }
+            val cleanedLines = rawLines
+                .map { normalizeOcrTextLine(it) }
+                .filter { it.isNotEmpty() && !EARNINGS_PILL_ARROW_REGEX.matches(it) }
             if (cleanedLines.size < 3) return null
 
-            // Bloqueia telas claramente em viagem sem botão de nova oferta
+            // Bloqueia telas em viagem/navegação ou de valor acumulado do dia/ganhos sem botão de nova oferta
             val joinedLower = cleanedLines.joinToString(" ").lowercase(Locale.ROOT)
             val hasNewOfferCta = joinedLower.contains("aceitar") ||
                 joinedLower.contains("escolher") ||
@@ -797,7 +910,11 @@ class TabletSplitOcrExtractor {
                 joinedLower.contains("toque para aceitar") ||
                 joinedLower.contains("corresponder") ||
                 joinedLower.contains("tenho interesse")
-            if (!hasNewOfferCta && IN_TRIP_BLOCK_MARKERS.any { joinedLower.contains(it) }) {
+            if (!hasNewOfferCta && (
+                    IN_TRIP_BLOCK_MARKERS.any { joinedLower.contains(it) } ||
+                        DAILY_EARNINGS_BLOCK_MARKERS.any { joinedLower.contains(it) }
+                    )
+            ) {
                 return null
             }
 
@@ -965,6 +1082,7 @@ class TabletSplitOcrExtractor {
         private fun extractMainFareBrl(lines: List<String>): Double? {
             for (i in lines.indices) {
                 val line = lines[i]
+                if (EARNINGS_PILL_ARROW_REGEX.matches(line)) continue
                 val lower = line.lowercase(Locale.ROOT)
                 if (EARNINGS_SKIP_MARKERS.any { lower.contains(it) }) continue
                 if (lower.contains("/km") || lower.contains("/hr") || lower.contains("/h ") || lower.contains("/min")) continue
