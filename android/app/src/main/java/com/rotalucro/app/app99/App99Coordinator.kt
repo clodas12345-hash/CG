@@ -5,8 +5,8 @@ import com.rotalucro.app.DriverSettings
 
 /**
  * Coordenador isolado da arquitetura 99.
- * Pronto para receber observações de acessibilidade ou OCR, processar pela máquina de estados
- * e entregar resultados validados ao sink de produção sem tocar em Uber ou InDrive.
+ * Orquestra a análise de observações brutas de OCR, parsing de ofertas, máquina de estados
+ * e entrega segura ao output sink de produção (pop-up e voz).
  */
 class App99Coordinator(
     private val outputSink: App99Contracts.App99OutputSink?,
@@ -27,8 +27,53 @@ class App99Coordinator(
         if (!isPipelineEnabled) return
         if (!App99PackageDetector.isApp99Package(observation.packageName)) return
 
-        logDiag("COORD", "Observação recebida de ${observation.source.label} (${observation.rawLines.size} linhas)")
-        // Etapas 2 e 3 injetarão o parser e extração de ofertas reais aqui.
+        val parsed = App99OfferParser.parseOffer(observation.packageName, observation.rawLines)
+        if (parsed == null) {
+            logDiag("PARSER", "99 OCR (${observation.source.label}): sem oferta válida (${observation.rawLines.size} linhas)")
+            return
+        }
+
+        val appKey = DriverSettings.appSlotKey(observation.packageName)
+
+        if (!parsed.isComplete) {
+            logDiag("PARSER", "99 OCR (${observation.source.label}): Dados incompletos (falta embarque) — R$ ${parsed.fareBRL}")
+            outputSink?.onApp99StatusChanged("99: DADOS INCOMPLETOS — AVALIAÇÃO INDISPONÍVEL")
+            return
+        }
+
+        val rideOffer = parsed.toRideOffer(observation.source.label)
+        val normalizedOrigin = rideOffer.originAddress.trim().lowercase(java.util.Locale.ROOT)
+        val normalizedDest = rideOffer.destinationAddress.trim().lowercase(java.util.Locale.ROOT)
+        val fareFormatted = String.format(java.util.Locale.US, "%.2f", rideOffer.fareBRL)
+        val totalKmKey = String.format(java.util.Locale.US, "%.1f", rideOffer.pickupDistanceKm + rideOffer.tripDistanceKm)
+        val totalMinKey = rideOffer.pickupTimeMin + rideOffer.tripTimeMin
+        val signature = "${fareFormatted}_${totalKmKey}_${totalMinKey}_${normalizedOrigin}_$normalizedDest"
+        val rideIdentityKey = "$appKey|$fareFormatted|${normalizedOrigin.take(36)}|${normalizedDest.take(36)}"
+
+        val suppressResult = stateMachine.shouldSuppressOrDuplicate(
+            appKey = appKey,
+            signature = signature,
+            rideIdentityKey = rideIdentityKey,
+            hasRealAddresses = normalizedOrigin.isNotBlank() && !normalizedOrigin.startsWith("endereço de embarque")
+        )
+
+        when (suppressResult) {
+            App99StateMachine.SuppressResult.ACCEPTED -> {
+                logDiag("COORD", "99 Oferta aceita pelo pipeline isolado: R$ $fareFormatted (${rideOffer.category})")
+                val candidate = App99Contracts.App99OfferCandidate(
+                    offer = rideOffer,
+                    source = observation.source,
+                    windowBounds = observation.windowBounds,
+                    signature = signature,
+                    rideIdentityKey = rideIdentityKey,
+                    rawLines = observation.rawLines
+                )
+                outputSink?.onApp99OfferDetected(candidate)
+            }
+            else -> {
+                logDiag("COORD", "99 Oferta suprimida pela máquina de estados ($suppressResult): R$ $fareFormatted")
+            }
+        }
     }
 
     fun notifyUserDismissed(packageName: String, signature: String?) {
