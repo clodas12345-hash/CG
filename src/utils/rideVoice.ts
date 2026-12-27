@@ -79,6 +79,34 @@ export function shouldAlertSameRide(
 
 export type VoiceGenderPreference = 'female' | 'male';
 
+const FEMALE_VOICE_REGEX =
+  /(?<![a-z])(female|feminina|feminino|mulher|woman|francisca|luciana|maria|camila|vitoria|vitória|leticia|letícia|mariana|fernanda|juliana|amanda|bianca|gabriela|thalita|brenda|yara|joana|ines|inês|raquel|catarina|sofia)(?![a-z])|-fs-|#female|[_-]f\d{1,2}(?![a-z0-9])|smt[-_]?f\d*/i;
+
+const MALE_VOICE_REGEX =
+  /(?<![a-z])(male|masculina|masculino|homem|man|daniel|antonio|antônio|felipe|carlos|fabio|fábio|marcelo|ricardo|lucas|mateus|rafael|thiago|pedro|bruno|vitor|gabriel|heitor|donato|nicolau|humberto|julio|júlio|tiago|duarte|cristiano|joaquim)(?![a-z])|-ms-|#male|[_-]m\d{1,2}(?![a-z0-9])|smt[-_]?m\d*/i;
+
+const LIKELY_DEFAULT_FEMALE_REGEX =
+  /pt-br-x-afs(?:-(?:local|network|phone|embedded))?$|google portugu[eê]s do brasil/i;
+
+function classifyVoiceGender(name: string): 'male' | 'female' | 'unknown' {
+  const hasFemale = FEMALE_VOICE_REGEX.test(name);
+  const hasMale = MALE_VOICE_REGEX.test(name);
+  if (hasMale && !hasFemale) return 'male';
+  if (hasFemale && !hasMale) return 'female';
+  return 'unknown';
+}
+
+function resolveVoicePitch(gender: VoiceGenderPreference, matchedExplicitGender: boolean): number {
+  if (gender === 'male') {
+    return matchedExplicitGender ? 0.94 : 0.62;
+  }
+  return matchedExplicitGender ? 1.02 : 1.05;
+}
+
+function resolveVoiceRate(gender: VoiceGenderPreference, matchedExplicitGender: boolean): number {
+  return gender === 'male' && !matchedExplicitGender ? 0.91 : SOFT_VOICE_RATE;
+}
+
 function selectSofterPtBrVoice(
   voices: SpeechSynthesisVoice[],
   gender: VoiceGenderPreference = 'female'
@@ -86,73 +114,10 @@ function selectSofterPtBrVoice(
   const ptVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('pt'));
   if (ptVoices.length === 0) return { voice: null, matchedExplicitGender: false };
 
-  const wantFemale = gender !== 'male';
-  const femaleHints = [
-    'female',
-    'feminina',
-    'mulher',
-    'francisca',
-    'luciana',
-    'maria',
-    'camila',
-    'vitoria',
-    'leticia',
-    'mariana',
-    'fernanda',
-    'juliana',
-    'amanda',
-    'bianca',
-    'gabriela',
-    'thalita',
-    '-fs-',
-  ];
-  const maleHints = [
-    'male',
-    'masculina',
-    'homem',
-    'daniel',
-    'antonio',
-    'felipe',
-    'carlos',
-    'fabio',
-    'marcelo',
-    'ricardo',
-    'lucas',
-    'mateus',
-    'rafael',
-    'thiago',
-    'pedro',
-    'bruno',
-    'vitor',
-    'gabriel',
-    'heitor',
-    'donato',
-    'nicolau',
-    '-ms-',
-  ];
-
-  const isMaleName = (nameLower: string) => maleHints.some((h) => nameLower.includes(h));
-  const isFemaleName = (nameLower: string) =>
-    femaleHints.some((h) => nameLower.includes(h)) && !isMaleName(nameLower);
-
-  let best: SpeechSynthesisVoice | null = null;
-  let bestScore = -Infinity;
-
-  for (const v of ptVoices) {
+  const baseScore = (v: SpeechSynthesisVoice): number => {
     let score = 0;
     const langLower = v.lang.toLowerCase();
     const nameLower = v.name.toLowerCase();
-    const voiceIsFemale = isFemaleName(nameLower);
-    const voiceIsMale = isMaleName(nameLower);
-
-    if (wantFemale) {
-      if (voiceIsFemale) score += 250;
-      if (voiceIsMale) score -= 200;
-    } else {
-      if (voiceIsMale) score += 250;
-      if (voiceIsFemale) score -= 200;
-    }
-
     if (langLower.includes('br')) score += 120;
     if (v.localService) score += 40;
     if (
@@ -164,17 +129,52 @@ function selectSofterPtBrVoice(
       score += 55;
     }
     if (nameLower.includes('espeak') || nameLower.includes('compact')) {
-      score -= 60;
+      score -= 80;
     }
-    if (score > bestScore) {
-      bestScore = score;
-      best = v;
+    return score;
+  };
+
+  const pickFor = (wantFemale: boolean, avoidVoiceURI?: string) => {
+    let best: SpeechSynthesisVoice | null = null;
+    let bestScore = -Infinity;
+    for (const v of ptVoices) {
+      let score = baseScore(v);
+      const vGender = classifyVoiceGender(v.name);
+      if (wantFemale) {
+        if (vGender === 'female') score += 1000;
+        else if (vGender === 'male') score -= 1000;
+        else if (LIKELY_DEFAULT_FEMALE_REGEX.test(v.name)) score += 120;
+      } else {
+        if (vGender === 'male') score += 1000;
+        else if (vGender === 'female') score -= 1000;
+        else if (LIKELY_DEFAULT_FEMALE_REGEX.test(v.name)) score -= 280;
+      }
+      if (avoidVoiceURI && v.voiceURI === avoidVoiceURI) {
+        score -= 400;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
     }
+    const matched = best ? classifyVoiceGender(best.name) === (wantFemale ? 'female' : 'male') : false;
+    return { voice: best, matchedExplicitGender: matched };
+  };
+
+  if (gender !== 'male') {
+    return pickFor(true);
   }
 
-  const chosenName = best?.name.toLowerCase() ?? '';
-  const matchedExplicitGender = wantFemale ? isFemaleName(chosenName) : isMaleName(chosenName);
-  return { voice: best, matchedExplicitGender };
+  const femalePick = pickFor(true);
+  const malePick = pickFor(false);
+  if (malePick.matchedExplicitGender) {
+    return malePick;
+  }
+  if (ptVoices.length >= 2 && malePick.voice && femalePick.voice && malePick.voice.voiceURI === femalePick.voice.voiceURI) {
+    const altPick = pickFor(false, femalePick.voice.voiceURI);
+    if (altPick.voice) return altPick;
+  }
+  return malePick;
 }
 
 export function speakSoftRideVerdict(
@@ -218,12 +218,8 @@ export function speakSoftRideVerdict(
     if (chosenVoice) {
       utterance.voice = chosenVoice;
     }
-    utterance.pitch =
-      gender === 'male'
-        ? matchedExplicitGender
-          ? 0.92
-          : 0.78
-        : 0.98;
+    utterance.rate = resolveVoiceRate(gender, matchedExplicitGender);
+    utterance.pitch = resolveVoicePitch(gender, matchedExplicitGender);
 
     if (options?.bypassCooldown || !synth.speaking) {
       synth.cancel();
@@ -271,12 +267,8 @@ export function speakRiskAreaAlert(options?: {
     if (chosenVoice) {
       utterance.voice = chosenVoice;
     }
-    utterance.pitch =
-      gender === 'male'
-        ? matchedExplicitGender
-          ? 0.92
-          : 0.78
-        : 0.98;
+    utterance.rate = resolveVoiceRate(gender, matchedExplicitGender);
+    utterance.pitch = resolveVoicePitch(gender, matchedExplicitGender);
 
     // Enfileira logo após a fala do veredito para não cortar o valor da corrida
     synth.speak(utterance);

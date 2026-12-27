@@ -16,6 +16,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -181,6 +186,65 @@ class FloatingOverlayManager(private val context: Context) {
         }
     }
 
+    private fun nonBreaking(text: String): String = text.replace(' ', '\u00A0')
+
+    private fun buildValueWithUnit(
+        valueText: String,
+        unitText: String,
+        unitColor: Int,
+        unitScale: Float
+    ): SpannableStringBuilder {
+        val safeVal = nonBreaking(valueText)
+        return SpannableStringBuilder(safeVal).apply {
+            val start = length
+            append(unitText)
+            setSpan(RelativeSizeSpan(unitScale), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(unitColor), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun fitSingleLineDp(
+        tv: TextView,
+        maxWidthPx: Float,
+        maxSizeDp: Float,
+        minSizeDp: Float,
+        density: Float,
+        unitText: String? = null,
+        unitScale: Float = 1f
+    ) {
+        if (maxWidthPx <= 0f) {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, maxSizeDp)
+            return
+        }
+        val paint = tv.paint
+        val fullText = tv.text?.toString().orEmpty()
+        val mainPart = if (!unitText.isNullOrEmpty() && fullText.endsWith(unitText)) {
+            fullText.dropLast(unitText.length)
+        } else {
+            fullText
+        }
+        val suffixPart = if (!unitText.isNullOrEmpty() && fullText.endsWith(unitText)) unitText else ""
+        val targetWidth = maxWidthPx * 0.96f
+        var chosenDp = minSizeDp
+        var sizeDp = maxSizeDp
+        while (sizeDp >= minSizeDp) {
+            paint.textSize = sizeDp * density
+            val mainW = paint.measureText(mainPart)
+            val suffixW = if (suffixPart.isNotEmpty()) {
+                paint.textSize = sizeDp * unitScale * density
+                paint.measureText(suffixPart)
+            } else {
+                0f
+            }
+            if (mainW + suffixW <= targetWidth) {
+                chosenDp = sizeDp
+                break
+            }
+            sizeDp -= 0.5f
+        }
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, chosenDp)
+    }
+
     @SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
     fun showSemaphorePopup(
         packageName: String,
@@ -252,14 +316,24 @@ class FloatingOverlayManager(private val context: Context) {
             val perKmText = RideCalculator.formatBRL(calc.grossPerKm)
             val perHourText = RideCalculator.formatBRL(calc.grossPerHour)
             val netProfitText = RideCalculator.formatBRL(calc.netProfitBRL)
-            tvPerKm.text = perKmText
-            tvPerHour.text = perHourText
-            tvNetPerKm.text = "Líq: ${RideCalculator.formatBRL(calc.netPerKm)}/km"
-            tvNetPerHour.text = "Líq: ${RideCalculator.formatBRL(calc.netPerHour)}/h"
+            tvPerKm.text = buildValueWithUnit(
+                perKmText,
+                "/km",
+                Color.parseColor("#B8FFFFFF"),
+                0.56f
+            )
+            tvPerHour.text = buildValueWithUnit(
+                perHourText,
+                "/h",
+                Color.parseColor("#E6FFFFFF"),
+                0.54f
+            )
+            tvNetPerKm.text = nonBreaking("Líq: ${RideCalculator.formatBRL(calc.netPerKm)}/km")
+            tvNetPerHour.text = nonBreaking("Líq: ${RideCalculator.formatBRL(calc.netPerHour)}/h")
 
-            tvTotalDist.text = String.format(Locale.US, "%.1f km", calc.totalDistanceKm)
-            tvTotalTime.text = "${calc.totalTimeMin} min"
-            tvNet.text = netProfitText
+            tvTotalDist.text = nonBreaking(String.format(Locale.US, "%.1f km", calc.totalDistanceKm))
+            tvTotalTime.text = nonBreaking("${calc.totalTimeMin} min")
+            tvNet.text = nonBreaking(netProfitText)
             tvNet.setTextColor(
                 if (calc.netProfitBRL >= 0) Color.WHITE else Color.parseColor("#FDA4AF")
             )
@@ -281,10 +355,14 @@ class FloatingOverlayManager(private val context: Context) {
             val isMultiWindowSplit = isHorizontalSplit || isVerticalSplit
 
             val desiredWidth = when {
-                isTabletDevice && !isMultiWindowSplit -> (372 * density).toInt()
-                isHorizontalSplit && safeWidth < (screenW * 0.40f) -> (268 * density).toInt()
-                isHorizontalSplit -> (312 * density).toInt()
-                else -> (348 * density).toInt()
+                isTabletDevice && !isMultiWindowSplit ->
+                    (safeWidth * 0.58f).toInt().coerceAtLeast((380 * density).toInt()).coerceAtMost((460 * density).toInt())
+                isHorizontalSplit && safeWidth < (screenW * 0.40f) ->
+                    (safeWidth * 0.94f).toInt().coerceAtMost((300 * density).toInt())
+                isHorizontalSplit ->
+                    (safeWidth * 0.94f).toInt().coerceAtMost((340 * density).toInt())
+                else ->
+                    (safeWidth * 0.88f).toInt().coerceAtLeast((336 * density).toInt()).coerceAtMost((412 * density).toInt())
             }
             val maxPaneWidth = (safeWidth - (12 * density).toInt()).coerceAtLeast((200 * density).toInt())
             val popupWidth = desiredWidth
@@ -293,33 +371,29 @@ class FloatingOverlayManager(private val context: Context) {
                 .coerceAtLeast((200 * density).toInt())
                 .coerceAtMost(screenW)
 
-            // Ajusta o tamanho da fonte dinamicamente para valores de 3+ dígitos e telas divididas estreitas
-            val isNarrowPopup = popupWidth < (290 * density).toInt()
-            val tvPerHourUnit = view.findViewById<TextView>(R.id.tvOverlayPerHourUnit)
-            tvPerHour.textSize = when {
-                isNarrowPopup && perHourText.length >= 10 -> 13.5f
-                isNarrowPopup && perHourText.length >= 9 -> 15f
-                isNarrowPopup -> 18f
-                perHourText.length >= 11 -> 15.5f // R$ 1.200,00
-                perHourText.length >= 9 -> 18.5f  // R$ 120,00
-                perHourText.length == 8 -> 21f    // R$ 90,63
-                else -> 23f
-            }
-            tvPerHourUnit?.textSize = if (perHourText.length >= 9 || isNarrowPopup) 10.5f else 11.5f
-            tvPerKm.textSize = when {
-                isNarrowPopup && perKmText.length >= 8 -> 13.5f
-                isNarrowPopup -> 14.5f
-                perKmText.length >= 9 -> 14.5f
-                perKmText.length >= 8 -> 15.5f
-                else -> 17f
-            }
-            if (netProfitText.length >= 10) {
-                tvNet.textSize = 11.5f
-            }
-            if (isNarrowPopup) {
-                tvVerdictLabel.textSize = 12.5f
-                tvApp.textSize = 10f
-            }
+            // Calcula a largura real disponível de cada coluna e ajusta a fonte em DP (imune à escala de fonte do sistema).
+            val bodyInnerWidth = (popupWidth - strokePx * 2 - (22 * density).toInt()).coerceAtLeast((150 * density).toInt())
+            val row1Available = (bodyInnerWidth - (8 * density).toInt()).coerceAtLeast((140 * density).toInt())
+            val leftColWidth = row1Available * (0.98f / (0.98f + 1.32f))
+            val rightBoxInnerWidth = (row1Available * (1.32f / (0.98f + 1.32f)) - (20 * density).toInt()).coerceAtLeast(40f)
+
+            val row2Available = (bodyInnerWidth - (12 * density).toInt()).coerceAtLeast((140 * density).toInt())
+            val row2WeightSum = 0.95f + 0.95f + 1.15f
+            val distColWidth = row2Available * (0.95f / row2WeightSum)
+            val timeColWidth = row2Available * (0.95f / row2WeightSum)
+            val netColWidth = row2Available * (1.15f / row2WeightSum)
+
+            val isNarrowPopup = popupWidth < (300 * density).toInt()
+            tvVerdictLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isNarrowPopup) 12f else 13.5f)
+            tvApp.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isNarrowPopup) 9.5f else 11f)
+
+            fitSingleLineDp(tvPerKm, leftColWidth, if (isNarrowPopup) 14.5f else 16.5f, 10f, density, "/km", 0.56f)
+            fitSingleLineDp(tvPerHour, rightBoxInnerWidth, if (isNarrowPopup) 18f else 21.5f, 11.5f, density, "/h", 0.54f)
+            fitSingleLineDp(tvNetPerKm, leftColWidth, 9.5f, 7.5f, density)
+            fitSingleLineDp(tvNetPerHour, rightBoxInnerWidth, 10f, 7.5f, density)
+            fitSingleLineDp(tvTotalDist, distColWidth, 13f, 9f, density)
+            fitSingleLineDp(tvTotalTime, timeColWidth, 13f, 9f, density)
+            fitSingleLineDp(tvNet, netColWidth, 13f, 9f, density)
 
             val sideMargin = (12 * density).toInt()
             val rawTargetX = if (isHorizontalSplit) {

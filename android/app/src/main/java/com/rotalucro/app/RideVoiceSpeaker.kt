@@ -59,6 +59,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    @Volatile
+    private var lastLoggedVoiceConfig: String = ""
+
     private fun applySofterVoiceProfile(engine: TextToSpeech?) {
         if (engine == null) return
         try {
@@ -83,106 +86,170 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         val settings = RideStorage.loadSettings(appContext)
         val wantMale = settings.voiceGender == "male"
         var matchedExplicitGender = false
+        var chosenVoiceName = "default"
+        var availablePtSummary = ""
         try {
-            val (bestVoice, explicitMatch) = selectHumanPortugueseVoice(engine, settings.voiceGender)
-            matchedExplicitGender = explicitMatch
-            if (bestVoice != null) {
-                engine.voice = bestVoice
+            val selection = selectHumanPortugueseVoice(engine, settings.voiceGender)
+            matchedExplicitGender = selection.explicitMatch
+            availablePtSummary = selection.availablePtSummary
+            if (selection.voice != null) {
+                engine.voice = selection.voice
+                chosenVoiceName = selection.voice.name ?: "unnamed"
             }
         } catch (_: Throwable) {
         }
 
+        val targetPitch = when {
+            wantMale && matchedExplicitGender -> 0.95f
+            wantMale -> 0.62f
+            matchedExplicitGender -> 1.02f
+            else -> 1.04f
+        }
+        val targetRate = if (wantMale && !matchedExplicitGender) 0.91f else SOFT_SPEECH_RATE
+
         try {
-            engine.setSpeechRate(SOFT_SPEECH_RATE)
-            val targetPitch = when {
-                wantMale && matchedExplicitGender -> 0.94f
-                wantMale -> 0.78f
-                else -> 0.98f
-            }
+            engine.setSpeechRate(targetRate)
             engine.setPitch(targetPitch)
         } catch (_: Throwable) {
         }
+
+        val sig = "${settings.voiceGender}|$chosenVoiceName|$matchedExplicitGender|$targetPitch"
+        if (sig != lastLoggedVoiceConfig) {
+            lastLoggedVoiceConfig = sig
+            ClickCertoDiagLog.log(
+                "VOZ",
+                "Perfil=${settings.voiceGender} voz='$chosenVoiceName' match=$matchedExplicitGender pitch=$targetPitch rate=$targetRate disponíveis=[$availablePtSummary]"
+            )
+        }
     }
 
-    private fun selectHumanPortugueseVoice(engine: TextToSpeech, genderPref: String): Pair<Voice?, Boolean> {
+    private data class VoiceSelection(
+        val voice: Voice?,
+        val explicitMatch: Boolean,
+        val availablePtSummary: String
+    )
+
+    private fun selectHumanPortugueseVoice(engine: TextToSpeech, genderPref: String): VoiceSelection {
         val voices = try {
             engine.voices
         } catch (_: Throwable) {
             null
-        } ?: return null to false
+        } ?: return VoiceSelection(null, false, "")
 
         val ptVoices = voices.filter { voice ->
             voice.locale?.language?.equals("pt", ignoreCase = true) == true
         }
-        if (ptVoices.isEmpty()) return null to false
+        if (ptVoices.isEmpty()) return VoiceSelection(null, false, "")
+
+        val availableSummary = ptVoices
+            .sortedBy { it.name ?: "" }
+            .take(16)
+            .joinToString(",") { it.name ?: "?" }
 
         val wantFemale = genderPref != "male"
-        val femaleHints = listOf(
-            "female", "feminina", "mulher", "luciana", "francisca", "camila",
-            "vitoria", "leticia", "mariana", "fernanda", "maria", "juliana",
-            "amanda", "bianca", "gabriela", "thalita", "-fs-", "#female"
+
+        // Usa bordas de palavra/delimitador para evitar que "female" case com "male" ou "woman" case com "man".
+        val femaleRegex = Regex(
+            """(?<![a-z])(female|feminina|feminino|mulher|woman|luciana|francisca|camila|vitoria|vitória|leticia|letícia|mariana|fernanda|maria|juliana|amanda|bianca|gabriela|thalita|brenda|yara|joana|ines|inês|raquel|catarina|sofia)(?![a-z])|-fs-|#female|[_-]f\d{1,2}(?![a-z0-9])|smt[-_]?f\d*|pt[-_]br[-_]f(?![a-z0-9])"""
         )
-        val maleHints = listOf(
-            "male", "masculina", "homem", "antonio", "felipe", "daniel",
-            "carlos", "fabio", "marcelo", "ricardo", "lucas", "mateus",
-            "rafael", "thiago", "pedro", "bruno", "vitor", "gabriel",
-            "heitor", "-ms-", "#male", "afs", "ptd"
+        val maleRegex = Regex(
+            """(?<![a-z])(male|masculina|masculino|homem|man|antonio|antônio|felipe|daniel|carlos|fabio|fábio|marcelo|ricardo|lucas|mateus|rafael|thiago|pedro|bruno|vitor|gabriel|heitor|donato|nicolau|humberto|julio|júlio|tiago|duarte|cristiano|joaquim)(?![a-z])|-ms-|#male|[_-]m\d{1,2}(?![a-z0-9])|smt[-_]?m\d*|pt[-_]br[-_]m(?![a-z0-9])"""
+        )
+        val likelyDefaultFemaleRegex = Regex(
+            """pt-br-x-afs(?:-(?:local|network|phone|embedded))?$|google portugu[eê]s do brasil"""
         )
 
-        fun voiceMatchesFemale(voice: Voice): Boolean {
+        fun classifyGender(voice: Voice): String {
             val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
-            val featLower = try { voice.features?.joinToString(" ")?.lowercase(Locale.ROOT).orEmpty() } catch (_: Throwable) { "" }
+            val featLower = try {
+                voice.features?.joinToString(" ")?.lowercase(Locale.ROOT).orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }
             val combined = "$nameLower $featLower"
-            return femaleHints.any { combined.contains(it) } && !maleHints.any { combined.contains(it) }
+            val hasFemale = femaleRegex.containsMatchIn(combined)
+            val hasMale = maleRegex.containsMatchIn(combined)
+            return when {
+                hasMale && !hasFemale -> "male"
+                hasFemale && !hasMale -> "female"
+                else -> "unknown"
+            }
         }
 
-        fun voiceMatchesMale(voice: Voice): Boolean {
-            val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
-            val featLower = try { voice.features?.joinToString(" ")?.lowercase(Locale.ROOT).orEmpty() } catch (_: Throwable) { "" }
-            val combined = "$nameLower $featLower"
-            return maleHints.any { combined.contains(it) }
-        }
-
-        val best = ptVoices.maxByOrNull { voice ->
+        fun baseScore(voice: Voice): Int {
             var score = 0
             val loc = voice.locale
             val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
-            val isFemaleVoice = voiceMatchesFemale(voice)
-            val isMaleVoice = voiceMatchesMale(voice)
-
-            if (wantFemale) {
-                if (isFemaleVoice) score += 250
-                if (isMaleVoice) score -= 200
-            } else {
-                if (isMaleVoice) score += 250
-                if (isFemaleVoice) score -= 200
-            }
-
             if (loc != null && loc.country.equals("BR", ignoreCase = true)) score += 120
             if (!voice.isNetworkConnectionRequired) score += 80
             if (voice.quality >= Voice.QUALITY_HIGH) score += 60
             else if (voice.quality >= Voice.QUALITY_NORMAL) score += 25
-
-            // Prioriza timbres mais naturais e humanos (Neural / Wavenet / Google / Samsung)
             if (nameLower.contains("wavenet") || nameLower.contains("neural") || nameLower.contains("natural") || nameLower.contains("network")) {
-                score += 80
+                score += 50
             }
             if (nameLower.contains("pt-br-x-") || nameLower.contains("local") || nameLower.contains("high")) {
-                score += 40
+                score += 30
             }
             if (nameLower.contains("robot") || nameLower.contains("espeak") || nameLower.contains("compact")) {
-                score -= 80
+                score -= 100
             }
-            score
+            return score
         }
-        val explicitMatch = if (best == null) {
-            false
-        } else if (wantFemale) {
-            voiceMatchesFemale(best)
+
+        fun pickFor(female: Boolean, avoidVoiceName: String? = null): Pair<Voice?, Boolean> {
+            val best = ptVoices.maxByOrNull { voice ->
+                var score = baseScore(voice)
+                val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
+                val gender = classifyGender(voice)
+
+                if (female) {
+                    when (gender) {
+                        "female" -> score += 1000
+                        "male" -> score -= 1000
+                        else -> if (likelyDefaultFemaleRegex.containsMatchIn(nameLower)) score += 120
+                    }
+                } else {
+                    when (gender) {
+                        "male" -> score += 1000
+                        "female" -> score -= 1000
+                        else -> {
+                            if (likelyDefaultFemaleRegex.containsMatchIn(nameLower)) score -= 280
+                            // Em pacotes Google pt-BR sem tag #male, ptd/pte/ptf costumam ser vozes alternativas distintas da afs.
+                            if (nameLower.contains("pt-br-x-ptd") || nameLower.contains("pt-br-x-pte") || nameLower.contains("pt-br-x-ptf")) {
+                                score += 180
+                            }
+                        }
+                    }
+                }
+
+                if (avoidVoiceName != null && voice.name == avoidVoiceName) {
+                    score -= 400
+                }
+                score
+            }
+            val matched = if (best == null) {
+                false
+            } else {
+                classifyGender(best) == if (female) "female" else "male"
+            }
+            return best to matched
+        }
+
+        return if (wantFemale) {
+            val (best, matched) = pickFor(female = true)
+            VoiceSelection(best, matched, availableSummary)
         } else {
-            voiceMatchesMale(best)
+            val (femaleChoice, _) = pickFor(female = true)
+            val (maleFirst, maleMatched) = pickFor(female = false)
+            if (maleMatched) {
+                VoiceSelection(maleFirst, true, availableSummary)
+            } else if (ptVoices.size >= 2 && maleFirst != null && femaleChoice != null && maleFirst.name == femaleChoice.name) {
+                val (altMale, altMatched) = pickFor(female = false, avoidVoiceName = femaleChoice.name)
+                VoiceSelection(altMale ?: maleFirst, altMatched, availableSummary)
+            } else {
+                VoiceSelection(maleFirst, false, availableSummary)
+            }
         }
-        return best to explicitMatch
     }
 
     @Volatile
