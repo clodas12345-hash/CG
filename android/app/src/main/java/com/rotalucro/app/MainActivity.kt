@@ -329,6 +329,8 @@ class MainActivity : AppCompatActivity() {
         selectedClickerEnabled = latestSettings.clickerEnabled
         updateClickerToggleButton()
         updatePermissionStatus()
+        attachOcrStateListener()
+        updateOcrToggleButtonLabel()
         updateFloatingBarButtonLabel()
         updateClickerStepsSummary(latestSettings.clickerSteps)
         KeepAliveAutomationService.sync(applicationContext)
@@ -380,6 +382,11 @@ class MainActivity : AppCompatActivity() {
         binding.cbReadUber.setOnCheckedChangeListener(autoSaveReadPrefs)
         binding.cbRead99.setOnCheckedChangeListener(autoSaveReadPrefs)
         binding.cbReadInDrive.setOnCheckedChangeListener(autoSaveReadPrefs)
+        binding.btnInlineToggleOcrCapture.setOnClickListener {
+            handleToggleOcrCaptureClick()
+        }
+        attachOcrStateListener()
+        updateOcrToggleButtonLabel()
         binding.switchVoiceReadEnabled.setOnCheckedChangeListener(autoSaveReadPrefs)
         binding.spinnerPopupPosition.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -968,33 +975,10 @@ class MainActivity : AppCompatActivity() {
 
         val btnToggleOcr = view.findViewById<Button>(R.id.btnDialogToggleOcrCapture)
         ocrToggleButtonRef = btnToggleOcr
+        attachOcrStateListener()
         updateOcrToggleButtonLabel()
-        ScreenCaptureOcrService.setStateListener { active, status ->
-            if (!isFinishing && !isDestroyed) {
-                updateOcrToggleButtonLabel()
-                updatePermissionStatus()
-                if (active || status.startsWith("Falha") || status.startsWith("Permissão") || status.startsWith("MediaProjection encerrado")) {
-                    Toast.makeText(this, "OCR 99: $status", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
         btnToggleOcr.setOnClickListener {
-            if (ScreenCaptureOcrService.isCaptureActive) {
-                AlertDialog.Builder(this)
-                    .setTitle("Desativar OCR 99")
-                    .setMessage("Deseja encerrar a captura de tela do fallback OCR da 99? A leitura principal pela Acessibilidade continuará funcionando normalmente.")
-                    .setPositiveButton("Desativar") { _, _ ->
-                        ScreenCaptureOcrService.stop(applicationContext)
-                        binding.root.postDelayed({
-                            updateOcrToggleButtonLabel()
-                            updatePermissionStatus()
-                        }, 250L)
-                    }
-                    .setNegativeButton("Cancelar", null)
-                    .show()
-            } else {
-                promptStartMediaProjectionConsent()
-            }
+            handleToggleOcrCaptureClick()
         }
 
         val btnTestOcr = view.findViewById<Button>(R.id.btnDialogTestOcrCapture)
@@ -1024,7 +1008,6 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnDismissListener {
             settingsDialogStatusText = null
             ocrToggleButtonRef = null
-            ScreenCaptureOcrService.setStateListener(null)
         }
 
         dialog.show()
@@ -1132,14 +1115,60 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateOcrToggleButtonLabel() {
-        val btn = ocrToggleButtonRef ?: return
+    private fun attachOcrStateListener() {
+        ScreenCaptureOcrService.setStateListener { active, status ->
+            if (!isFinishing && !isDestroyed) {
+                updateOcrToggleButtonLabel()
+                updatePermissionStatus()
+                if (active || status.startsWith("Falha") || status.startsWith("Permissão") || status.startsWith("MediaProjection encerrado")) {
+                    Toast.makeText(this, "OCR 99: $status", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun handleToggleOcrCaptureClick() {
         if (ScreenCaptureOcrService.isCaptureActive) {
-            btn.text = "Desativar OCR 99 (Ativo)"
-            btn.setTextColor(Color.parseColor("#34D399"))
+            AlertDialog.Builder(this)
+                .setTitle("Desativar OCR 99")
+                .setMessage("Deseja encerrar a captura de tela do fallback OCR da 99? A leitura principal pela Acessibilidade continuará funcionando normalmente.")
+                .setPositiveButton("Desativar") { _, _ ->
+                    ScreenCaptureOcrService.stop(applicationContext)
+                    binding.root.postDelayed({
+                        updateOcrToggleButtonLabel()
+                        updatePermissionStatus()
+                    }, 250L)
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
         } else {
-            btn.text = "Ativar OCR 99 (Captura de Tela)"
-            btn.setTextColor(Color.parseColor("#38BDF8"))
+            promptStartMediaProjectionConsent()
+        }
+    }
+
+    private fun updateOcrToggleButtonLabel() {
+        val active = ScreenCaptureOcrService.isCaptureActive
+        ocrToggleButtonRef?.let { btn ->
+            if (active) {
+                btn.text = "Desativar OCR 99 (Ativo)"
+                btn.setTextColor(Color.parseColor("#34D399"))
+            } else {
+                btn.text = "Ativar OCR 99 (Captura de Tela)"
+                btn.setTextColor(Color.parseColor("#38BDF8"))
+            }
+        }
+
+        if (active) {
+            binding.tvInlineOcrStatus.text = "Leitura Visual (OCR): ATIVA (${ScreenCaptureOcrService.lastFrameSize}) — lendo cartões da 99 e InDrive."
+            binding.tvInlineOcrStatus.setTextColor(Color.parseColor("#34D399"))
+            binding.btnInlineToggleOcrCapture.text = "Desativar Leitura Visual (OCR Ativo)"
+            binding.btnInlineToggleOcrCapture.setTextColor(Color.parseColor("#34D399"))
+        } else {
+            val reason = ScreenCaptureOcrService.lastCaptureError?.let { " ($it)" }.orEmpty()
+            binding.tvInlineOcrStatus.text = "Leitura Visual (OCR): Inativa$reason — ative para ler a 99 quando ela não expõe textos."
+            binding.tvInlineOcrStatus.setTextColor(Color.parseColor("#FBBF24"))
+            binding.btnInlineToggleOcrCapture.text = "Ativar Leitura Visual (OCR 99)"
+            binding.btnInlineToggleOcrCapture.setTextColor(Color.parseColor("#38BDF8"))
         }
     }
 

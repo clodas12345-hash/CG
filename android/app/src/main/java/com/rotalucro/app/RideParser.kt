@@ -452,6 +452,9 @@ object RideParser {
 
     private val FARE_SKIP_LINE_CONTAINS = listOf(
         "tarifa base",
+        "taxa de parada",
+        "tarifa dinâmica",
+        "tarifa dinamica",
         "est. de",
         "para retirada",
         "ganhos de hoje",
@@ -510,7 +513,16 @@ object RideParser {
 
     private val EARNINGS_AMOUNT_ONLY_REGEX = Regex("^\\d{1,3}(?:\\.\\d{3})*,\\d{2}$")
 
-    private val EARNINGS_ID_OR_DESC_KEYWORDS = listOf(
+    // IDs estritamente não-oferta (seguros para suprimir em qualquer posição)
+    private val STRICT_EARNINGS_ID_KEYWORDS = listOf(
+        "today_earn", "daily_earn", "header_earn", "money_pill",
+        "ganhos_hoje", "ganhos_dia", "valor_acumulado", "acumulado",
+        "wallet", "balance", "saldo_atual", "valor_recebido",
+        "abastece", "fuel", "missao", "missão", "quest", "mission"
+    )
+
+    // Palavras amplas que só devem bloquear valores quando estiverem na faixa superior (pílula do dia)
+    private val TOP_BAND_EARNINGS_ID_OR_DESC_KEYWORDS = listOf(
         "today_earn", "daily_earn", "header_earn", "money_pill", "earn",
         "ganho", "acumul", "daily", "today", "recebido", "faturamento", "revenue", "payout",
         "wallet", "balance", "saldo atual", "valor recebido",
@@ -529,6 +541,8 @@ object RideParser {
         "/h",
         "/min",
         "para retirada",
+        "tarifa base",
+        "taxa de parada",
         "incluído para",
         "incluido para",
         "incluída para",
@@ -617,12 +631,13 @@ object RideParser {
 
         val isRealOfferText = TOP_PILL_OFFER_SAFE_KEYWORDS.any { combinedLower.contains(it) }
         val viewId = try { node.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-        if (!isRealOfferText && viewId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { viewId.contains(it) }) {
+        if (!isRealOfferText && viewId.isNotEmpty() && STRICT_EARNINGS_ID_KEYWORDS.any { viewId.contains(it) }) {
             return true
         }
 
         // Bloqueia o campo de valor acumulado do dia no topo da janela da Uber/99/InDrive (ex.: "R$ 252,44 ▾")
         // em celular, tablet em paisagem e tela dividida 1/2/3 partes (nunca bloqueia cards/popups reais de oferta).
+        var inTopPillZone = false
         if (!isRealOfferText &&
             rawText.length <= 24 &&
             windowBounds != null &&
@@ -639,6 +654,10 @@ object RideParser {
                 val maxPillHeight = windowBounds.height() * 0.095f
                 val maxPillWidth = windowBounds.width() * 0.55f
                 if (rect.centerY() <= topZoneBottom && rect.height() <= maxPillHeight && rect.width() <= maxPillWidth) {
+                    inTopPillZone = true
+                    if (viewId.isNotEmpty() && TOP_BAND_EARNINGS_ID_OR_DESC_KEYWORDS.any { viewId.contains(it) }) {
+                        return true
+                    }
                     val parent = try { node.parent } catch (_: Throwable) { null }
                     val grandParent = try { parent?.parent } catch (_: Throwable) { null }
                     val parentCombined = buildString {
@@ -657,7 +676,7 @@ object RideParser {
                         }
                     }
                     val parentLooksLikeEarnings = parentCombined.isNotBlank() &&
-                        EARNINGS_ID_OR_DESC_KEYWORDS.any { parentCombined.contains(it) }
+                        TOP_BAND_EARNINGS_ID_OR_DESC_KEYWORDS.any { parentCombined.contains(it) }
                     if (parentLooksLikeEarnings) {
                         return true
                     }
@@ -683,13 +702,14 @@ object RideParser {
             }
         }
 
-        // Checa também o pai imediato caso o TextView seja apenas o número dentro do pill de ganhos
+        // Checa também o pai imediato com keywords estritas (nunca bloqueia R$ de oferta com viewId genérico tipo "earn" no meio da tela)
         val parent = try { node.parent } catch (_: Throwable) { null }
         if (parent != null && !isRealOfferText) {
             val pId = try { parent.viewIdResourceName?.lowercase().orEmpty() } catch (_: Throwable) { "" }
             val pDesc = try { parent.contentDescription?.toString()?.lowercase().orEmpty() } catch (_: Throwable) { "" }
-            if ((pId.isNotEmpty() && EARNINGS_ID_OR_DESC_KEYWORDS.any { pId.contains(it) }) ||
-                EARNINGS_ID_OR_DESC_KEYWORDS.any { pDesc.contains(it) }
+            val keywords = if (inTopPillZone) TOP_BAND_EARNINGS_ID_OR_DESC_KEYWORDS else STRICT_EARNINGS_ID_KEYWORDS
+            if ((pId.isNotEmpty() && keywords.any { pId.contains(it) }) ||
+                STRICT_EARNINGS_ID_KEYWORDS.any { pDesc.contains(it) }
             ) {
                 return true
             }
@@ -1188,6 +1208,8 @@ object RideParser {
             joinedLower.contains("isso é tudo por enquanto") ||
             joinedLower.contains("isso e tudo por enquanto") ||
             joinedLower.contains("tarifa base") ||
+            joinedLower.contains("taxa de parada") ||
+            joinedLower.contains("parada(s)") ||
             joinedLower.contains("taxa dinâmica") ||
             joinedLower.contains("taxa dinamica") ||
             joinedLower.contains("multiplicador") ||
@@ -1390,9 +1412,13 @@ object RideParser {
             val joined = lines.joinToString(" ").lowercase()
             val hasOfferBtnInAll = lines.any { isOfferButtonText(it) }
             val hasAcceptOrPickCta = lines.any { isAcceptOrPickButtonText(it) }
-            val isInTripBlocked = IN_TRIP_BLOCK_KEYWORDS.any { joined.contains(it) } && !hasAcceptOrPickCta
+            val prelimPairs = extractTimeDistancePairs(lines)
+            // Cards da 99 com contador na borda ("Perfil Premium", "Taxa de parada", "R$/km", 2 trechos) nem sempre exibem texto "Aceitar"
+            val hasStrongOfferProof = hasAcceptOrPickCta ||
+                (prelimPairs.size >= 2 && (joined.contains("/km") || (is99 && is99OfferText(joined))))
+            val isInTripBlocked = IN_TRIP_BLOCK_KEYWORDS.any { joined.contains(it) } && !hasStrongOfferProof
             if (isInTripBlocked) return null
-            val isEarningsScreenBlocked = DAILY_EARNINGS_SCREEN_BLOCK_KEYWORDS.any { joined.contains(it) } && !hasAcceptOrPickCta
+            val isEarningsScreenBlocked = DAILY_EARNINGS_SCREEN_BLOCK_KEYWORDS.any { joined.contains(it) } && !hasStrongOfferProof
             if (isEarningsScreenBlocked) return null
             val hasEarningsPillOnly = lines.any { EARNINGS_PILL_ARROW_REGEX.matches(it) } &&
                 !hasOfferBtnInAll && !hasAcceptOrPickCta && !joined.contains("/km")
@@ -1828,7 +1854,7 @@ object RideParser {
         val beforeWindow = beforeTrim.lowercase().takeLast(24)
         val afterWindow = tail.take(28)
         val beforeStop = listOf(
-            "tarifa base", "est. de", "para retirada", "adicional",
+            "tarifa base", "taxa de parada", "est. de", "para retirada", "adicional",
             "ganhos de hoje", "ganhos do dia", "ganho do dia", "ganhos semanais", "ganhos da semana",
             "ganhos totais", "meus ganhos", "resumo de ganhos", "detalhes dos ganhos",
             "ganhos acumulados", "valor acumulado", "acumulado do dia", "acumulado",
@@ -1843,6 +1869,7 @@ object RideParser {
         val afterStop = listOf(
             "para retirada", "incluído para", "incluido para",
             "incluída para", "incluida para", "de dinâmica", "de dinamica",
+            "tarifa base", "taxa de parada", "inclusa", "incluso",
             "na tarifa base", "ganhos de hoje", "ganhos do dia", "valor acumulado", "acumulado do dia",
             "saldo atual", "valor recebido", "a mais por", "de gorjeta", "de pedágio", "de pedagio"
         )
@@ -2389,8 +2416,11 @@ object RideParser {
                 joinedAll.contains("preço dinâmico") ||
                 joinedAll.contains("preco dinamico")
             )
-        // Permite corridas encadeadas (ex.: nova oferta com botão Aceitar/Escolher sobre tela "Finalizar viagem" ou navegação)
-        val isInTripScreen = IN_TRIP_BLOCK_KEYWORDS.any { joinedAll.contains(it) } && !hasAcceptOrPickCta
+        val hasStrongOfferProof = hasAcceptOrPickCta ||
+            (structuredPairs.size >= 2 && (appDisplayedRatePerKm != null || (is99 && is99OfferText(joinedAll))))
+
+        // Permite corridas encadeadas (ex.: nova oferta com botão Aceitar/Escolher ou cartaz completo com R$/km e 2 trechos sobre tela em rota)
+        val isInTripScreen = IN_TRIP_BLOCK_KEYWORDS.any { joinedAll.contains(it) } && !hasStrongOfferProof
         if (isInTripScreen) {
             if (isMonitoredApp) {
                 ClickCertoDiagLog.logThrottled(
@@ -2403,8 +2433,8 @@ object RideParser {
             return null
         }
 
-        // Bloqueia terminantemente telas de valor acumulado do dia / ganhos / resumo sem botão de nova oferta
-        val isDailyEarningsScreen = DAILY_EARNINGS_SCREEN_BLOCK_KEYWORDS.any { joinedAll.contains(it) } && !hasAcceptOrPickCta
+        // Bloqueia terminantemente telas de valor acumulado do dia / ganhos / resumo sem oferta real
+        val isDailyEarningsScreen = DAILY_EARNINGS_SCREEN_BLOCK_KEYWORDS.any { joinedAll.contains(it) } && !hasStrongOfferProof
         val hasDailyPillOnly = lines.any { EARNINGS_PILL_ARROW_REGEX.matches(it) } &&
             !hasOfferButton && !hasAcceptOrPickCta && appDisplayedRatePerKm == null
         if (isDailyEarningsScreen || hasDailyPillOnly) {

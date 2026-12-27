@@ -989,12 +989,21 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName árvore consultada ($refreshKey): 0 linhas de cartaz",
                 minIntervalMs = 3_500L
             )
-            maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "arvore_vazia")
+            val ocrBounds = if (appName == "99" && (bounds.width() < 260 || bounds.height() < 260)) {
+                last99WindowBounds?.takeIf { it.width() >= 260 && it.height() >= 260 } ?: Rect()
+            } else {
+                bounds
+            }
+            maybeRunOcrFallback(pkg, ocrBounds, settings, triggerReason = "arvore_vazia")
             val nowMono = SystemClock.elapsedRealtime()
             val lastDiag = lastDiagByAppMs[appName] ?: 0L
             if ((nowMono - lastDiag) >= 2_500L) {
                 lastDiagByAppMs[appName] = nowMono
-                perAppDiagStatus[appName] = "$appName: monitorando"
+                perAppDiagStatus[appName] = if (appName == "99" && !ScreenCaptureOcrService.isCaptureActive) {
+                    "99: sem textos na árvore (ative Captura OCR no app)"
+                } else {
+                    "$appName: monitorando"
+                }
                 updateCombinedDiagStatus()
             }
             return false
@@ -1157,10 +1166,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         } else {
             dm.widthPixels to dm.heightPixels
         }
-        val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
+        val rawBoundsValid = bounds.width() >= 260 && bounds.height() >= 260
+        val effectiveBounds = if (rawBoundsValid) {
             bounds
         } else {
-            Rect(0, 0, fullW, fullH)
+            last99WindowBounds?.takeIf { appName == "99" && it.width() >= 260 && it.height() >= 260 }
+                ?: Rect(0, 0, fullW, fullH)
         }
         val region = TabletSplitOcrExtractor.resolveRegionForBounds(effectiveBounds, fullW, fullH)
         val minCooldownMs = if (isOcrOverlayOpen) 2_600L else 1_800L
@@ -2266,6 +2277,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 return treePkg
             }
         }
+        // Nunca reclassifica SystemUI (barra de status/navegação) ou o próprio Click Certo como app de corrida
+        if (rawPkg == "com.android.systemui" ||
+            (!rawPkg.isNullOrEmpty() && rawPkg.contains("rotalucro", ignoreCase = true))
+        ) {
+            return rawPkg
+        }
         val title = try { window?.title?.toString()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
         if (title.contains("99") || title.contains("didi")) {
             return DriverSettings.PACKAGE_99
@@ -2276,7 +2293,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (title.contains("indrive")) {
             return DriverSettings.PACKAGE_INDRIVE
         }
-        if (!rawPkg.isNullOrEmpty() && rawPkg != "android" && rawPkg != "com.android.systemui") {
+        if (!rawPkg.isNullOrEmpty() && rawPkg != "android") {
             return rawPkg
         }
         val winType = try { window?.type ?: -1 } catch (_: Exception) { -1 }

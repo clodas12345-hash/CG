@@ -506,7 +506,8 @@ class TabletSplitOcrExtractor {
         private val TOP_PILL_OFFER_SAFE_MARKERS = listOf(
             "aceitar", "recusar", "escolher", "min", "km", "/km", "exclusivo",
             "uberx", "uber x", "negocia", "solicitações", "solicitacoes",
-            "99pop", "99moto", "99plus", "99turbo", "99poupa", "dinheiro", "cartão", "cartao", "pix", "tarifa"
+            "99pop", "99moto", "99plus", "99turbo", "99poupa", "dinheiro", "cartão", "cartao", "pix",
+            "tarifa", "perfil premium", "taxa de parada"
         )
 
         private val IN_TRIP_BLOCK_MARKERS = listOf(
@@ -616,6 +617,9 @@ class TabletSplitOcrExtractor {
             "última viagem",
             "ultima viagem",
             "tarifa base",
+            "taxa de parada",
+            "tarifa dinâmica",
+            "tarifa dinamica",
             "est. de",
             "para retirada",
             "promoção",
@@ -647,6 +651,10 @@ class TabletSplitOcrExtractor {
             "99turbo",
             "99poupa",
             "99entrega",
+            "perfil premium",
+            "taxa de parada",
+            "parada(s)",
+            "tarifa base",
             "dinheiro",
             "cartão",
             "cartao",
@@ -970,7 +978,7 @@ class TabletSplitOcrExtractor {
                 .filter { it.isNotEmpty() && !EARNINGS_PILL_ARROW_REGEX.matches(it) }
             if (cleanedLines.size < 3) return null
 
-            // Bloqueia telas em viagem/navegação ou de valor acumulado do dia/ganhos sem botão de nova oferta
+            // Bloqueia telas em viagem/navegação ou de valor acumulado do dia/ganhos sem oferta real
             val joinedLower = cleanedLines.joinToString(" ").lowercase(Locale.ROOT)
             val hasNewOfferCta = joinedLower.contains("aceitar") ||
                 joinedLower.contains("escolher") ||
@@ -978,7 +986,11 @@ class TabletSplitOcrExtractor {
                 joinedLower.contains("toque para aceitar") ||
                 joinedLower.contains("corresponder") ||
                 joinedLower.contains("tenho interesse")
-            if (!hasNewOfferCta && (
+            val hasStrongOfferMetrics = RATE_PER_KM_REGEX.containsMatchIn(joinedLower) &&
+                DISTANCE_REGEX.findAll(joinedLower).count() >= 2 &&
+                DURATION_REGEX.findAll(joinedLower).count() >= 2
+            val hasOfferEvidence = hasNewOfferCta || hasStrongOfferMetrics
+            if (!hasOfferEvidence && (
                     IN_TRIP_BLOCK_MARKERS.any { joinedLower.contains(it) } ||
                         DAILY_EARNINGS_BLOCK_MARKERS.any { joinedLower.contains(it) }
                     )
