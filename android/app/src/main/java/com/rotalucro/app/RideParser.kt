@@ -241,6 +241,7 @@ object RideParser {
         "com parada",
         "cpf e cartão",
         "cpf e cartao",
+        "cpf verif",
         "dinâmica incl",
         "dinamica incl",
         "isso é tudo por enquanto",
@@ -1449,6 +1450,38 @@ object RideParser {
         return lines
     }
 
+    private fun isolate99NegociaCardLines(lines: List<String>): List<String> {
+        if (lines.size < 6) return lines
+        val joined = lines.joinToString(" ").lowercase()
+        val isNegocia = joined.contains("negocia") || joined.contains("aceitar por r$")
+        if (!isNegocia) return lines
+
+        val origPairs = extractTimeDistancePairs(lines)
+        val origFares = extractMainFareOccurrences(lines)
+        if (origFares.isEmpty() || origPairs.isEmpty()) return lines
+
+        val negociaIdx = lines.indexOfFirst { it.lowercase().contains("negocia") }
+        val firstPairLine = origPairs.first().lineIndex
+        val fareBeforePair = origFares.firstOrNull { it.lineIndex <= firstPairLine }?.lineIndex
+        val startIdx = when {
+            negociaIdx in 0..firstPairLine -> negociaIdx
+            fareBeforePair != null -> fareBeforePair
+            else -> 0
+        }.coerceIn(0, lines.lastIndex)
+
+        val secondPairLine = origPairs.getOrNull(1)?.lineIndex ?: firstPairLine
+        val aceitarPorIdx = (secondPairLine + 1 until lines.size).firstOrNull { idx ->
+            lines[idx].lowercase().contains("aceitar por")
+        }
+        val endInclusive = (aceitarPorIdx ?: lines.lastIndex).coerceIn(startIdx, lines.lastIndex)
+        if (startIdx == 0 && endInclusive == lines.lastIndex) return lines
+
+        val candidate = lines.subList(startIdx, endInclusive + 1)
+        val keepsFare = extractMainFareOccurrences(candidate).isNotEmpty()
+        val keepsPairs = extractTimeDistancePairs(candidate).size >= minOf(2, origPairs.size)
+        return if (keepsFare && keepsPairs && candidate.size >= 4) candidate else lines
+    }
+
     /**
      * Isola APENAS o cartaz da oferta de corrida (container que possui o botão
      * Aceitar/Corresponder/Selecionar/Recusar/Ofertar/Tenho interesse + valor R$ + pares de tempo/km).
@@ -2269,7 +2302,7 @@ object RideParser {
 
     private fun extractRating(lines: List<String>): String {
         val starRegex = Regex("(?:★|⭐)\\s*([34][.,]\\d{1,2}|5[.,]0{1,2})")
-        val reviewRegex = Regex("\\b([34][.,]\\d{1,2}|5[.,]0{1,2})\\s*(?:\\([\\d.,]+\\)|·\\s*\\+?\\d+\\s*corridas)", RegexOption.IGNORE_CASE)
+        val reviewRegex = Regex("\\b([34][.,]\\d{1,2}|5[.,]0{1,2})\\s*(?:\\([\\d.,]+\\)|(?:[·•|\\-]\\s*)?\\+?\\d+\\s*corridas)", RegexOption.IGNORE_CASE)
 
         for (line in lines) {
             starRegex.find(line)?.let { return it.groupValues[1].replace(",", ".") }
@@ -2437,8 +2470,8 @@ object RideParser {
         val is99 = DriverSettings.is99Package(packageName)
         val isInDrive = DriverSettings.isInDrivePackage(packageName)
 
-        // Na tela "< Solicitações" da 99, garante ler SEMPRE apenas a 1ª corrida do topo da tela
-        val lines = if (is99) sliceTop99ListCard(rawLines) else rawLines
+        // Na tela "< Solicitações" da 99, garante ler SEMPRE apenas a 1ª corrida do topo da tela; no 99 Negocia isola só o cartão
+        val lines = if (is99) isolate99NegociaCardLines(sliceTop99ListCard(rawLines)) else rawLines
         val joinedAll = lines.joinToString(" ").lowercase()
         val structuredPairs = extractTimeDistancePairs(lines)
 

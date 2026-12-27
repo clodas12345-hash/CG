@@ -714,7 +714,8 @@ class TabletSplitOcrExtractor {
             "aceitar", "recusar", "escolher", "deslize", "arraste", "fechar", "cancelar",
             "dinheiro", "cartão", "cartao", "pix", "pgto", "negocia", "corrida", "viagem",
             "ganhos", "saldo", "solicitações", "solicitacoes", "tarifa", "verificado",
-            "ofereça", "ofereca", "não afeta", "nao afeta", "online", "offline", "radar"
+            "cpf verif", "verif.", "ofereça", "ofereca", "não afeta", "nao afeta",
+            "online", "offline", "radar"
         )
 
         fun resolveRegionForBounds(bounds: Rect, screenWidth: Int): SplitRegion {
@@ -1045,14 +1046,56 @@ class TabletSplitOcrExtractor {
                 return null
             }
 
+            val scopedLines = if (DriverSettings.is99Package(packageName)) {
+                isolate99NegociaCardLines(cleanedLines)
+            } else {
+                cleanedLines
+            }
+            val scopedJoined = scopedLines.joinToString(" ").lowercase(Locale.ROOT)
+
             // 1) Reutiliza integralmente o RideParser existente
-            RideParser.parseRideOffer(packageName, cleanedLines)?.let { parsed ->
+            RideParser.parseRideOffer(packageName, scopedLines)?.let { parsed ->
                 return parsed.copy(id = "ocr_${region.name.lowercase(Locale.ROOT)}_${packageName}_${System.currentTimeMillis() / 4000}")
             }
 
             // 2) Fallback OCR resiliente (exclusivo para 99 quando o ML Kit quebrar formatação de pares)
             if (!DriverSettings.is99Package(packageName)) return null
-            return parse99OcrFallback(packageName, cleanedLines, joinedLower, region)
+            return parse99OcrFallback(packageName, scopedLines, scopedJoined, region)
+        }
+
+        private fun isolate99NegociaCardLines(lines: List<String>): List<String> {
+            if (lines.size < 6) return lines
+            val joined = lines.joinToString(" ").lowercase(Locale.ROOT)
+            if (!joined.contains("negocia") && !joined.contains("aceitar por r$")) return lines
+
+            val firstMetricIdx = lines.indexOfFirst { l ->
+                DISTANCE_REGEX.containsMatchIn(l) && DURATION_REGEX.containsMatchIn(l)
+            }
+            if (firstMetricIdx < 0) return lines
+
+            val negociaIdx = lines.indexOfFirst { it.lowercase(Locale.ROOT).contains("negocia") }
+            val fareIdx = (0..firstMetricIdx).firstOrNull { idx ->
+                val lower = lines[idx].lowercase(Locale.ROOT)
+                !lower.contains("/km") && FARE_BRL_REGEX.containsMatchIn(lines[idx])
+            }
+            val startIdx = when {
+                negociaIdx in 0..firstMetricIdx -> negociaIdx
+                fareIdx != null -> fareIdx
+                else -> 0
+            }.coerceIn(0, lines.lastIndex)
+
+            val aceitarPorIdx = (firstMetricIdx + 1 until lines.size).firstOrNull { idx ->
+                lines[idx].lowercase(Locale.ROOT).contains("aceitar por")
+            }
+            val endInclusive = (aceitarPorIdx ?: lines.lastIndex).coerceIn(startIdx, lines.lastIndex)
+            if (startIdx == 0 && endInclusive == lines.lastIndex) return lines
+
+            val candidate = lines.subList(startIdx, endInclusive + 1)
+            val candidateJoined = candidate.joinToString(" ").lowercase(Locale.ROOT)
+            val keepsMetrics = DISTANCE_REGEX.containsMatchIn(candidateJoined) &&
+                DURATION_REGEX.containsMatchIn(candidateJoined) &&
+                FARE_BRL_REGEX.containsMatchIn(candidate.joinToString(" "))
+            return if (keepsMetrics && candidate.size >= 4) candidate else lines
         }
 
         private fun parse99OcrFallback(
@@ -1191,7 +1234,7 @@ class TabletSplitOcrExtractor {
 
             if ((pickupKm + tripKm) <= 0.05 || (pickupMin + tripMin) <= 0) return null
 
-            val addresses = extractAddresses(lines)
+            val addresses = extractAddresses(lines, distanceHits, durationHits)
             val origin = addresses.getOrNull(0) ?: "Embarque detectado na tela"
             val dest = addresses.firstOrNull { !it.equals(origin, ignoreCase = true) } ?: "Destino detectado na tela"
             val rating = extractRating(lines)
@@ -1249,18 +1292,77 @@ class TabletSplitOcrExtractor {
             return null
         }
 
-        private fun extractAddresses(lines: List<String>): List<String> {
+        private fun extractAddresses(
+            lines: List<String>,
+            distanceHits: List<DistanceHit> = emptyList(),
+            durationHits: List<DurationHit> = emptyList()
+        ): List<String> {
             val out = mutableListOf<String>()
             val seen = mutableSetOf<String>()
-            for (line in lines) {
-                val cleaned = line.trim().trim('•', '·', '-', '–', '—', '|', ' ', ',')
-                if (cleaned.length < 6 || cleaned.length > 140) continue
+
+            fun isValidAddrLine(cleaned: String): Boolean {
+                if (cleaned.length < 4 || cleaned.length > 140) return false
                 val lower = cleaned.lowercase(Locale.ROOT)
-                if (lower.contains("r$") || ADDRESS_NOISE_MARKERS.any { lower.contains(it) }) continue
+                if (lower.contains("r$") || lower.contains("/km") || ADDRESS_NOISE_MARKERS.any { lower.contains(it) }) return false
+                if (DISTANCE_REGEX.containsMatchIn(lower) && DURATION_REGEX.containsMatchIn(lower)) return false
+                return true
+            }
+
+            fun collectAfterIndex(anchorIdx: Int, limitIdx: Int): String? {
+                var first: String? = null
+                var firstIdx = anchorIdx
+                for (i in (anchorIdx + 1) until minOf(limitIdx, lines.size, anchorIdx + 5)) {
+                    val cleaned = lines[i].trim().trim('•', '·', '-', '–', '—', '|', ' ', ',')
+                    if (!isValidAddrLine(cleaned)) continue
+                    val isStreet = STREET_ADDRESS_REGEX.containsMatchIn(cleaned)
+                    val hasStructuredComma = cleaned.contains(",") && (cleaned.any { it.isDigit() } || cleaned.length >= 12)
+                    if (isStreet || hasStructuredComma || cleaned.length >= 8) {
+                        first = cleaned
+                        firstIdx = i
+                        break
+                    }
+                }
+                var merged = first ?: return null
+                // Junta 1 linha de continuação quebrada (ex: "Pico do Açai(Pico do Açai), Avenida" + "Tarumã, 859 - Vila Pierina")
+                val nextIdx = firstIdx + 1
+                if (nextIdx < minOf(limitIdx, lines.size)) {
+                    val nextCleaned = lines[nextIdx].trim().trim('•', '·', '-', '–', '—', '|', ' ')
+                    val nextLower = nextCleaned.lowercase(Locale.ROOT)
+                    if (nextCleaned.length in 4..70 &&
+                        isValidAddrLine(nextCleaned) &&
+                        !STREET_ADDRESS_REGEX.containsMatchIn(nextCleaned) &&
+                        !merged.lowercase(Locale.ROOT).contains(nextLower) &&
+                        (merged.length + nextCleaned.length) <= 150
+                    ) {
+                        merged = "$merged $nextCleaned".replace(MULTI_SPACE_REGEX, " ").trim()
+                    }
+                }
+                return merged
+            }
+
+            val anchorIndices = (distanceHits.map { it.lineIndex } + durationHits.map { it.lineIndex })
+                .distinct()
+                .sorted()
+            if (anchorIndices.isNotEmpty()) {
+                for (aPos in anchorIndices.indices) {
+                    val startAnchor = anchorIndices[aPos]
+                    val nextAnchor = anchorIndices.getOrNull(aPos + 1) ?: lines.size
+                    val addr = collectAfterIndex(startAnchor, nextAnchor) ?: continue
+                    val key = addr.lowercase(Locale.ROOT).replace(MULTI_SPACE_REGEX, " ")
+                    if (seen.add(key)) {
+                        out.add(addr)
+                        if (out.size >= 2) return out
+                    }
+                }
+            }
+
+            for (i in lines.indices) {
+                val cleaned = lines[i].trim().trim('•', '·', '-', '–', '—', '|', ' ', ',')
+                if (cleaned.length < 6 || !isValidAddrLine(cleaned)) continue
                 val isStreet = STREET_ADDRESS_REGEX.containsMatchIn(cleaned)
                 val hasStructuredComma = cleaned.contains(",") && cleaned.any { it.isDigit() }
                 if (!isStreet && !hasStructuredComma) continue
-                val key = lower.replace(MULTI_SPACE_REGEX, " ")
+                val key = cleaned.lowercase(Locale.ROOT).replace(MULTI_SPACE_REGEX, " ")
                 if (seen.add(key)) {
                     out.add(cleaned)
                     if (out.size >= 2) break
