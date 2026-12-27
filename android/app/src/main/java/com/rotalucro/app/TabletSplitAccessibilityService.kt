@@ -34,6 +34,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 class TabletSplitAccessibilityService : AccessibilityService() {
@@ -60,6 +61,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         @Volatile
         var isNativeScreenshotBlocked: Boolean = false
             private set
+
+        @Volatile
+        private var nativeScreenshotBlockedAtMs: Long = 0L
 
         @Volatile
         var lastNativeScreenshotError: String? = null
@@ -204,6 +208,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var floatingClicker: FloatingClickerController? = null
     private val ocrExtractor = TabletSplitOcrExtractor()
     private val ocrInProgress = AtomicBoolean(false)
+    private val ocrStartedAtMs = AtomicLong(0L)
     private val lastOcrAttemptByRegionMs = ConcurrentHashMap<String, Long>()
     private val ocrActiveOfferApps = ConcurrentHashMap<String, Long>()
     private val estimatedA11yOfferApps = ConcurrentHashMap<String, String>()
@@ -1200,6 +1205,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             )
             return
         }
+        if (isNativeScreenshotBlocked && nativeScreenshotBlockedAtMs > 0L &&
+            (SystemClock.elapsedRealtime() - nativeScreenshotBlockedAtMs) >= 30_000L
+        ) {
+            isNativeScreenshotBlocked = false
+            nativeScreenshotBlockedAtMs = 0L
+        }
         val canUseMediaProjection = ScreenCaptureOcrService.isCaptureActive
         val canUseNativeA11yShot = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             isServiceRunning &&
@@ -1268,6 +1279,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             showFallbackEstimated()
             return
         }
+        if (ocrInProgress.get()) {
+            val startedAt = ocrStartedAtMs.get()
+            if (startedAt > 0L && (nowMono - startedAt) >= 8_000L) {
+                ocrInProgress.set(false)
+                ocrStartedAtMs.set(0L)
+                ClickCertoDiagLog.logThrottled(
+                    key = "ocr_watchdog_reset",
+                    tag = "OCR",
+                    message = "Watchdog: captura OCR anterior excedeu 8s e foi destravada automaticamente",
+                    minIntervalMs = 8_000L
+                )
+            }
+        }
         if (!ocrInProgress.compareAndSet(false, true)) {
             ClickCertoDiagLog.logThrottled(
                 key = "ocr_skip_busy_${appName}_${region.name}",
@@ -1278,6 +1302,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             showFallbackEstimated()
             return
         }
+        ocrStartedAtMs.set(nowMono)
         lastOcrAttemptByRegionMs[region.name] = nowMono
         val overlayRectsAtStart = if (::overlayManager.isInitialized) {
             overlayManager.getActiveOverlayScreenRects()
@@ -1544,6 +1569,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     override fun onFailure(errorCode: Int) {
                         if (errorCode == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS) {
                             isNativeScreenshotBlocked = true
+                            nativeScreenshotBlockedAtMs = SystemClock.elapsedRealtime()
                             lastNativeScreenshotError = "Sem permissão canTakeScreenshot (desative e reative Acessibilidade)"
                             ClickCertoDiagLog.logThrottled(
                                 key = "ocr_native_noaccess",
@@ -2536,7 +2562,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                         pendingScanPriorityPkg = null
                         val pForce = pendingScanForce
                         pendingScanForce = false
-                        executeWindowScan(priorityPkg = pPkg, force = pForce)
+                        try {
+                            executeWindowScan(priorityPkg = pPkg, force = pForce)
+                        } catch (t: Throwable) {
+                            ClickCertoDiagLog.logThrottled(
+                                key = "scan_exec_err",
+                                tag = "ERRO",
+                                message = "Erro na varredura: ${t.javaClass.simpleName}: ${t.message?.take(60).orEmpty()}",
+                                minIntervalMs = 3_000L
+                            )
+                        }
                     } while (isServiceRunning && rescanRequested.get())
                 } finally {
                     scanInProgress.set(false)
@@ -2923,8 +2958,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         // REGRA OBRIGATÓRIA DE PRIVACIDADE BANCÁRIA:
         // Verifica packageName ANTES de ler event.text, event.contentDescription ou event.source.
+        // Notificações silenciosas em segundo plano apenas retornam sem desligar a leitura ativa de corridas.
         if (!rawEventPkg.isNullOrEmpty() && DriverSettings.isBankingOrSensitivePackage(rawEventPkg)) {
-            handleSensitiveAppEntered("evento")
+            if (eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+                handleSensitiveAppEntered("evento")
+            }
             return
         }
 
