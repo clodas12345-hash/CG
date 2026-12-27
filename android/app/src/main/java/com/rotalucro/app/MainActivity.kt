@@ -397,9 +397,24 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.cbReadUber.setOnCheckedChangeListener(autoSaveReadPrefs)
-        binding.cbRead99.setOnCheckedChangeListener(autoSaveReadPrefs)
-        binding.cbReadInDrive.setOnCheckedChangeListener(autoSaveReadPrefs)
+        binding.cbRead99.setOnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+                updateOcrToggleButtonLabel()
+                updatePermissionStatus()
+            }
+        }
+        binding.cbReadInDrive.setOnCheckedChangeListener { _, _ ->
+            if (!suppressAutoAcceptDialog) {
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+                updateOcrToggleButtonLabel()
+                updatePermissionStatus()
+            }
+        }
         binding.btnInlineToggleOcrCapture.setOnClickListener {
+            handleToggleOcrCaptureClick()
+        }
+        binding.btnTopOcrBannerActivate.setOnClickListener {
             handleToggleOcrCaptureClick()
         }
         attachOcrStateListener()
@@ -1140,12 +1155,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runManualOcrCaptureTest() {
-        if (!ScreenCaptureOcrService.isCaptureActive) {
-            val detail = ScreenCaptureOcrService.lastCaptureError?.let { "\n\nÚltimo erro: $it" }
+        val useMediaProjection = ScreenCaptureOcrService.isCaptureActive
+        val canUseAutoA11y = !useMediaProjection && TabletSplitAccessibilityService.isAutoOcrReady()
+        if (!useMediaProjection && !canUseAutoA11y) {
+            val detail = (TabletSplitAccessibilityService.lastNativeScreenshotError ?: ScreenCaptureOcrService.lastCaptureError)
+                ?.let { "\n\nÚltimo erro: $it" }
                 ?: "\n\nStatus atual: ${ScreenCaptureOcrService.lastStartState}"
             AlertDialog.Builder(this)
                 .setTitle("Captura OCR Inativa")
-                .setMessage("O Android exige sua autorização explícita para iniciar a captura de tela (MediaProjection) nesta sessão.$detail\n\nDeseja solicitar a autorização agora?")
+                .setMessage("Ative a Acessibilidade do Click Certo (Android 11+) ou autorize a captura de tela (MediaProjection) abaixo.$detail\n\nDeseja autorizar a captura de tela agora?")
                 .setPositiveButton("Autorizar Agora") { _, _ ->
                     promptStartMediaProjectionConsent()
                 }
@@ -1154,11 +1172,13 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val accepted = ScreenCaptureOcrService.requestCaptureFrame(bypassCooldown = true) { frame ->
+        val frameHandler: (ScreenCaptureOcrService.CapturedFrame?) -> Unit = frameCallback@{ frame ->
             if (frame == null) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        val err = ScreenCaptureOcrService.lastCaptureError ?: "frame=null (nenhum frame novo disponível ou tela apagada)"
+                        val err = TabletSplitAccessibilityService.lastNativeScreenshotError
+                            ?: ScreenCaptureOcrService.lastCaptureError
+                            ?: "frame=null (nenhum frame novo disponível ou tela apagada)"
                         ClickCertoDiagLog.log("OCR_RAW", "TESTE manual falhou: $err")
                         AlertDialog.Builder(this)
                             .setTitle("Teste OCR · Falha na Captura")
@@ -1167,7 +1187,7 @@ class MainActivity : AppCompatActivity() {
                             .show()
                     }
                 }
-                return@requestCaptureFrame
+                return@frameCallback
             }
 
             val lastBounds = TabletSplitAccessibilityService.getLast99WindowBounds()
@@ -1211,8 +1231,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        val accepted = if (useMediaProjection) {
+            ScreenCaptureOcrService.requestCaptureFrame(bypassCooldown = true, onResult = frameHandler)
+        } else {
+            TabletSplitAccessibilityService.captureFrameViaAccessibility(frameHandler)
+        }
         if (!accepted) {
-            val err = ScreenCaptureOcrService.lastCaptureError ?: ScreenCaptureOcrService.lastStartState
+            val err = TabletSplitAccessibilityService.lastNativeScreenshotError
+                ?: ScreenCaptureOcrService.lastCaptureError
+                ?: ScreenCaptureOcrService.lastStartState
             Toast.makeText(this, "Captura recusada: $err", Toast.LENGTH_LONG).show()
         } else {
             Toast.makeText(this, "Capturando frame real e executando OCR...", Toast.LENGTH_SHORT).show()
@@ -1251,10 +1278,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateOcrToggleButtonLabel() {
-        val active = ScreenCaptureOcrService.isCaptureActive
+        val mediaProjectionActive = ScreenCaptureOcrService.isCaptureActive
+        val autoNativeOcrActive = isAccessibilityEnabled() && TabletSplitAccessibilityService.isAutoOcrReady()
         ocrToggleButtonRef?.let { btn ->
-            if (active) {
+            if (mediaProjectionActive) {
                 btn.text = "Desativar OCR 99 (Ativo)"
+                btn.setTextColor(Color.parseColor("#34D399"))
+            } else if (autoNativeOcrActive) {
+                btn.text = "OCR Automático Ativo (Backup Manual)"
                 btn.setTextColor(Color.parseColor("#34D399"))
             } else {
                 btn.text = "Ativar OCR 99 (Captura de Tela)"
@@ -1262,14 +1293,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (active) {
+        if (mediaProjectionActive) {
+            binding.layoutTopOcrBanner.visibility = View.GONE
             binding.tvInlineOcrStatus.text = "Leitura Visual (OCR): ATIVA (${ScreenCaptureOcrService.lastFrameSize}) — lendo cartões da 99 e InDrive."
             binding.tvInlineOcrStatus.setTextColor(Color.parseColor("#34D399"))
             binding.btnInlineToggleOcrCapture.text = "Desativar Leitura Visual (OCR Ativo)"
             binding.btnInlineToggleOcrCapture.setTextColor(Color.parseColor("#34D399"))
+        } else if (autoNativeOcrActive) {
+            binding.layoutTopOcrBanner.visibility = View.GONE
+            binding.tvInlineOcrStatus.text = "Leitura Visual (OCR): AUTOMÁTICA (via Acessibilidade) — lendo 99 e InDrive automaticamente."
+            binding.tvInlineOcrStatus.setTextColor(Color.parseColor("#34D399"))
+            binding.btnInlineToggleOcrCapture.text = "OCR Automático Ligado (Ativar Extra se precisar)"
+            binding.btnInlineToggleOcrCapture.setTextColor(Color.parseColor("#34D399"))
         } else {
-            val reason = ScreenCaptureOcrService.lastCaptureError?.let { " ($it)" }.orEmpty()
-            binding.tvInlineOcrStatus.text = "Leitura Visual (OCR): Inativa$reason — ative para ler a 99 quando ela não expõe textos."
+            val reason = (TabletSplitAccessibilityService.lastNativeScreenshotError ?: ScreenCaptureOcrService.lastCaptureError)
+                ?.let { " ($it)" }
+                .orEmpty()
+            val needsVisualOcr = binding.cbRead99.isChecked || binding.cbReadInDrive.isChecked
+            binding.layoutTopOcrBanner.visibility = if (needsVisualOcr) View.VISIBLE else View.GONE
+            binding.tvTopOcrBannerText.text = if (TabletSplitAccessibilityService.isNativeScreenshotBlocked) {
+                "Desative e reative a Acessibilidade (ou toque em Ativar OCR) para ler a 99"
+            } else if (reason.isNotEmpty()) {
+                "OCR 99 inativo$reason — toque para ativar"
+            } else {
+                "99 oculta textos na tela — ative a Acessibilidade ou o OCR"
+            }
+            binding.tvInlineOcrStatus.text = "Leitura Visual (OCR): Inativa$reason — ative a Acessibilidade (automático) ou toque abaixo."
             binding.tvInlineOcrStatus.setTextColor(Color.parseColor("#FBBF24"))
             binding.btnInlineToggleOcrCapture.text = "Ativar Leitura Visual (OCR 99)"
             binding.btnInlineToggleOcrCapture.setTextColor(Color.parseColor("#38BDF8"))
@@ -3090,13 +3139,17 @@ class MainActivity : AppCompatActivity() {
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
             appendLine("Localização (GPS): ${tag(locOk)}")
             appendLine("Leitor conectado agora: ${if (svcRunning) "Sim" else "Não"}")
-            val ocrState = if (ScreenCaptureOcrService.isCaptureActive) {
-                "Ativo (${ScreenCaptureOcrService.lastFrameSize})"
-            } else {
-                ScreenCaptureOcrService.lastCaptureError?.let { "Inativo ($it)" }
-                    ?: ScreenCaptureOcrService.lastStartState
+            val ocrState = when {
+                ScreenCaptureOcrService.isCaptureActive ->
+                    "Ativo (${ScreenCaptureOcrService.lastFrameSize})"
+                TabletSplitAccessibilityService.isAutoOcrReady() ->
+                    "Automático ativo (via Acessibilidade)"
+                else ->
+                    (TabletSplitAccessibilityService.lastNativeScreenshotError ?: ScreenCaptureOcrService.lastCaptureError)
+                        ?.let { "Inativo ($it)" }
+                        ?: ScreenCaptureOcrService.lastStartState
             }
-            appendLine("OCR 99 (MediaProjection): $ocrState")
+            appendLine("OCR 99 (Leitura Visual): $ocrState")
             appendLine("Último app lido: ${TabletSplitAccessibilityService.lastSeenAppPackage}")
             append("Status: ${TabletSplitAccessibilityService.lastScanStatus}")
         }

@@ -8,6 +8,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -20,6 +21,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -32,6 +34,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 class TabletSplitAccessibilityService : AccessibilityService() {
 
@@ -53,6 +56,26 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         @Volatile
         private var settingsCacheDirty: Boolean = true
+
+        @Volatile
+        var isNativeScreenshotBlocked: Boolean = false
+            private set
+
+        @Volatile
+        var lastNativeScreenshotError: String? = null
+            private set
+
+        fun isAutoOcrReady(): Boolean {
+            if (ScreenCaptureOcrService.isCaptureActive) return true
+            return isServiceRunning &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !isNativeScreenshotBlocked
+        }
+
+        fun captureFrameViaAccessibility(onResult: (ScreenCaptureOcrService.CapturedFrame?) -> Unit): Boolean {
+            val svc = currentService ?: return false
+            return svc.captureNativeAccessibilityScreenshot(onResult)
+        }
 
         fun getLast99WindowBounds(): Rect? {
             val svc = currentService ?: return null
@@ -821,6 +844,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        isNativeScreenshotBlocked = false
+        lastNativeScreenshotError = null
         overlayManager = FloatingOverlayManager(this)
         voiceSpeaker = RideVoiceSpeaker(this)
         floatingClicker = FloatingClickerController(
@@ -1005,7 +1030,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val lastDiag = lastDiagByAppMs[appName] ?: 0L
             if ((nowMono - lastDiag) >= 2_500L) {
                 lastDiagByAppMs[appName] = nowMono
-                perAppDiagStatus[appName] = if (appName == "99" && !ScreenCaptureOcrService.isCaptureActive) {
+                perAppDiagStatus[appName] = if (appName == "99" && !isAutoOcrReady()) {
                     "99: sem textos na árvore (ative Captura OCR no app)"
                 } else {
                     "$appName: monitorando"
@@ -1131,12 +1156,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             )
             return
         }
-        if (!ScreenCaptureOcrService.isCaptureActive) {
-            val errDetail = ScreenCaptureOcrService.lastCaptureError?.let { " | erro=$it" }.orEmpty()
+        val canUseMediaProjection = ScreenCaptureOcrService.isCaptureActive
+        val canUseNativeA11yShot = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            isServiceRunning &&
+            !isNativeScreenshotBlocked
+        if (!canUseMediaProjection && !canUseNativeA11yShot) {
+            val errDetail = (lastNativeScreenshotError ?: ScreenCaptureOcrService.lastCaptureError)
+                ?.let { " | erro=$it" }
+                .orEmpty()
             ClickCertoDiagLog.logThrottled(
                 key = "ocr_skip_inactive_$appName",
                 tag = "OCR",
-                message = "$appName OCR pulado ($triggerReason): captura MediaProjection inativa$errDetail",
+                message = "$appName OCR pulado ($triggerReason): captura inativa$errDetail",
                 minIntervalMs = 6_000L
             )
             showFallbackEstimated()
@@ -1205,17 +1236,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         lastOcrAttemptByRegionMs[region.name] = nowMono
 
-        val accepted = ScreenCaptureOcrService.requestCaptureFrame { frame ->
+        val handleCapturedFrame: (ScreenCaptureOcrService.CapturedFrame?) -> Unit = handleCaptured@{ frame ->
             if (frame == null) {
                 ClickCertoDiagLog.logThrottled(
                     key = "ocr_frame_null_${appName}_${region.name}",
                     tag = "OCR",
-                    message = "$appName OCR (${region.label}): frame=null (nenhuma imagem nova recebida do MediaProjection)",
+                    message = "$appName OCR (${region.label}): frame=null (nenhuma imagem nova recebida da tela)",
                     minIntervalMs = 4_000L
                 )
                 ocrInProgress.set(false)
                 showFallbackEstimated()
-                return@requestCaptureFrame
+                return@handleCaptured
             }
             if (!isServiceRunning || isSensitiveAppActive || !isMonitoredPackage(pkg)) {
                 ClickCertoDiagLog.logThrottled(
@@ -1229,7 +1260,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 } catch (_: Throwable) {
                 }
                 ocrInProgress.set(false)
-                return@requestCaptureFrame
+                return@handleCaptured
             }
             val safeReleaseFrame = {
                 try {
@@ -1333,15 +1364,147 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 }
             )
         }
+        val accepted = if (canUseMediaProjection) {
+            ScreenCaptureOcrService.requestCaptureFrame(onResult = handleCapturedFrame) ||
+                (canUseNativeA11yShot && captureNativeAccessibilityScreenshot(handleCapturedFrame))
+        } else {
+            captureNativeAccessibilityScreenshot(handleCapturedFrame)
+        }
         if (!accepted) {
             ClickCertoDiagLog.logThrottled(
                 key = "ocr_not_accepted_${appName}_${region.name}",
                 tag = "OCR",
-                message = "$appName OCR (${region.label}, $triggerReason): solicitação recusada pelo ScreenCaptureOcrService",
+                message = "$appName OCR (${region.label}, $triggerReason): solicitação de captura recusada",
                 minIntervalMs = 5_000L
             )
             ocrInProgress.set(false)
             showFallbackEstimated()
+        }
+    }
+
+    private fun captureNativeAccessibilityScreenshot(
+        onResult: (ScreenCaptureOcrService.CapturedFrame?) -> Unit
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isServiceRunning || isSensitiveAppActive) {
+            return false
+        }
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm?.isInteractive == false) {
+            return false
+        }
+        return try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                ioExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        isNativeScreenshotBlocked = false
+                        lastNativeScreenshotError = null
+                        val hwBuffer = screenshot.hardwareBuffer
+                        val colorSpace = screenshot.colorSpace
+                        var hwBitmap: Bitmap? = null
+                        var softBitmap: Bitmap? = null
+                        try {
+                            hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
+                            if (hwBitmap == null) {
+                                onResult(null)
+                                return
+                            }
+                            softBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                        } catch (t: Throwable) {
+                            lastNativeScreenshotError = "wrap/copy ${t.javaClass.simpleName}"
+                            softBitmap = null
+                        } finally {
+                            try {
+                                if (hwBitmap != null && !hwBitmap.isRecycled) hwBitmap.recycle()
+                            } catch (_: Throwable) {
+                            }
+                            try {
+                                hwBuffer.close()
+                            } catch (_: Throwable) {
+                            }
+                        }
+
+                        val readyBitmap = softBitmap
+                        if (readyBitmap == null) {
+                            onResult(null)
+                            return
+                        }
+
+                        val screenW = readyBitmap.width.coerceAtLeast(1)
+                        val screenH = readyBitmap.height.coerceAtLeast(1)
+                        val maxEdge = maxOf(screenW, screenH)
+                        val finalBitmap = if (maxEdge > 1600) {
+                            val scale = 1600f / maxEdge.toFloat()
+                            val targetW = (screenW * scale).roundToInt().coerceAtLeast(128)
+                            val targetH = (screenH * scale).roundToInt().coerceAtLeast(128)
+                            try {
+                                val scaled = Bitmap.createScaledBitmap(readyBitmap, targetW, targetH, true)
+                                if (scaled !== readyBitmap && !readyBitmap.isRecycled) {
+                                    readyBitmap.recycle()
+                                }
+                                scaled
+                            } catch (_: Throwable) {
+                                readyBitmap
+                            }
+                        } else {
+                            readyBitmap
+                        }
+                        ClickCertoDiagLog.logThrottled(
+                            key = "ocr_native_ok",
+                            tag = "OCR",
+                            message = "Captura automática via Acessibilidade OK (${finalBitmap.width}x${finalBitmap.height})",
+                            minIntervalMs = 20_000L
+                        )
+                        onResult(
+                            ScreenCaptureOcrService.CapturedFrame(
+                                bitmap = finalBitmap,
+                                screenWidth = screenW,
+                                screenHeight = screenH
+                            )
+                        )
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        if (errorCode == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS) {
+                            isNativeScreenshotBlocked = true
+                            lastNativeScreenshotError = "Sem permissão canTakeScreenshot (desative e reative Acessibilidade)"
+                            ClickCertoDiagLog.logThrottled(
+                                key = "ocr_native_noaccess",
+                                tag = "OCR",
+                                message = "OCR nativo sem permissão (code=$errorCode): desative e reative a Acessibilidade ou ative OCR manual",
+                                minIntervalMs = 10_000L
+                            )
+                        } else if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                            ClickCertoDiagLog.logThrottled(
+                                key = "ocr_native_short",
+                                tag = "OCR",
+                                message = "OCR nativo em intervalo mínimo do Android (1s)",
+                                minIntervalMs = 6_000L
+                            )
+                        } else {
+                            lastNativeScreenshotError = "code=$errorCode"
+                            ClickCertoDiagLog.logThrottled(
+                                key = "ocr_native_fail_$errorCode",
+                                tag = "OCR",
+                                message = "OCR nativo falhou (code=$errorCode)",
+                                minIntervalMs = 6_000L
+                            )
+                        }
+                        onResult(null)
+                    }
+                }
+            )
+            true
+        } catch (t: Throwable) {
+            lastNativeScreenshotError = "${t.javaClass.simpleName}: ${t.message?.take(40).orEmpty()}"
+            ClickCertoDiagLog.logThrottled(
+                key = "ocr_native_exc",
+                tag = "OCR",
+                message = "Falha ao chamar takeScreenshot: ${t.javaClass.simpleName}",
+                minIntervalMs = 8_000L
+            )
+            false
         }
     }
 

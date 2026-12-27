@@ -72,6 +72,45 @@
         android:layout_height="1dp"
         android:background="#1E293B" />
 
+    <LinearLayout
+        android:id="@+id/layoutTopOcrBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#2A1D0A"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvTopOcrBannerText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:text="Leitura Visual (OCR 99) inativa — toque para ativar"
+            android:textColor="#FCD34D"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnTopOcrBannerActivate"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:background="@drawable/bg_btn_outline_slate"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="12dp"
+            android:text="Ativar OCR"
+            android:textAllCaps="false"
+            android:textColor="#38BDF8"
+            android:textSize="11.5sp"
+            android:textStyle="bold"
+            app:backgroundTint="@null" />
+    </LinearLayout>
+
     <!-- Content Area Container -->
     <FrameLayout
         android:layout_width="match_parent"
