@@ -80,9 +80,12 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             }
         }
 
+        val settings = RideStorage.loadSettings(appContext)
+        val wantMale = settings.voiceGender == "male"
+        var matchedExplicitGender = false
         try {
-            val settings = RideStorage.loadSettings(appContext)
-            val bestVoice = selectHumanPortugueseVoice(engine, settings.voiceGender)
+            val (bestVoice, explicitMatch) = selectHumanPortugueseVoice(engine, settings.voiceGender)
+            matchedExplicitGender = explicitMatch
             if (bestVoice != null) {
                 engine.voice = bestVoice
             }
@@ -91,52 +94,68 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
 
         try {
             engine.setSpeechRate(SOFT_SPEECH_RATE)
-            engine.setPitch(SOFT_SPEECH_PITCH)
+            val targetPitch = when {
+                wantMale && matchedExplicitGender -> 0.94f
+                wantMale -> 0.78f
+                else -> 0.98f
+            }
+            engine.setPitch(targetPitch)
         } catch (_: Throwable) {
         }
     }
 
-    private fun selectHumanPortugueseVoice(engine: TextToSpeech, genderPref: String): Voice? {
+    private fun selectHumanPortugueseVoice(engine: TextToSpeech, genderPref: String): Pair<Voice?, Boolean> {
         val voices = try {
             engine.voices
         } catch (_: Throwable) {
             null
-        } ?: return null
+        } ?: return null to false
 
         val ptVoices = voices.filter { voice ->
             voice.locale?.language?.equals("pt", ignoreCase = true) == true
         }
-        if (ptVoices.isEmpty()) return null
+        if (ptVoices.isEmpty()) return null to false
 
         val wantFemale = genderPref != "male"
+        val femaleHints = listOf(
+            "female", "feminina", "mulher", "luciana", "francisca", "camila",
+            "vitoria", "leticia", "mariana", "fernanda", "maria", "juliana",
+            "amanda", "bianca", "gabriela", "thalita", "-fs-", "#female"
+        )
+        val maleHints = listOf(
+            "male", "masculina", "homem", "antonio", "felipe", "daniel",
+            "carlos", "fabio", "marcelo", "ricardo", "lucas", "mateus",
+            "rafael", "thiago", "pedro", "bruno", "vitor", "gabriel",
+            "heitor", "-ms-", "#male", "afs", "ptd"
+        )
 
-        return ptVoices.maxByOrNull { voice ->
+        fun voiceMatchesFemale(voice: Voice): Boolean {
+            val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
+            val featLower = try { voice.features?.joinToString(" ")?.lowercase(Locale.ROOT).orEmpty() } catch (_: Throwable) { "" }
+            val combined = "$nameLower $featLower"
+            return femaleHints.any { combined.contains(it) } && !maleHints.any { combined.contains(it) }
+        }
+
+        fun voiceMatchesMale(voice: Voice): Boolean {
+            val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
+            val featLower = try { voice.features?.joinToString(" ")?.lowercase(Locale.ROOT).orEmpty() } catch (_: Throwable) { "" }
+            val combined = "$nameLower $featLower"
+            return maleHints.any { combined.contains(it) }
+        }
+
+        val best = ptVoices.maxByOrNull { voice ->
             var score = 0
             val loc = voice.locale
             val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
-            val isFemaleVoice = nameLower.contains("female") ||
-                nameLower.contains("luciana") ||
-                nameLower.contains("francisca") ||
-                nameLower.contains("camila") ||
-                nameLower.contains("vitoria") ||
-                nameLower.contains("leticia") ||
-                nameLower.contains("mariana") ||
-                nameLower.contains("fernanda")
-
-            val isMaleVoice = nameLower.contains("male") ||
-                nameLower.contains("antonio") ||
-                nameLower.contains("felipe") ||
-                nameLower.contains("daniel") ||
-                nameLower.contains("carlos") ||
-                nameLower.contains("fabio") ||
-                nameLower.contains("marcelo")
+            val isFemaleVoice = voiceMatchesFemale(voice)
+            val isMaleVoice = voiceMatchesMale(voice)
 
             if (wantFemale) {
-                if (isFemaleVoice) score += 200
-                if (isMaleVoice) score -= 150
+                if (isFemaleVoice) score += 250
+                if (isMaleVoice) score -= 200
             } else {
-                if (isMaleVoice) score += 200
-                if (isFemaleVoice) score -= 150
+                if (isMaleVoice) score += 250
+                if (isFemaleVoice) score -= 200
             }
 
             if (loc != null && loc.country.equals("BR", ignoreCase = true)) score += 120
@@ -156,6 +175,14 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             }
             score
         }
+        val explicitMatch = if (best == null) {
+            false
+        } else if (wantFemale) {
+            voiceMatchesFemale(best)
+        } else {
+            voiceMatchesMale(best)
+        }
+        return best to explicitMatch
     }
 
     @Volatile
@@ -171,14 +198,16 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     ): String {
         val valueSpeech = formatFareForSpeech(fareBRL)
         val phrase = when (verdict) {
-            RideVerdict.GREEN -> "aceitar corrida no valor de $valueSpeech"
-            RideVerdict.YELLOW -> "analisar corrida no valor de $valueSpeech"
-            RideVerdict.RED -> "recusar corrida no valor de $valueSpeech"
+            RideVerdict.GREEN -> "Aceitar corrida de $valueSpeech"
+            RideVerdict.YELLOW -> "Analisar corrida de $valueSpeech"
+            RideVerdict.RED -> "Recusar corrida de $valueSpeech"
         }
-        return if (appName.isNotBlank()) {
-            "$appName, $phrase"
+        val trimmedApp = appName.trim()
+        return if (trimmedApp.isNotEmpty()) {
+            val prep = if (trimmedApp.lowercase(Locale.ROOT).contains("indrive")) "do" else "da"
+            "$phrase $prep $trimmedApp"
         } else {
-            phrase.replaceFirstChar { it.uppercase(Locale("pt", "BR")) }
+            phrase
         }
     }
 

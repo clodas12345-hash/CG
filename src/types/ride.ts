@@ -37,6 +37,7 @@ export interface DriverSettings {
   electricKmPerKwh?: number;
   electricMaintenancePerKm?: number;
   voiceReadEnabled?: boolean;
+  voiceGender?: 'female' | 'male';
   evaluateOn: 'gross' | 'net';
 }
 

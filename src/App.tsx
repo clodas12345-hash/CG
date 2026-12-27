@@ -391,6 +391,7 @@ export default function App() {
 
       speakSoftRideVerdict(offer, calc, {
         enabled: settings.voiceReadEnabled ?? true,
+        voiceGender: settings.voiceGender ?? 'female',
       });
 
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
@@ -405,7 +406,7 @@ export default function App() {
         }
       }
     },
-    [settings.voiceReadEnabled]
+    [settings.voiceGender, settings.voiceReadEnabled]
   );
 
   const triggerRideOffer = useCallback(
@@ -415,7 +416,8 @@ export default function App() {
       setActiveOffer(offer);
       appendToHistory(offer, calc);
       notifyRideOffer(offer, calc);
-      setPauseRemainingMs(automation.pauseOnRideSec * 1000);
+      const pauseSec = offer.app === '99' ? Math.max(10, automation.pauseOnRideSec) : automation.pauseOnRideSec;
+      setPauseRemainingMs(pauseSec * 1000);
     },
     [appendToHistory, automation.pauseOnRideSec, notifyRideOffer, selectedApp, settings]
   );
@@ -436,7 +438,8 @@ export default function App() {
         automation.pauseTriggerScope === 'any_zone' ||
         zoneId === automation.activeClickerZone;
       if (shouldPause) {
-        setPauseRemainingMs(automation.pauseOnRideSec * 1000);
+        const pauseSec = offer.app === '99' ? Math.max(10, automation.pauseOnRideSec) : automation.pauseOnRideSec;
+        setPauseRemainingMs(pauseSec * 1000);
       }
     },
     [
@@ -460,12 +463,14 @@ export default function App() {
     };
     let lastOffer: RideOffer | null = null;
     let lastCalc: RideCalculation | null = null;
+    let has99Offer = false;
 
     zones.forEach((zId) => {
       const offer: RideOffer = {
         ...createSimulatedRide(automation.splitZones[zId]),
         zoneId: zId,
       };
+      if (offer.app === '99') has99Offer = true;
       const calc = calculateRideMetrics(offer, settings);
       nextOffers[zId] = offer;
       appendToHistory(offer, calc);
@@ -477,7 +482,8 @@ export default function App() {
     if (lastOffer && lastCalc) {
       notifyRideOffer(lastOffer, lastCalc);
     }
-    setPauseRemainingMs(automation.pauseOnRideSec * 1000);
+    const pauseSec = has99Offer ? Math.max(10, automation.pauseOnRideSec) : automation.pauseOnRideSec;
+    setPauseRemainingMs(pauseSec * 1000);
   }, [
     appendToHistory,
     automation.pauseOnRideSec,
@@ -677,7 +683,8 @@ export default function App() {
       appendToHistory(offer, calc);
       notifyRideOffer(offer, calc);
       if (automation.enabled) {
-        setPauseRemainingMs(automation.pauseOnRideSec * 1000);
+        const pauseSec = offer.app === '99' ? Math.max(10, automation.pauseOnRideSec) : automation.pauseOnRideSec;
+        setPauseRemainingMs(pauseSec * 1000);
       }
     },
     [appendToHistory, automation.enabled, automation.pauseOnRideSec, notifyRideOffer]

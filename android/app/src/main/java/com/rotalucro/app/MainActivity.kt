@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity() {
 
     // State mirrors for preview-matched interactive buttons
     private var selectedEvaluateOn: String = "gross"
+    private var selectedVoiceGender: String = "female"
     private var selectedClickerEnabled: Boolean = false
     private var selectedClickerTargetPkg: String = DriverSettings.PACKAGE_INDRIVE
     private var selectedClickerMode: ClickerMode = ClickerMode.ALTERNATE
@@ -216,6 +217,7 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton("Restaurar") { _, _ ->
                     val defaults = DriverSettings()
                     selectedEvaluateOn = defaults.evaluateOn
+                    selectedVoiceGender = defaults.voiceGender
                     selectedVehicleType = defaults.vehicleType
                     cachedFuelPricePerLiter = defaults.fuelPricePerLiter
                     cachedCombustionKmPerL = defaults.consumptionKmPerLiter
@@ -232,6 +234,7 @@ class MainActivity : AppCompatActivity() {
                     binding.etMinPerHourYellow.setText(formatCompactDecimal(defaults.minPerHourYellow))
                     applyVehicleInputsForType(selectedVehicleType)
                     updateEvalModeButtons()
+                    updateVoiceGenderButtons()
                     updateVehicleTypeButtons()
                     updateComputedCostPerKmLabel()
                     val updated = collectSettingsFromUi()
@@ -420,6 +423,30 @@ class MainActivity : AppCompatActivity() {
         attachOcrStateListener()
         updateOcrToggleButtonLabel()
         binding.switchVoiceReadEnabled.setOnCheckedChangeListener(autoSaveReadPrefs)
+        binding.btnVoiceFemale.setOnClickListener {
+            selectedVoiceGender = "female"
+            updateVoiceGenderButtons()
+            if (!suppressAutoAcceptDialog) {
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+        }
+        binding.btnVoiceMale.setOnClickListener {
+            selectedVoiceGender = "male"
+            updateVoiceGenderButtons()
+            if (!suppressAutoAcceptDialog) {
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+        }
+        binding.btnTestVoiceSample.setOnClickListener {
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            voiceSpeaker?.speakRideVerdict(
+                fareBRL = 65.78,
+                verdict = RideVerdict.GREEN,
+                appName = "99",
+                bypassCooldown = true
+            )
+        }
         binding.spinnerPopupPosition.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
                 if (!suppressAutoAcceptDialog) {
@@ -726,6 +753,11 @@ class MainActivity : AppCompatActivity() {
     private fun updateEvalModeButtons() {
         styleSegmented(binding.btnEvalGross, selectedEvaluateOn != "net")
         styleSegmented(binding.btnEvalNet, selectedEvaluateOn == "net")
+    }
+
+    private fun updateVoiceGenderButtons() {
+        styleSegmented(binding.btnVoiceFemale, selectedVoiceGender != "male")
+        styleSegmented(binding.btnVoiceMale, selectedVoiceGender == "male")
     }
 
     private fun updateClickerToggleButton() {
@@ -2957,6 +2989,8 @@ class MainActivity : AppCompatActivity() {
 
         suppressAutoAcceptDialog = true
         binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
+        selectedVoiceGender = if (s.voiceGender == "male") "male" else "female"
+        updateVoiceGenderButtons()
         binding.cbReadUber.isChecked = s.readUberEnabled
         binding.cbRead99.isChecked = s.read99Enabled
         binding.cbReadInDrive.isChecked = s.readInDriveEnabled
@@ -3055,6 +3089,7 @@ class MainActivity : AppCompatActivity() {
             clickerMode = selectedClickerMode,
             popupPosition = pos,
             voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked,
+            voiceGender = if (selectedVoiceGender == "male") "male" else "female",
             pushHeadsUpEnabled = false,
             readUberEnabled = binding.cbReadUber.isChecked,
             read99Enabled = binding.cbRead99.isChecked,

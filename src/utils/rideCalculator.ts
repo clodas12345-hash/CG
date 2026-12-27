@@ -23,6 +23,7 @@ export const DEFAULT_DRIVER_SETTINGS: DriverSettings = {
   electricKmPerKwh: 6.8,
   electricMaintenancePerKm: 0.07,
   voiceReadEnabled: true,
+  voiceGender: 'female',
   evaluateOn: 'gross',
 };
 

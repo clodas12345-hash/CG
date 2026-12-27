@@ -484,8 +484,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
             return
         }
-        val alreadyPaused = now < pausedUntilMs
-        if (!was99OfferEvidenceVisible && !alreadyPaused) {
+        if (!was99OfferEvidenceVisible) {
             last99OfferCuePauseMs = now
             was99OfferEvidenceVisible = true
             pauseClickerForRide("99", settings, reason)
@@ -499,11 +498,15 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         var hasFare = false
         var hasActionOrHeaderCue = false
         var hasTimeDistPair = false
+        var hasTimeCue = false
+        var hasDistCue = false
         var hasPassengerOrCategory = false
         var hasNoiseBanner = false
 
         val fareRegex = Regex("""r\$\s*\d+([.,]\d{1,2})?""")
         val timeDistRegex = Regex("""\b\d+\s*(min|minutos?)\b.*\b\d+([.,]\d+)?\s*(km|m)\b|\b\d+([.,]\d+)?\s*(km|m)\b.*\b\d+\s*(min|minutos?)\b""")
+        val timeOnlyRegex = Regex("""\b\d+\s*(min|minutos?)\b""")
+        val distOnlyRegex = Regex("""\b\d+([.,]\d+)?\s*(km)\b""")
 
         for (raw in lines) {
             val s = raw.trim().lowercase(Locale.ROOT)
@@ -521,16 +524,25 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 s.contains("escolher") || s.contains("solicitaç") || s.contains("solicitac") ||
                 s.contains("pedido de viagem") || s.contains("nova corrida") || s.contains("nova chamada") ||
                 s.contains("não afeta a ta") || s.contains("nao afeta a ta") ||
-                s.contains("tarifa base dinâmica") || s.contains("tarifa base dinamica")
+                s.contains("tarifa base dinâmica") || s.contains("tarifa base dinamica") ||
+                s.contains("oferecer") || s.contains("contraoferta")
             ) {
                 hasActionOrHeaderCue = true
             }
             if (timeDistRegex.containsMatchIn(s)) {
                 hasTimeDistPair = true
             }
+            if (timeOnlyRegex.containsMatchIn(s)) {
+                hasTimeCue = true
+            }
+            if (distOnlyRegex.containsMatchIn(s)) {
+                hasDistCue = true
+            }
             if (s.contains("corridas") || s.contains("★") || s.contains("pop ·") || s.contains("plus ·") ||
-                s.contains("negocia") || s.contains("eletric") || s.contains("electric") ||
-                s.contains("99moto") || s.contains("99pop") || s.contains("99plus") || s.contains("prioritário") || s.contains("prioritario")
+                s.contains("negocia") || s.contains("pgto. no app") || s.contains("pgto no app") ||
+                s.contains("cpf verif") || s.contains("eletric") || s.contains("electric") ||
+                s.contains("99moto") || s.contains("99pop") || s.contains("99plus") ||
+                s.contains("prioritário") || s.contains("prioritario")
             ) {
                 hasPassengerOrCategory = true
             }
@@ -538,7 +550,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         if (!hasFare) return false
         if (hasActionOrHeaderCue) return true
-        return !hasNoiseBanner && hasTimeDistPair && hasPassengerOrCategory
+        val hasTimeAndDist = hasTimeDistPair || (hasTimeCue && hasDistCue)
+        return !hasNoiseBanner && hasTimeAndDist && hasPassengerOrCategory
     }
 
     private fun is99IncomingRideEvent(event: AccessibilityEvent, isNotification: Boolean): Boolean {
@@ -948,13 +961,42 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         windowIsFocused: Boolean = false,
         windowLayer: Int = -1
     ): Boolean {
-        if (!isPackageEnabledForReading(pkg, settings)) return false
+        val readingEnabled = isPackageEnabledForReading(pkg, settings)
+        val appName = DriverSettings.appNameFromPackage(pkg)
+        if (!readingEnabled) {
+            if (appName == "99" && isAnyClickerActive(settings)) {
+                val isTinyShortcut = windowType == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                    bounds.width() in 1 until 260 &&
+                    bounds.height() in 1 until 260
+                if (isTinyShortcut) return false
+                val cueLines = try { RideParser.extractOfferCardLines(root, pkg, bounds) } catch (_: Throwable) { emptyList() }
+                if (cueLines.isNotEmpty()) {
+                    if (is99IncomingRideCardEvidence(cueLines)) {
+                        pauseClickerFor99CueIfNew(settings, reason = "cartaz_99")
+                    } else {
+                        was99OfferEvidenceVisible = false
+                    }
+                } else if (isSameMonitoredApp(pkg, settings.clickerTargetPackage)) {
+                    val ocrBounds = if (bounds.width() < 260 || bounds.height() < 260) {
+                        last99WindowBounds?.takeIf { it.width() >= 260 && it.height() >= 260 } ?: Rect()
+                    } else {
+                        bounds
+                    }
+                    maybeRunOcrFallback(
+                        pkg = pkg,
+                        bounds = ocrBounds,
+                        settings = settings,
+                        triggerReason = "pausa_99_clicador",
+                        pauseOnlyFor99Clicker = true
+                    )
+                }
+            }
+            return false
+        }
         val appKey = appSlotKey(pkg)
         val nodeIdentity = System.identityHashCode(root)
         if (!scannedNodeHashes.add(nodeIdentity)) return false
         lastSeenAppPackage = pkg
-
-        val appName = DriverSettings.appNameFromPackage(pkg)
         var cardLines: List<String>
         var offer: RideOffer?
         try {
@@ -1113,13 +1155,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         bounds: Rect,
         settings: DriverSettings,
         triggerReason: String = "arvore_vazia",
-        fallbackEstimatedOffer: RideOffer? = null
+        fallbackEstimatedOffer: RideOffer? = null,
+        pauseOnlyFor99Clicker: Boolean = false
     ) {
         val appName = DriverSettings.appNameFromPackage(pkg)
         val appKey = appSlotKey(pkg)
         val showFallbackEstimated = {
             val est = fallbackEstimatedOffer
-            if (est != null && !isSensitiveAppActive && isServiceRunning) {
+            if (!pauseOnlyFor99Clicker && est != null && !isSensitiveAppActive && isServiceRunning) {
                 handler.post {
                     if (!isSensitiveAppActive && isServiceRunning && !ocrActiveOfferApps.containsKey(appKey)) {
                         estimatedA11yOfferApps[appKey] = appKey
@@ -1138,7 +1181,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
         }
         if (!isMonitoredPackage(pkg)) return
-        if (!isPackageEnabledForReading(pkg, settings)) {
+        val allowFor99PauseOnly = pauseOnlyFor99Clicker && appName == "99" && isAnyClickerActive(settings)
+        if (!isPackageEnabledForReading(pkg, settings) && !allowFor99PauseOnly) {
             ClickCertoDiagLog.logThrottled(
                 key = "ocr_skip_disabled_$appName",
                 tag = "OCR",
@@ -1278,11 +1322,31 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 screenWidth = frame.screenWidth,
                 screenHeight = frame.screenHeight,
                 shouldAbort = { !isServiceRunning || isSensitiveAppActive },
+                onRawLines = { _, rawLines, _ ->
+                    if (appName == "99" && !isSensitiveAppActive && isServiceRunning) {
+                        val has99CardEvidence = is99IncomingRideCardEvidence(rawLines)
+                        handler.post {
+                            if (!isSensitiveAppActive && isServiceRunning) {
+                                if (has99CardEvidence) {
+                                    pauseClickerFor99CueIfNew(getSettingsFast(), reason = "ocr_cartaz_99")
+                                } else if (rawLines.size >= 2 && !ocrActiveOfferApps.containsKey(appKey)) {
+                                    was99OfferEvidenceVisible = false
+                                }
+                            }
+                        }
+                    }
+                },
                 onOffer = { result ->
                     try {
                         if (!isSensitiveAppActive && isServiceRunning) {
                             handler.post {
                                 if (!isSensitiveAppActive && isServiceRunning) {
+                                    if (pauseOnlyFor99Clicker) {
+                                        if (appName == "99") {
+                                            pauseClickerFor99CueIfNew(getSettingsFast(), reason = "ocr_oferta_99")
+                                        }
+                                        return@post
+                                    }
                                     ocrNoMatchCountByApp.remove(appKey)
                                     val chosenOffer = if (fallbackEstimatedOffer != null && result.offer.metricsEstimated) {
                                         fallbackEstimatedOffer
@@ -1577,6 +1641,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val nowMono = SystemClock.elapsedRealtime()
         if (!allowEstimatedUpgrade && (withinSameRideWindow || isSameOfferStillVisible || recentlyDismissedSame)) {
             if (appName == "99") {
+                if (!isSameOfferStillVisible) {
+                    pauseClickerFor99CueIfNew(settings, reason = "reaparicao_99")
+                }
+                was99OfferEvidenceVisible = true
                 ClickCertoDiagLog.logThrottled(
                     key = "offer_suppressed_99",
                     tag = "99",
@@ -2165,6 +2233,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         lastOfferSignatures.remove(appKey)
         lastRideIdentityKeys.remove(appKey)
         lastOfferTimestamps.remove(appKey)
+        if (appKey == DriverSettings.PACKAGE_99) {
+            was99OfferEvidenceVisible = false
+        }
     }
 
     private fun reconcileActiveOverlays(

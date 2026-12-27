@@ -621,7 +621,9 @@ class TabletSplitOcrExtractor {
             "voce esta offline",
             "você está conectado",
             "voce esta conectado",
-            "meu painel"
+            "meu painel",
+            "desconectar",
+            "definir meu destino"
         )
 
         private val EARNINGS_SKIP_MARKERS = listOf(

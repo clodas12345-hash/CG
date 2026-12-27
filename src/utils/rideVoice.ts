@@ -45,16 +45,17 @@ export function buildRideSpeechMessage(
   const valueSpeech = formatFareForSpeech(fareBRL);
   const actionPhrase =
     verdict === 'green'
-      ? `aceitar corrida no valor de ${valueSpeech}`
+      ? `Aceitar corrida de ${valueSpeech}`
       : verdict === 'yellow'
-        ? `analisar corrida no valor de ${valueSpeech}`
-        : `recusar corrida no valor de ${valueSpeech}`;
+        ? `Analisar corrida de ${valueSpeech}`
+        : `Recusar corrida de ${valueSpeech}`;
 
   const trimmedApp = appName.trim();
   if (trimmedApp) {
-    return `${trimmedApp}, ${actionPhrase}`;
+    const prep = trimmedApp.toLowerCase().includes('indrive') ? 'do' : 'da';
+    return `${actionPhrase} ${prep} ${trimmedApp}`;
   }
-  return actionPhrase.charAt(0).toUpperCase() + actionPhrase.slice(1);
+  return actionPhrase;
 }
 
 export function shouldAlertSameRide(
@@ -76,9 +77,63 @@ export function shouldAlertSameRide(
   return true;
 }
 
-function selectSofterPtBrVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
+export type VoiceGenderPreference = 'female' | 'male';
+
+function selectSofterPtBrVoice(
+  voices: SpeechSynthesisVoice[],
+  gender: VoiceGenderPreference = 'female'
+): { voice: SpeechSynthesisVoice | null; matchedExplicitGender: boolean } {
   const ptVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('pt'));
-  if (ptVoices.length === 0) return null;
+  if (ptVoices.length === 0) return { voice: null, matchedExplicitGender: false };
+
+  const wantFemale = gender !== 'male';
+  const femaleHints = [
+    'female',
+    'feminina',
+    'mulher',
+    'francisca',
+    'luciana',
+    'maria',
+    'camila',
+    'vitoria',
+    'leticia',
+    'mariana',
+    'fernanda',
+    'juliana',
+    'amanda',
+    'bianca',
+    'gabriela',
+    'thalita',
+    '-fs-',
+  ];
+  const maleHints = [
+    'male',
+    'masculina',
+    'homem',
+    'daniel',
+    'antonio',
+    'felipe',
+    'carlos',
+    'fabio',
+    'marcelo',
+    'ricardo',
+    'lucas',
+    'mateus',
+    'rafael',
+    'thiago',
+    'pedro',
+    'bruno',
+    'vitor',
+    'gabriel',
+    'heitor',
+    'donato',
+    'nicolau',
+    '-ms-',
+  ];
+
+  const isMaleName = (nameLower: string) => maleHints.some((h) => nameLower.includes(h));
+  const isFemaleName = (nameLower: string) =>
+    femaleHints.some((h) => nameLower.includes(h)) && !isMaleName(nameLower);
 
   let best: SpeechSynthesisVoice | null = null;
   let bestScore = -Infinity;
@@ -87,29 +142,39 @@ function selectSofterPtBrVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisV
     let score = 0;
     const langLower = v.lang.toLowerCase();
     const nameLower = v.name.toLowerCase();
+    const voiceIsFemale = isFemaleName(nameLower);
+    const voiceIsMale = isMaleName(nameLower);
+
+    if (wantFemale) {
+      if (voiceIsFemale) score += 250;
+      if (voiceIsMale) score -= 200;
+    } else {
+      if (voiceIsMale) score += 250;
+      if (voiceIsFemale) score -= 200;
+    }
+
     if (langLower.includes('br')) score += 120;
     if (v.localService) score += 40;
     if (
       nameLower.includes('google') ||
       nameLower.includes('natural') ||
       nameLower.includes('neural') ||
-      nameLower.includes('francisca') ||
-      nameLower.includes('luciana') ||
-      nameLower.includes('maria') ||
-      nameLower.includes('camila') ||
-      nameLower.includes('vitoria')
+      nameLower.includes('wavenet')
     ) {
-      score += 45;
+      score += 55;
     }
-    if (nameLower.includes('daniel') || nameLower.includes('male') || nameLower.includes('espeak')) {
-      score -= 20;
+    if (nameLower.includes('espeak') || nameLower.includes('compact')) {
+      score -= 60;
     }
     if (score > bestScore) {
       bestScore = score;
       best = v;
     }
   }
-  return best;
+
+  const chosenName = best?.name.toLowerCase() ?? '';
+  const matchedExplicitGender = wantFemale ? isFemaleName(chosenName) : isMaleName(chosenName);
+  return { voice: best, matchedExplicitGender };
 }
 
 export function speakSoftRideVerdict(
@@ -118,7 +183,12 @@ export function speakSoftRideVerdict(
     'app' | 'fareBRL' | 'pickupDistanceKm' | 'tripDistanceKm' | 'originAddress' | 'destinationAddress'
   >,
   calc: Pick<RideCalculation, 'verdict'>,
-  options?: { enabled?: boolean; bypassCooldown?: boolean; nowMs?: number }
+  options?: {
+    enabled?: boolean;
+    bypassCooldown?: boolean;
+    nowMs?: number;
+    voiceGender?: VoiceGenderPreference;
+  }
 ): boolean {
   if (options?.enabled === false) return false;
   const nowMs = options?.nowMs ?? Date.now();
@@ -134,19 +204,28 @@ export function speakSoftRideVerdict(
 
   try {
     const synth = window.speechSynthesis;
+    const gender: VoiceGenderPreference = options?.voiceGender === 'male' ? 'male' : 'female';
     const text = buildRideSpeechMessage(offer.fareBRL, calc.verdict, offer.app);
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'pt-BR';
     utterance.rate = SOFT_VOICE_RATE;
-    utterance.pitch = SOFT_VOICE_PITCH;
     utterance.volume = SOFT_VOICE_VOLUME;
 
-    const chosenVoice = selectSofterPtBrVoice(synth.getVoices());
+    const { voice: chosenVoice, matchedExplicitGender } = selectSofterPtBrVoice(
+      synth.getVoices(),
+      gender
+    );
     if (chosenVoice) {
       utterance.voice = chosenVoice;
     }
+    utterance.pitch =
+      gender === 'male'
+        ? matchedExplicitGender
+          ? 0.92
+          : 0.78
+        : 0.98;
 
-    if (!synth.speaking) {
+    if (options?.bypassCooldown || !synth.speaking) {
       synth.cancel();
     }
     synth.speak(utterance);

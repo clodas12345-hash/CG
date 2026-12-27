@@ -15,6 +15,7 @@ import {
   computeVehicleBreakdown,
   DEFAULT_DRIVER_SETTINGS,
 } from '../utils/rideCalculator';
+import { speakSoftRideVerdict } from '../utils/rideVoice';
 
 interface AutomationSettingsPanelProps {
   deviceLayout: DeviceLayoutMode;
@@ -657,24 +658,82 @@ export function AutomationSettingsPanel({
           </div>
         </div>
 
-        <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs cursor-pointer">
-          <div>
-            <span className="font-semibold text-slate-800 dark:text-slate-200 block">
-              Leitura por voz suave e pop-up único (1x a cada 30s por corrida)
+        <div className="space-y-2.5">
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs cursor-pointer">
+            <div>
+              <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                Leitura por voz suave e pop-up único (1x a cada 30s por corrida)
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Fala primeiro aceitar, analisar ou recusar corrida, valor e app.
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.voiceReadEnabled ?? true}
+              onChange={(e) =>
+                onChangeSettings({ ...settings, voiceReadEnabled: e.target.checked })
+              }
+              className="w-4 h-4 rounded accent-emerald-600 shrink-0"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs">
+            <span className="text-slate-600 dark:text-slate-400 font-medium">
+              Tipo de voz
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Fala aceitar, analisar ou recusar corrida no valor da chamada com cadência calma.
-            </span>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex p-1 rounded-lg bg-slate-200/80 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => onChangeSettings({ ...settings, voiceGender: 'female' })}
+                  className={`px-3 py-1 rounded-md font-medium transition-colors ${
+                    (settings.voiceGender ?? 'female') !== 'male'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Feminina
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSettings({ ...settings, voiceGender: 'male' })}
+                  className={`px-3 py-1 rounded-md font-medium transition-colors ${
+                    settings.voiceGender === 'male'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Masculina
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  speakSoftRideVerdict(
+                    {
+                      app: '99',
+                      fareBRL: 65.78,
+                      pickupDistanceKm: 1.2,
+                      tripDistanceKm: 14.5,
+                      originAddress: 'Av. Paulista',
+                      destinationAddress: 'Pinheiros',
+                    },
+                    { verdict: 'green' },
+                    {
+                      enabled: true,
+                      bypassCooldown: true,
+                      voiceGender: settings.voiceGender ?? 'female',
+                    }
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg border border-sky-500/40 text-sky-600 dark:text-sky-400 font-semibold hover:bg-sky-500/10 transition-colors"
+              >
+                Testar
+              </button>
+            </div>
           </div>
-          <input
-            type="checkbox"
-            checked={settings.voiceReadEnabled ?? true}
-            onChange={(e) =>
-              onChangeSettings({ ...settings, voiceReadEnabled: e.target.checked })
-            }
-            className="w-4 h-4 rounded accent-emerald-600 shrink-0"
-          />
-        </label>
+        </div>
 
         {/* R$/km and R$/hour inputs */}
         <div className="grid grid-cols-2 gap-3">
