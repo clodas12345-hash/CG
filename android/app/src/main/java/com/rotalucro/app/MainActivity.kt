@@ -142,8 +142,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var ocrToggleButtonRef: Button? = null
-
     private val mediaProjectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -1135,18 +1133,8 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Teste de pop-up flutuante enviado ($viaLabel)", Toast.LENGTH_SHORT).show()
         }
 
-        val btnToggleOcr = view.findViewById<Button>(R.id.btnDialogToggleOcrCapture)
-        ocrToggleButtonRef = btnToggleOcr
         attachOcrStateListener()
         updateOcrToggleButtonLabel()
-        btnToggleOcr.setOnClickListener {
-            handleToggleOcrCaptureClick()
-        }
-
-        val btnTestOcr = view.findViewById<Button>(R.id.btnDialogTestOcrCapture)
-        btnTestOcr.setOnClickListener {
-            runManualOcrCaptureTest()
-        }
 
         val dialog = AlertDialog.Builder(this)
             .setView(view)
@@ -1169,7 +1157,6 @@ class MainActivity : AppCompatActivity() {
 
         dialog.setOnDismissListener {
             settingsDialogStatusText = null
-            ocrToggleButtonRef = null
         }
 
         dialog.show()
@@ -1323,18 +1310,6 @@ class MainActivity : AppCompatActivity() {
     private fun updateOcrToggleButtonLabel() {
         val mediaProjectionActive = ScreenCaptureOcrService.isCaptureActive
         val autoNativeOcrActive = isAccessibilityEnabled() && TabletSplitAccessibilityService.isAutoOcrReady()
-        ocrToggleButtonRef?.let { btn ->
-            if (mediaProjectionActive) {
-                btn.text = "Desativar OCR 99 (Ativo)"
-                btn.setTextColor(Color.parseColor("#34D399"))
-            } else if (autoNativeOcrActive) {
-                btn.text = "OCR Automático Ativo (Backup Manual)"
-                btn.setTextColor(Color.parseColor("#34D399"))
-            } else {
-                btn.text = "Ativar OCR 99 (Captura de Tela)"
-                btn.setTextColor(Color.parseColor("#38BDF8"))
-            }
-        }
 
         if (mediaProjectionActive) {
             binding.layoutTopOcrBanner.visibility = View.GONE

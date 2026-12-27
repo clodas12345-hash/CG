@@ -132,7 +132,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
             desiredCenter = spCenter
             appliedInitialViewport = false
 
-            val mv = MapView(context).apply {
+            val mv = NoDoubleTapMapView(context).apply {
                 setTileSource(brightTileSource)
                 setUseDataConnection(true)
                 setBackgroundColor(Color.parseColor("#F8FAFC"))

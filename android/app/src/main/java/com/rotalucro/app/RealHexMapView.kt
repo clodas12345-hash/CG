@@ -17,9 +17,11 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
+import kotlin.math.hypot
 import androidx.core.content.ContextCompat
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
@@ -57,6 +59,111 @@ internal fun createGoogleLightTileSource(): OnlineTileSourceBase =
             return "${getBaseUrl()}&x=$x&y=$y&z=$z"
         }
     }
+
+/**
+ * MapView com zoom por duplo clique travado.
+ * Aproximar/afastar funciona apenas com dois dedos (pinça); duplo clique não faz nada.
+ */
+@SuppressLint("ViewConstructor")
+internal class NoDoubleTapMapView(context: Context) : MapView(context) {
+    private val vc = ViewConfiguration.get(context)
+    private val doubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong() + 60L
+    private val doubleTapSlopPx = vc.scaledDoubleTapSlop.toFloat()
+    private val touchSlopPx = vc.scaledTouchSlop.toFloat()
+
+    private var downX = 0f
+    private var downY = 0f
+    private var downMoved = false
+    private var lastTapUpTimeMs = 0L
+    private var lastTapUpX = 0f
+    private var lastTapUpY = 0f
+
+    private var suppressingDoubleTap = false
+    private var pendingDownEvent: MotionEvent? = null
+
+    private fun clearPendingDown() {
+        pendingDownEvent?.recycle()
+        pendingDownEvent = null
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                clearPendingDown()
+                val dt = ev.eventTime - lastTapUpTimeMs
+                val dist = hypot(ev.x - lastTapUpX, ev.y - lastTapUpY)
+                if (lastTapUpTimeMs > 0L && dt in 0..doubleTapTimeoutMs && dist <= doubleTapSlopPx) {
+                    suppressingDoubleTap = true
+                    pendingDownEvent = MotionEvent.obtain(ev)
+                    downX = ev.x
+                    downY = ev.y
+                    downMoved = false
+                    return true
+                }
+                suppressingDoubleTap = false
+                downX = ev.x
+                downY = ev.y
+                downMoved = false
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (suppressingDoubleTap) {
+                    suppressingDoubleTap = false
+                    pendingDownEvent?.let { saved ->
+                        super.dispatchTouchEvent(saved)
+                    }
+                    clearPendingDown()
+                }
+                downMoved = true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (hypot(ev.x - downX, ev.y - downY) > touchSlopPx) {
+                    downMoved = true
+                    if (suppressingDoubleTap) {
+                        suppressingDoubleTap = false
+                        pendingDownEvent?.let { saved ->
+                            super.dispatchTouchEvent(saved)
+                        }
+                        clearPendingDown()
+                    }
+                } else if (suppressingDoubleTap) {
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_UP -> {
+                if (suppressingDoubleTap) {
+                    suppressingDoubleTap = false
+                    clearPendingDown()
+                    lastTapUpTimeMs = 0L
+                    return true
+                }
+                if (!downMoved && ev.pointerCount == 1) {
+                    lastTapUpTimeMs = ev.eventTime
+                    lastTapUpX = ev.x
+                    lastTapUpY = ev.y
+                } else {
+                    lastTapUpTimeMs = 0L
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                if (suppressingDoubleTap) {
+                    suppressingDoubleTap = false
+                    clearPendingDown()
+                    return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onDetachedFromWindow() {
+        clearPendingDown()
+        super.onDetachedFromWindow()
+    }
+}
 
 class RealHexMapView @JvmOverloads constructor(
     context: Context,
@@ -121,7 +228,7 @@ class RealHexMapView @JvmOverloads constructor(
 
             val brightTileSource = createGoogleLightTileSource()
             val initialCenter = getDriverLocationGeoPoint() ?: defaultCityCenter
-            val mv = MapView(context).apply {
+            val mv = NoDoubleTapMapView(context).apply {
                 setTileSource(brightTileSource)
                 setUseDataConnection(true)
                 setBackgroundColor(Color.parseColor("#F8FAFC"))

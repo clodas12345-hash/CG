@@ -327,6 +327,7 @@ export function RiskAreaMapPanel({
       maxZoom: 19,
       zoomSnap: 0.5,
       zoomControl: true,
+      doubleClickZoom: false,
     });
 
     L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=pt-BR&x={x}&y={y}&z={z}', {
@@ -365,12 +366,11 @@ export function RiskAreaMapPanel({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    map.doubleClickZoom.disable();
     if (pencilMode) {
       map.dragging.disable();
-      map.doubleClickZoom.disable();
     } else {
       map.dragging.enable();
-      map.doubleClickZoom.enable();
     }
   }, [pencilMode]);
 
