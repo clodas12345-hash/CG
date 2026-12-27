@@ -356,18 +356,17 @@ class FloatingOverlayManager(private val context: Context) {
 
             val desiredWidth = when {
                 isTabletDevice && !isMultiWindowSplit ->
-                    (safeWidth * 0.58f).toInt().coerceAtLeast((380 * density).toInt()).coerceAtMost((460 * density).toInt())
+                    (screenW * 0.46f).toInt().coerceAtLeast((330 * density).toInt()).coerceAtMost((420 * density).toInt())
                 isHorizontalSplit && safeWidth < (screenW * 0.40f) ->
-                    (safeWidth * 0.94f).toInt().coerceAtMost((300 * density).toInt())
+                    (safeWidth * 0.92f).toInt().coerceAtMost((300 * density).toInt())
                 isHorizontalSplit ->
-                    (safeWidth * 0.94f).toInt().coerceAtMost((340 * density).toInt())
+                    (safeWidth * 0.86f).toInt().coerceAtMost((340 * density).toInt()).coerceAtMost((screenW * 0.48f).toInt())
                 else ->
-                    (safeWidth * 0.88f).toInt().coerceAtLeast((336 * density).toInt()).coerceAtMost((412 * density).toInt())
+                    (screenW * 0.78f).toInt().coerceAtLeast((286 * density).toInt()).coerceAtMost((348 * density).toInt())
             }
-            val maxPaneWidth = (safeWidth - (12 * density).toInt()).coerceAtLeast((200 * density).toInt())
+            val maxAllowedWidth = (screenW - (20 * density).toInt()).coerceAtLeast((200 * density).toInt())
             val popupWidth = desiredWidth
-                .coerceAtMost((safeWidth * 0.96f).toInt())
-                .coerceAtMost(maxPaneWidth)
+                .coerceAtMost(maxAllowedWidth)
                 .coerceAtLeast((200 * density).toInt())
                 .coerceAtMost(screenW)
 
@@ -395,16 +394,13 @@ class FloatingOverlayManager(private val context: Context) {
             fitSingleLineDp(tvTotalTime, timeColWidth, 13f, 9f, density)
             fitSingleLineDp(tvNet, netColWidth, 13f, 9f, density)
 
-            val sideMargin = (12 * density).toInt()
-            val rawTargetX = if (isHorizontalSplit) {
-                // Em tela dividida lado a lado (2 ou 3 partes), centraliza o pop-up dentro da janela do app correspondente
-                effLeft + ((safeWidth - popupWidth) / 2).coerceAtLeast(0)
-            } else {
-                when (settings.popupPosition) {
-                    PopupPosition.LEFT -> effLeft + sideMargin
-                    PopupPosition.CENTER -> effLeft + ((safeWidth - popupWidth) / 2)
-                    PopupPosition.RIGHT -> effLeft + (safeWidth - popupWidth - sideMargin).coerceAtLeast(0)
-                }
+            val sideMargin = (10 * density).toInt()
+            // Sempre respeita a posição configurada pelo motorista (Esquerda, Centro ou Direita) em relação à tela toda,
+            // inclusive em tela dividida no tablet.
+            val rawTargetX = when (settings.popupPosition) {
+                PopupPosition.LEFT -> sideMargin
+                PopupPosition.CENTER -> (screenW - popupWidth) / 2
+                PopupPosition.RIGHT -> (screenW - popupWidth - sideMargin).coerceAtLeast(0)
             }
             val maxX = (screenW - popupWidth).coerceAtLeast(0)
             val targetX = rawTargetX.coerceIn(0, maxX)
@@ -412,9 +408,20 @@ class FloatingOverlayManager(private val context: Context) {
             val estPopupHeight = (170 * density).toInt()
             val paneMaxY = (effBottom - estPopupHeight).coerceAtLeast(effTop)
             val globalMaxY = (screenH - estPopupHeight).coerceAtLeast(0)
-            val targetY = (effTop + topOffset)
+            var targetY = (effTop + topOffset)
                 .coerceIn(effTop, paneMaxY)
                 .coerceIn(0, globalMaxY)
+            // Se já houver outro pop-up aberto no mesmo lado (ex.: Uber e 99 tocando juntos), empilha logo abaixo.
+            val stackStepPx = (182 * density).toInt()
+            val horizontalOverlap = activeOverlays.entries.any { (otherPkg, otherEntry) ->
+                otherPkg != packageName &&
+                    otherEntry.screenRect.width() > 0 &&
+                    kotlin.math.abs(otherEntry.screenRect.left - targetX) < (popupWidth * 0.7f).toInt() &&
+                    kotlin.math.abs(otherEntry.screenRect.top - targetY) < (140 * density).toInt()
+            }
+            if (horizontalOverlap) {
+                targetY = (targetY + stackStepPx).coerceIn(0, globalMaxY)
+            }
 
             fun buildParams(winType: Int, flags: Int): WindowManager.LayoutParams = WindowManager.LayoutParams(
                 popupWidth,
