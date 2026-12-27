@@ -3,7 +3,7 @@
     android:id="@+id/overlayCardRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="#F53B0617"
+    android:background="#FF3B0617"
     android:clipChildren="false"
     android:clipToPadding="false"
     android:elevation="16dp"
@@ -60,8 +60,9 @@
             android:maxLines="1"
             android:singleLine="true"
             android:text="InDrive · Carro"
-            android:textColor="#F8FFFFFF"
-            android:textSize="11dp" />
+            android:textColor="#FFFFFF"
+            android:textSize="11.5dp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- Faixa de alerta de Área de Risco (visível apenas quando embarque/destino cai em área demarcada) -->

@@ -97,6 +97,7 @@ class MainActivity : AppCompatActivity() {
     private var selectedAutoAcceptEndHour: Int = 22
     private var selectedAutoAcceptEndMinute: Int = 0
     private var suppressAutoAcceptDialog: Boolean = false
+    private var lastSavedPopupPosIdx: Int = -1
     private var selectedSpZoneFilter: String = "Todas"
     private var spRegionSearchQuery: String = ""
     private var isSpRegionsExpanded: Boolean = false
@@ -458,9 +459,15 @@ class MainActivity : AppCompatActivity() {
         }
         binding.spinnerPopupPosition.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (!suppressAutoAcceptDialog) {
-                    RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+                if (suppressAutoAcceptDialog || position == lastSavedPopupPosIdx) return
+                lastSavedPopupPosIdx = position
+                RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+                val posLabel = when (position) {
+                    1 -> "Centro"
+                    2 -> "Lado direito"
+                    else -> "Lado esquerdo"
                 }
+                Toast.makeText(this@MainActivity, "Posição do pop-up: $posLabel", Toast.LENGTH_SHORT).show()
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
@@ -3359,7 +3366,8 @@ class MainActivity : AppCompatActivity() {
             PopupPosition.CENTER -> 1
             PopupPosition.RIGHT -> 2
         }
-        binding.spinnerPopupPosition.setSelection(posIdx)
+        lastSavedPopupPosIdx = posIdx
+        binding.spinnerPopupPosition.setSelection(posIdx, false)
 
         binding.switchAutoAcceptEnabled.isChecked = s.autoAcceptEnabled
         binding.switchClicadorAutoAccept.isChecked = s.autoAcceptEnabled

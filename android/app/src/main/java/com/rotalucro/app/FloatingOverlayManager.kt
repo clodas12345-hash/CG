@@ -102,21 +102,21 @@ class FloatingOverlayManager(private val context: Context) {
     private fun verdictPalette(verdict: RideVerdict): VerdictPalette = when (verdict) {
         RideVerdict.GREEN -> VerdictPalette(
             headerHex = "#10B981",
-            bodyHex = "#F5052E16",
+            bodyHex = "#FF052E16",
             borderHex = "#047857",
             heroHex = "#6EE7B7",
             iconSymbol = "✓"
         )
         RideVerdict.YELLOW -> VerdictPalette(
-            headerHex = "#D97706",
-            bodyHex = "#F5361C06",
-            borderHex = "#B45309",
-            heroHex = "#FDE68A",
+            headerHex = "#EA8C00",
+            bodyHex = "#FF2D1705",
+            borderHex = "#D97706",
+            heroHex = "#FEF08A",
             iconSymbol = "!"
         )
         RideVerdict.RED -> VerdictPalette(
             headerHex = "#F40B47",
-            bodyHex = "#F53B0617",
+            bodyHex = "#FF3B0617",
             borderHex = "#BE123C",
             heroHex = "#FDA4AF",
             iconSymbol = "✕"
@@ -540,7 +540,7 @@ class FloatingOverlayManager(private val context: Context) {
                 }
                 activeOverlays[packageName] = entry
                 refreshOverlaySnapshots()
-                ClickCertoDiagLog.log("POPUP", "Pop-up exibido ($packageName, $typeLabel, ${popupWidth}px em x=$targetX, y=$targetY)")
+                ClickCertoDiagLog.log("POPUP", "Pop-up exibido ($packageName, pos=${settings.popupPosition.name}, $typeLabel, ${popupWidth}px em x=$targetX, y=$targetY)")
             } else {
                 val detail = lastErr?.let { "${it.javaClass.simpleName}: ${it.message?.take(60).orEmpty()}" } ?: "Sem janela disponível"
                 ClickCertoDiagLog.log("POPUP", "Falha ao adicionar pop-up ($packageName): $detail")
