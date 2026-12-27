@@ -2653,21 +2653,25 @@ object RideParser {
 
         // No inDrive e em qualquer cartão da 99 (Negocia, Pop, Plus, Moto, Entrega, etc.), corta antes de "Ofereça sua tarifa" / "Aceitar por" para ignorar botões de contraproposta
         val fareSearchLines = if (isInDrive || is99) {
-            val cutIdx = lines.indexOfFirst { l ->
+            val aceitarPorIdx = lines.indexOfFirst { l ->
                 val ll = l.lowercase()
-                ll.contains("ofereça sua tarifa") || ll.contains("ofereca sua tarifa") || ll.contains("aceitar por")
+                ll.contains("aceitar por")
             }
-            if (cutIdx > 0) {
-                val aboveCut = lines.subList(0, cutIdx)
+            val oferecaIdx = lines.indexOfFirst { l ->
+                val ll = l.lowercase()
+                ll.contains("ofereça sua tarifa") || ll.contains("ofereca sua tarifa")
+            }
+            val primaryCut = when {
+                aceitarPorIdx in 1 until (oferecaIdx.takeIf { it > 0 } ?: Int.MAX_VALUE) -> aceitarPorIdx
+                oferecaIdx > 0 -> oferecaIdx
+                else -> lines.indexOfFirst { l -> l.lowercase().contains("ofereça") || l.lowercase().contains("ofereca") }
+            }
+            if (primaryCut > 0) {
+                val aboveCut = lines.subList(0, primaryCut)
                 if (extractMainFareOccurrences(aboveCut).isNotEmpty()) {
                     aboveCut
                 } else {
-                    val aceitarPorIdx = lines.indexOfFirst { it.lowercase().contains("aceitar por") }
-                    if (aceitarPorIdx >= 0) {
-                        lines.subList(aceitarPorIdx, minOf(lines.size, aceitarPorIdx + 3))
-                    } else {
-                        lines
-                    }
+                    lines
                 }
             } else {
                 lines
