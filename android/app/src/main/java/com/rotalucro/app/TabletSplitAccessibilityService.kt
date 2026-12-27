@@ -215,6 +215,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val estimatedA11yOfferApps = ConcurrentHashMap<String, String>()
     private val ocrNoMatchCountByApp = ConcurrentHashMap<String, Int>()
     private val activeOfferRideKey = ConcurrentHashMap<String, String>()
+    private val appPaneBoundsByKey = ConcurrentHashMap<String, Rect>()
 
     private fun isOverlayReady(): Boolean = ::overlayManager.isInitialized
 
@@ -1013,7 +1014,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                         bounds = ocrBounds,
                         settings = settings,
                         triggerReason = "pausa_99_clicador",
-                        pauseOnlyFor99Clicker = true
+                        pauseOnlyFor99Clicker = true,
+                        winType = windowType
                     )
                 }
             }
@@ -1051,7 +1053,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName erro ao ler árvore: ${t.javaClass.simpleName}: ${t.message?.take(60).orEmpty()}",
                 minIntervalMs = 3_000L
             )
-            maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "excecao_arvore")
+            maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "excecao_arvore", winType = windowType)
             return false
         }
         if (cardLines.isEmpty()) {
@@ -1093,7 +1095,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             } else {
                 bounds
             }
-            maybeRunOcrFallback(pkg, ocrBounds, settings, triggerReason = "arvore_vazia")
+            maybeRunOcrFallback(pkg, ocrBounds, settings, triggerReason = "arvore_vazia", winType = windowType)
             val nowMono = SystemClock.elapsedRealtime()
             val lastDiag = lastDiagByAppMs[appName] ?: 0L
             if ((nowMono - lastDiag) >= 2_500L) {
@@ -1126,7 +1128,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName árvore consultada ($refreshKey): ${cardLines.size} linhas, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount (oferta não validada)",
                 minIntervalMs = 3_000L
             )
-            maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "oferta_nao_validada")
+            maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "oferta_nao_validada", winType = windowType)
             return false
         }
 
@@ -1150,7 +1152,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     bounds = bounds,
                     settings = settings,
                     triggerReason = "indrive_estimativa_sem_selos",
-                    fallbackEstimatedOffer = offer
+                    fallbackEstimatedOffer = offer,
+                    winType = windowType
                 )
                 return true
             }
@@ -1172,7 +1175,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             bounds = bounds,
             settings = settings,
             foundOfferPackages = foundOfferPackages,
-            source = if (offer.metricsEstimated) "A11Y-EST" else "A11Y"
+            source = if (offer.metricsEstimated) "A11Y-EST" else "A11Y",
+            winType = windowType
         )
     }
 
@@ -1182,7 +1186,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         settings: DriverSettings,
         triggerReason: String = "arvore_vazia",
         fallbackEstimatedOffer: RideOffer? = null,
-        pauseOnlyFor99Clicker: Boolean = false
+        pauseOnlyFor99Clicker: Boolean = false,
+        winType: Int = AccessibilityWindowInfo.TYPE_APPLICATION
     ) {
         val appName = DriverSettings.appNameFromPackage(pkg)
         val appKey = appSlotKey(pkg)
@@ -1200,7 +1205,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                             bounds = bounds,
                             settings = getSettingsFast(),
                             foundOfferPackages = null,
-                            source = "A11Y-EST"
+                            source = "A11Y-EST",
+                            winType = winType
                         )
                     }
                 }
@@ -1263,29 +1269,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             return
         }
 
-        val dm = resources.displayMetrics
-        val (fullW, fullH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
-                val maxBounds = wm.maximumWindowMetrics.bounds
-                if (maxBounds.width() > 0 && maxBounds.height() > 0) {
-                    maxBounds.width() to maxBounds.height()
-                } else {
-                    dm.widthPixels to dm.heightPixels
-                }
-            } catch (_: Throwable) {
-                dm.widthPixels to dm.heightPixels
-            }
-        } else {
-            dm.widthPixels to dm.heightPixels
-        }
-        val rawBoundsValid = bounds.width() >= 260 && bounds.height() >= 260
-        val effectiveBounds = if (rawBoundsValid) {
-            bounds
-        } else {
-            last99WindowBounds?.takeIf { appName == "99" && it.width() >= 260 && it.height() >= 260 }
-                ?: Rect(0, 0, fullW, fullH)
-        }
+        val (fullW, fullH) = resolveFullDisplaySize()
+        val effectiveBounds = resolveBestAppPaneBounds(pkg, bounds, winType)
+            ?: Rect(0, 0, fullW, fullH)
         val region = TabletSplitOcrExtractor.resolveRegionForBounds(effectiveBounds, fullW, fullH)
         val minCooldownMs = if (hasOpenAppOverlay) 1_100L else 550L
         val nowMono = SystemClock.elapsedRealtime()
@@ -1641,6 +1627,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         foundOfferPackages: MutableSet<String>?,
         source: String = "A11Y",
         allowEstimatedUpgrade: Boolean = false,
+        winType: Int = AccessibilityWindowInfo.TYPE_APPLICATION,
         onShown: (() -> Unit)? = null
     ): Boolean {
         val now = System.currentTimeMillis()
@@ -1728,11 +1715,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         missedOfferScanCount[appKey] = 0
         foundOfferPackages?.add(appKey)
 
-        val effectiveBounds = if (bounds.width() > 0 && bounds.height() > 0) {
-            bounds
-        } else {
-            val dm = resources.displayMetrics
-            Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        val effectiveBounds = resolveBestAppPaneBounds(pkg, bounds, winType) ?: run {
+            val (fullW, fullH) = resolveFullDisplaySize()
+            Rect(0, 0, fullW, fullH)
         }
 
         val calc = RideCalculator.calculate(offer, settings)
@@ -2709,9 +2694,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         var best99Area: Long = 0L
         var best99IsFloating = true
 
-        val dm = resources.displayMetrics
-        val fullScreenArea = dm.widthPixels.toLong() * dm.heightPixels.toLong()
-
         if (windowList.isEmpty() && activeRoot == null) {
             ClickCertoDiagLog.logThrottled(
                 key = "scan_empty_wins",
@@ -2735,6 +2717,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             )
         }
 
+        val (fullW, fullH) = resolveFullDisplaySize()
+
         // Varre apenas janelas relevantes (99, Uber, InDrive) e prioriza overlays/popups sobre o mapa
         val resolvedEntries = windowList.mapIndexedNotNull { idx, window ->
             val root = try { window.root } catch (_: Exception) { null } ?: return@mapIndexedNotNull null
@@ -2746,13 +2730,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 window.getBoundsInScreen(bounds)
             } catch (_: Exception) {
             }
-            val area = if (bounds.width() > 0 && bounds.height() > 0) {
-                bounds.width().toLong() * bounds.height().toLong()
-            } else fullScreenArea
             val isFloatingOverlay = winType == AccessibilityWindowInfo.TYPE_SYSTEM
             val isSplitPane = winType == AccessibilityWindowInfo.TYPE_APPLICATION &&
-                fullScreenArea > 0L &&
-                area in 1L until (fullScreenArea * 90L / 100L)
+                fullW > 0 &&
+                fullH > 0 &&
+                bounds.width() >= 150 &&
+                bounds.height() >= 150 &&
+                (bounds.width() < (fullW * 0.88f).toInt() || bounds.height() < (fullH * 0.88f).toInt())
             val tier = when {
                 isFloatingOverlay -> 0
                 priorityPkg != null && isSameMonitoredApp(pkg, priorityPkg) -> 1
@@ -2760,6 +2744,31 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
             Triple(Triple(tier, idx, pkg), Triple(window, root, bounds), Triple(isFloatingOverlay, isSplitPane, winType))
         }.sortedWith(compareBy<Triple<Triple<Int, Int, String>, Triple<AccessibilityWindowInfo, AccessibilityNodeInfo, Rect>, Triple<Boolean, Boolean, Int>>> { it.first.first }.thenBy { it.first.second })
+
+        // Registra o painel real (TYPE_APPLICATION) de cada app antes de processar overlays TYPE_SYSTEM,
+        // garantindo que pop-ups e OCR respeitem a divisão do tablet mesmo quando o overlay reportar tela cheia.
+        val scanPaneMap = HashMap<String, Pair<Rect, Boolean>>()
+        for (entry in resolvedEntries) {
+            val pkg = entry.first.third
+            val bounds = entry.second.third
+            val isSplitPane = entry.third.second
+            val winType = entry.third.third
+            if (winType != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            if (bounds.width() < 150 || bounds.height() < 150) continue
+            val appKey = appSlotKey(pkg)
+            val existing = scanPaneMap[appKey]
+            val candidateArea = bounds.width().toLong() * bounds.height().toLong()
+            val existingArea = existing?.first?.let { it.width().toLong() * it.height().toLong() } ?: 0L
+            val shouldReplace = existing == null ||
+                (isSplitPane && !existing.second) ||
+                (isSplitPane == existing.second && candidateArea > existingArea)
+            if (shouldReplace) {
+                scanPaneMap[appKey] = Rect(bounds) to isSplitPane
+            }
+        }
+        for ((appKey, pair) in scanPaneMap) {
+            appPaneBoundsByKey[appKey] = pair.first
+        }
 
         for (entry in resolvedEntries) {
             val idx = entry.first.second
@@ -2862,6 +2871,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 )
             }
         }
+
+        appPaneBoundsByKey.keys.retainAll(visiblePackages)
 
         if (any99Visible) {
             if (best99Bounds != null) {
@@ -3151,27 +3162,99 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun resolveFullDisplaySize(): Pair<Int, Int> {
+        val dm = resources.displayMetrics
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+                val maxBounds = wm.maximumWindowMetrics.bounds
+                if (maxBounds.width() > 0 && maxBounds.height() > 0) {
+                    return maxBounds.width() to maxBounds.height()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return dm.widthPixels to dm.heightPixels
+    }
+
+    private fun isNearFullScreenBounds(bounds: Rect, fullW: Int, fullH: Int): Boolean {
+        if (fullW <= 0 || fullH <= 0) return false
+        return bounds.width() >= (fullW * 0.88f).toInt() && bounds.height() >= (fullH * 0.88f).toInt()
+    }
+
+    private fun resolveBestAppPaneBounds(
+        pkg: String,
+        candidateBounds: Rect?,
+        winType: Int = AccessibilityWindowInfo.TYPE_APPLICATION
+    ): Rect? {
+        val (fullW, fullH) = resolveFullDisplaySize()
+        val appKey = appSlotKey(pkg)
+        val paneBounds = appPaneBoundsByKey[appKey] ?: findWindowBounds(pkg)
+        if (paneBounds != null && paneBounds.width() >= 150 && paneBounds.height() >= 150) {
+            val paneIsSplit = !isNearFullScreenBounds(paneBounds, fullW, fullH)
+            val candidateInvalid = candidateBounds == null || candidateBounds.width() < 150 || candidateBounds.height() < 150
+            val candidateIsFullscreen = candidateBounds != null && isNearFullScreenBounds(candidateBounds, fullW, fullH)
+            val candidateCrossesPane = candidateBounds != null && !paneBounds.contains(candidateBounds)
+            if (paneIsSplit && (candidateInvalid || winType == AccessibilityWindowInfo.TYPE_SYSTEM || candidateIsFullscreen || candidateCrossesPane)) {
+                return Rect(paneBounds)
+            }
+        }
+        if (candidateBounds != null && candidateBounds.width() >= 150 && candidateBounds.height() >= 150) {
+            return Rect(candidateBounds)
+        }
+        if (paneBounds != null && paneBounds.width() > 0 && paneBounds.height() > 0) {
+            return Rect(paneBounds)
+        }
+        if (DriverSettings.is99Package(pkg)) {
+            last99WindowBounds?.takeIf { it.width() >= 150 && it.height() >= 150 }?.let { return Rect(it) }
+        }
+        return null
+    }
+
     private fun findWindowBounds(packageName: String): Rect? {
+        val (fullW, fullH) = resolveFullDisplaySize()
         val windowList = try { windows } catch (_: Exception) { emptyList() }
-        var bestRect: Rect? = null
-        var bestArea = 0L
+        var bestSplitAppRect: Rect? = null
+        var bestSplitAppArea = 0L
+        var bestAppRect: Rect? = null
+        var bestAppArea = 0L
+        var bestOtherRect: Rect? = null
+        var bestOtherArea = 0L
+
         for (window in windowList) {
             val root = try { window.root } catch (_: Exception) { null } ?: continue
             val pkg = resolveWindowPackageName(window, root, packageName) ?: continue
-            if (isSameMonitoredApp(pkg, packageName)) {
-                val r = Rect()
-                try {
-                    window.getBoundsInScreen(r)
-                } catch (_: Exception) {
+            if (!isSameMonitoredApp(pkg, packageName)) continue
+            val winType = try { window.type } catch (_: Exception) { AccessibilityWindowInfo.TYPE_APPLICATION }
+            val r = Rect()
+            try {
+                window.getBoundsInScreen(r)
+            } catch (_: Exception) {
+            }
+            if (r.width() <= 0 || r.height() <= 0) continue
+            val area = r.width().toLong() * r.height().toLong()
+            if (winType == AccessibilityWindowInfo.TYPE_APPLICATION && r.width() >= 150 && r.height() >= 150) {
+                if (!isNearFullScreenBounds(r, fullW, fullH) && area > bestSplitAppArea) {
+                    bestSplitAppArea = area
+                    bestSplitAppRect = Rect(r)
                 }
-                val area = if (r.width() > 0 && r.height() > 0) r.width().toLong() * r.height().toLong() else 0L
-                if (area > bestArea) {
-                    bestArea = area
-                    bestRect = r
+                if (area > bestAppArea) {
+                    bestAppArea = area
+                    bestAppRect = Rect(r)
                 }
+            } else if (area > bestOtherArea) {
+                bestOtherArea = area
+                bestOtherRect = Rect(r)
             }
         }
-        if (bestRect != null) return bestRect
+        if (bestSplitAppRect != null) return bestSplitAppRect
+        if (bestAppRect != null) return bestAppRect
+
+        val cachedPane = appPaneBoundsByKey[appSlotKey(packageName)]
+        if (cachedPane != null && cachedPane.width() >= 150 && cachedPane.height() >= 150 && !isNearFullScreenBounds(cachedPane, fullW, fullH)) {
+            return Rect(cachedPane)
+        }
+
         val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
         val activePkg = resolveWindowPackageName(null, activeRoot, packageName)
         if (activeRoot != null && isSameMonitoredApp(activePkg, packageName)) {
@@ -3180,9 +3263,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 activeRoot.getBoundsInScreen(r)
             } catch (_: Exception) {
             }
-            if (r.width() > 0 && r.height() > 0) return r
+            if (r.width() > 0 && r.height() > 0) {
+                if (cachedPane != null && !isNearFullScreenBounds(cachedPane, fullW, fullH) && isNearFullScreenBounds(r, fullW, fullH)) {
+                    return Rect(cachedPane)
+                }
+                return r
+            }
         }
-        return null
+        return bestOtherRect ?: cachedPane?.let { Rect(it) }
     }
 
     private fun dispatchTapInBounds(bounds: Rect, xRatio: Float, yRatio: Float) {
@@ -3239,6 +3327,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         estimatedA11yOfferApps.clear()
         ocrNoMatchCountByApp.clear()
         activeOfferRideKey.clear()
+        appPaneBoundsByKey.clear()
         floatingClicker?.hide(preserveSavedState = true)
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
@@ -3272,6 +3361,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         estimatedA11yOfferApps.clear()
         ocrNoMatchCountByApp.clear()
         activeOfferRideKey.clear()
+        appPaneBoundsByKey.clear()
         floatingClicker?.hide(preserveSavedState = true)
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
@@ -3310,6 +3400,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         estimatedA11yOfferApps.clear()
         ocrNoMatchCountByApp.clear()
         activeOfferRideKey.clear()
+        appPaneBoundsByKey.clear()
         ocrExtractor.close()
         if (KeepAliveAutomationService.shouldKeepAlive(applicationContext)) {
             KeepAliveAutomationService.sync(applicationContext)
