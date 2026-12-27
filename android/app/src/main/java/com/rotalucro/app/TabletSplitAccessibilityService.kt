@@ -381,7 +381,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 return
             }
             scheduleBackgroundScan(force = false)
-            handler.postDelayed(this, 200L)
+            handler.postDelayed(this, 110L)
         }
     }
 
@@ -393,7 +393,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (!foregroundWatchActive) {
             foregroundWatchActive = true
             handler.removeCallbacks(foregroundWatchRunnable)
-            handler.postDelayed(foregroundWatchRunnable, 200L)
+            handler.postDelayed(foregroundWatchRunnable, 110L)
         }
     }
 
@@ -1287,7 +1287,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 ?: Rect(0, 0, fullW, fullH)
         }
         val region = TabletSplitOcrExtractor.resolveRegionForBounds(effectiveBounds, fullW, fullH)
-        val minCooldownMs = 1_800L
+        val minCooldownMs = if (hasOpenAppOverlay) 1_100L else 550L
         val nowMono = SystemClock.elapsedRealtime()
         val lastAttempt = lastOcrAttemptByRegionMs[region.name] ?: 0L
         if (lastAttempt > 0L && (nowMono - lastAttempt) < minCooldownMs) {
@@ -1736,12 +1736,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         val calc = RideCalculator.calculate(offer, settings)
-        perAppDiagStatus[appName] = "$appName [$source]: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
-        updateCombinedDiagStatus()
-        ClickCertoDiagLog.log(
-            if (source.startsWith("OCR")) "OCR" else if (appName == "99") "99" else "OFERTA",
-            "$appName oferta detectada [$source]: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category}, ${calc.totalDistanceKm.let { String.format(Locale.US, "%.1f", it) }}km, ${RideCalculator.formatBRL(calc.grossPerKm)}/km, ${RideCalculator.formatBRL(calc.grossPerHour)}/h, Líq ${RideCalculator.formatBRL(calc.netProfitBRL)})"
-        )
 
         // Pausa o clicador autônomo IMEDIATAMENTE antes de exibir o pop-up (mínimo 10s na 99 Motorista)
         if (appName == "99") {
@@ -1752,10 +1746,6 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente na main thread livre
         if (::overlayManager.isInitialized) {
-            ClickCertoDiagLog.log(
-                "POPUP",
-                "Enviando para FloatingOverlayManager [$source]: $appName ${RideCalculator.formatBRL(offer.fareBRL)} (${calc.verdict.name}, bounds=${effectiveBounds.left},${effectiveBounds.top} ${effectiveBounds.width()}x${effectiveBounds.height()})"
-            )
             overlayManager.showSemaphorePopup(
                 packageName = appKey,
                 windowBounds = effectiveBounds,
@@ -1792,16 +1782,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             ClickCertoDiagLog.log("POPUP", "ERRO: overlayManager não inicializado para $appName")
         }
 
-        // Reinicia o timer de fechamento automático (teto de segurança; normalmente fecha assim que a corrida sai da tela)
-        synchronized(dismissLock) {
-            dismissRunnables.remove(appKey)?.let { handler.removeCallbacks(it) }
-            val dismissTask = Runnable { dismissOverlayTracking(appKey) }
-            dismissRunnables[appKey] = dismissTask
-            handler.postDelayed(dismissTask, 18_000L)
-        }
-        ensureForegroundWatchdog()
-
-        // 2) Leitura em voz alta suave (apenas 1 vez a cada 30 segundos para a mesma corrida)
+        // 2) Dispara leitura em voz alta imediatamente após o pop-up (sem esperar logs/formatação)
         val lastSpokenSame = recentOfferSpokenMs[rideIdentityKey] ?: 0L
         val alreadySpokenSame = (lastSpokenSame > 0L && (now - lastSpokenSame) < sameRideCooldownMs) ||
             ((lastSpokenSignatureByPkg[appKey] == signature || lastSpokenSignatureByPkg[appKey] == rideIdentityKey) &&
@@ -1820,13 +1801,26 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 recentOfferSpokenMs[rideIdentityKey] = now
                 lastSpokenSignatureByPkg[appKey] = rideIdentityKey
                 lastSpokenSignatureAtMs[appKey] = now
-                ClickCertoDiagLog.log(
-                    "VOZ",
-                    "Solicitação enviada ao RideVoiceSpeaker [$source]: $appName ${RideCalculator.formatBRL(offer.fareBRL)} (${calc.verdict.name})"
-                )
                 voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName, rideKey = rideIdentityKey)
             }
         }
+
+        // Diagnóstico e status atualizados após pop-up e voz já terem sido disparados
+        perAppDiagStatus[appName] = "$appName [$source]: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category})"
+        updateCombinedDiagStatus()
+        ClickCertoDiagLog.log(
+            if (source.startsWith("OCR")) "OCR" else if (appName == "99") "99" else "OFERTA",
+            "$appName oferta detectada [$source]: ${RideCalculator.formatBRL(offer.fareBRL)} (${offer.category}, ${calc.totalDistanceKm.let { String.format(Locale.US, "%.1f", it) }}km, ${RideCalculator.formatBRL(calc.grossPerKm)}/km, ${RideCalculator.formatBRL(calc.grossPerHour)}/h, Líq ${RideCalculator.formatBRL(calc.netProfitBRL)})"
+        )
+
+        // Reinicia o timer de fechamento automático (teto de segurança; normalmente fecha assim que a corrida sai da tela)
+        synchronized(dismissLock) {
+            dismissRunnables.remove(appKey)?.let { handler.removeCallbacks(it) }
+            val dismissTask = Runnable { dismissOverlayTracking(appKey) }
+            dismissRunnables[appKey] = dismissTask
+            handler.postDelayed(dismissTask, 18_000L)
+        }
+        ensureForegroundWatchdog()
 
         // 3) Histórico (busca GPS em segundo plano para nunca atrasar o pop-up)
         val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
@@ -2966,8 +2960,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private fun scheduleBurstFollowUp() {
         handler.removeCallbacks(burstScanFast)
         handler.removeCallbacks(burstScanFollow)
-        handler.postDelayed(burstScanFast, 120L)
-        handler.postDelayed(burstScanFollow, 320L)
+        handler.postDelayed(burstScanFast, 50L)
+        handler.postDelayed(burstScanFollow, 150L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -3142,8 +3136,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val isOverlayOpenForEvent = ::overlayManager.isInitialized && appKey in overlayManager.getActivePackages()
         val minIntervalMs = when {
             isWindowChange || hasOfferCue -> 0L
-            isOverlayOpenForEvent -> 160L
-            else -> 50L
+            isOverlayOpenForEvent -> 90L
+            else -> 20L
         }
         if (minIntervalMs > 0L) {
             val lastPkgScan = lastScanByPackageMs[appKey] ?: 0L

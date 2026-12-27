@@ -15,7 +15,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
 
     companion object {
         const val SAME_RIDE_SPEECH_COOLDOWN_MS = 30_000L
-        private const val SOFT_SPEECH_RATE = 0.94f
+        private const val SOFT_SPEECH_RATE = 1.06f
         private const val SOFT_SPEECH_PITCH = 0.96f
     }
 
@@ -41,7 +41,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             } else {
                 ClickCertoDiagLog.log("VOZ", "TTS inicializado com sucesso (pt-BR, code=$result)")
             }
-            applySofterVoiceProfile(tts)
+            applySofterVoiceProfile(tts, RideStorage.loadSettings(appContext), force = true)
             isReady = true
             initFailed = false
             val queued = synchronized(pendingQueue) {
@@ -62,8 +62,18 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     @Volatile
     private var lastLoggedVoiceConfig: String = ""
 
-    private fun applySofterVoiceProfile(engine: TextToSpeech?) {
+    @Volatile
+    private var appliedVoiceGender: String? = null
+
+    private fun applySofterVoiceProfile(
+        engine: TextToSpeech?,
+        settings: DriverSettings,
+        force: Boolean = false
+    ) {
         if (engine == null) return
+        if (!force && appliedVoiceGender == settings.voiceGender) {
+            return
+        }
         try {
             engine.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -83,7 +93,6 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             }
         }
 
-        val settings = RideStorage.loadSettings(appContext)
         val wantMale = settings.voiceGender == "male"
         var matchedExplicitGender = false
         var chosenVoiceName = "default"
@@ -105,13 +114,14 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             matchedExplicitGender -> 1.02f
             else -> 1.04f
         }
-        val targetRate = if (wantMale && !matchedExplicitGender) 0.91f else SOFT_SPEECH_RATE
+        val targetRate = if (wantMale && !matchedExplicitGender) 0.98f else SOFT_SPEECH_RATE
 
         try {
             engine.setSpeechRate(targetRate)
             engine.setPitch(targetPitch)
         } catch (_: Throwable) {
         }
+        appliedVoiceGender = settings.voiceGender
 
         val sig = "${settings.voiceGender}|$chosenVoiceName|$matchedExplicitGender|$targetPitch"
         if (sig != lastLoggedVoiceConfig) {
@@ -181,14 +191,15 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             val loc = voice.locale
             val nameLower = (voice.name ?: "").lowercase(Locale.ROOT)
             if (loc != null && loc.country.equals("BR", ignoreCase = true)) score += 120
-            if (!voice.isNetworkConnectionRequired) score += 80
+            // Prioriza fortemente vozes locais/offline para falar instantaneamente sem atraso de rede.
+            if (!voice.isNetworkConnectionRequired) score += 200 else score -= 400
             if (voice.quality >= Voice.QUALITY_HIGH) score += 60
             else if (voice.quality >= Voice.QUALITY_NORMAL) score += 25
-            if (nameLower.contains("wavenet") || nameLower.contains("neural") || nameLower.contains("natural") || nameLower.contains("network")) {
-                score += 50
+            if (nameLower.contains("wavenet") || nameLower.contains("neural") || nameLower.contains("natural")) {
+                score += 40
             }
             if (nameLower.contains("pt-br-x-") || nameLower.contains("local") || nameLower.contains("high")) {
-                score += 30
+                score += 35
             }
             if (nameLower.contains("robot") || nameLower.contains("espeak") || nameLower.contains("compact")) {
                 score -= 100
@@ -312,11 +323,8 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             recentSpokenByKey[effectiveKey] = now
         }
 
-        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 3_000L) {
-            TextToSpeech.QUEUE_ADD
-        } else {
-            TextToSpeech.QUEUE_FLUSH
-        }
+        // Nova corrida interrompe imediatamente qualquer fala anterior para responder sem atraso.
+        val queueMode = TextToSpeech.QUEUE_FLUSH
         lastSpokenMessage = message
         lastSpokenTimeMs = now
         speakRaw(message, queueMode)
@@ -374,7 +382,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
         try {
             val settings = RideStorage.loadSettings(appContext)
-            applySofterVoiceProfile(tts)
+            if (appliedVoiceGender != settings.voiceGender) {
+                applySofterVoiceProfile(tts, settings, force = true)
+            }
             val boost = settings.voiceVolumeBoost.coerceIn(0.5f, 3.0f)
             val params = Bundle().apply {
                 // KEY_PARAM_VOLUME: 1.0f is standard, 1.5f is +50% louder as requested
@@ -406,6 +416,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             }
             recentSpokenByKey.clear()
             isReady = false
+            appliedVoiceGender = null
             try {
                 tts?.stop()
                 tts?.shutdown()
