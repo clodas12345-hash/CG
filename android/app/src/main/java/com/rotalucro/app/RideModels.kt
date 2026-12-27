@@ -1043,7 +1043,7 @@ object RideStorage {
                 existing.add(0, card)
             }
         }
-        persistCards(context, existing.take(150))
+        persistCards(context, existing.take(500))
         // Arquivo independente para que o mapa de calor fique salvo mesmo após excluir corridas
         upsertHeatmapArchive(context, card)
     }
@@ -1093,19 +1093,28 @@ object RideStorage {
             .apply()
     }
 
-    fun clearFilteredCards(context: Context, appFilter: String, decisionFilter: String): Int {
+    fun clearFilteredCards(
+        context: Context,
+        appFilter: String,
+        decisionFilter: String,
+        periodFilter: String = "ALL",
+        customDayKey: String? = null
+    ): Int {
         // Garante preservação do mapa de calor antes de limpar itens filtrados
         loadHeatmapCards(context)
         val existing = loadCards(context)
         if (existing.isEmpty()) return 0
-        if (appFilter == "ALL" && decisionFilter == "ALL") {
+        val noPeriodFilter = periodFilter == "ALL" && customDayKey.isNullOrBlank()
+        if (appFilter == "ALL" && decisionFilter == "ALL" && noPeriodFilter) {
             clearAllCards(context)
             return existing.size
         }
+        val nowMs = System.currentTimeMillis()
         val kept = existing.filterNot { card ->
             val appMatch = appFilter == "ALL" || card.offer.appName.equals(appFilter, ignoreCase = true)
             val decMatch = decisionFilter == "ALL" || card.decision == decisionFilter
-            appMatch && decMatch
+            val dateMatch = matchesHistoryPeriod(card.offer.timestamp, periodFilter, customDayKey, nowMs)
+            appMatch && decMatch && dateMatch
         }
         val removed = existing.size - kept.size
         if (removed > 0) {
@@ -1222,35 +1231,53 @@ object RideStorage {
         }
     }
 
-    fun filterCardsByPeriod(
-        cards: List<SavedRideCard>,
+    fun matchesHistoryPeriod(
+        timestampMs: Long,
         period: String,
+        customDayKey: String? = null,
         nowMs: Long = System.currentTimeMillis()
-    ): List<SavedRideCard> {
-        val clean = dedupeCardsForStats(cards)
+    ): Boolean {
+        if (!customDayKey.isNullOrBlank() || period.equals("CUSTOM_DAY", ignoreCase = true)) {
+            if (customDayKey.isNullOrBlank()) return true
+            return dayKeyFromTimestamp(timestampMs) == customDayKey
+        }
         return when (period.uppercase(Locale.ROOT)) {
-            "TODAY" -> {
-                val key = todayDayKey(nowMs)
-                clean.filter { dayKeyFromTimestamp(it.offer.timestamp) == key }
-            }
-            "YESTERDAY" -> {
-                val key = yesterdayDayKey(nowMs)
-                clean.filter { dayKeyFromTimestamp(it.offer.timestamp) == key }
-            }
-            "7D" -> {
-                val cal = Calendar.getInstance().apply {
+            "TODAY" -> dayKeyFromTimestamp(timestampMs) == todayDayKey(nowMs)
+            "YESTERDAY" -> dayKeyFromTimestamp(timestampMs) == yesterdayDayKey(nowMs)
+            "7D", "WEEK" -> {
+                val cutoff = Calendar.getInstance().apply {
                     timeInMillis = nowMs
                     add(Calendar.DAY_OF_YEAR, -6)
                     set(Calendar.HOUR_OF_DAY, 0)
                     set(Calendar.MINUTE, 0)
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
-                }
-                val cutoff = cal.timeInMillis
-                clean.filter { it.offer.timestamp >= cutoff }
+                }.timeInMillis
+                timestampMs >= cutoff
             }
-            else -> clean
+            "30D", "MONTH" -> {
+                val cutoff = Calendar.getInstance().apply {
+                    timeInMillis = nowMs
+                    add(Calendar.DAY_OF_YEAR, -29)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                timestampMs >= cutoff
+            }
+            else -> true
         }
+    }
+
+    fun filterCardsByPeriod(
+        cards: List<SavedRideCard>,
+        period: String,
+        nowMs: Long = System.currentTimeMillis(),
+        customDayKey: String? = null
+    ): List<SavedRideCard> {
+        val clean = dedupeCardsForStats(cards)
+        return clean.filter { matchesHistoryPeriod(it.offer.timestamp, period, customDayKey, nowMs) }
     }
 
     fun getAvailableDayKeysFromCards(

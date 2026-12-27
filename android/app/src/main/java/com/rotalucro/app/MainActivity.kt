@@ -3,6 +3,7 @@ package com.rotalucro.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DatePickerDialog
 import android.app.Dialog
 import android.app.TimePickerDialog
 import android.content.ClipData
@@ -92,6 +93,8 @@ class MainActivity : AppCompatActivity() {
     // History filters matching preview
     private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
     private var historyDecisionFilter: String = "ALL" // ALL | ACCEPTED | REJECTED
+    private var historyPeriodFilter: String = "ALL" // ALL | TODAY | YESTERDAY | WEEK | MONTH | CUSTOM_DAY
+    private var historyCustomDayKey: String? = null // yyyy-MM-dd
 
     // Day comparison & hourly analysis state
     private var selectedKpiPeriod: String = "TODAY" // "TODAY" | "YESTERDAY" | "7D" | "ALL"
@@ -241,10 +244,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnClearHistory.setOnClickListener {
+            val nowMs = System.currentTimeMillis()
             val matchingCount = cachedCards.count { c ->
                 val appMatch = historyAppFilter == "ALL" || c.offer.appName.equals(historyAppFilter, ignoreCase = true)
                 val decMatch = historyDecisionFilter == "ALL" || c.decision == historyDecisionFilter
-                appMatch && decMatch
+                val periodMatch = RideStorage.matchesHistoryPeriod(
+                    c.offer.timestamp,
+                    historyPeriodFilter,
+                    historyCustomDayKey,
+                    nowMs
+                )
+                appMatch && decMatch && periodMatch
             }
             if (matchingCount == 0) {
                 Toast.makeText(this, "Nenhuma corrida neste filtro para limpar", Toast.LENGTH_SHORT).show()
@@ -256,12 +266,19 @@ class MainActivity : AppCompatActivity() {
                 "REJECTED" -> "somente corridas recusadas"
                 else -> "todas as corridas (aceitas e recusadas)"
             }
-            val msg = "Deseja limpar $decDesc de $appDesc ($matchingCount registro${if (matchingCount == 1) "" else "s"})? As demais e o mapa de calor continuarão salvos."
+            val periodDesc = describeActiveHistoryPeriod(nowMs)
+            val msg = "Deseja limpar $decDesc de $appDesc no período \"$periodDesc\" ($matchingCount registro${if (matchingCount == 1) "" else "s"})? As demais e o mapa de calor continuarão salvos."
             AlertDialog.Builder(this)
                 .setTitle("Limpar histórico")
                 .setMessage(msg)
                 .setPositiveButton("Limpar") { _, _ ->
-                    val removed = RideStorage.clearFilteredCards(this, historyAppFilter, historyDecisionFilter)
+                    val removed = RideStorage.clearFilteredCards(
+                        context = this,
+                        appFilter = historyAppFilter,
+                        decisionFilter = historyDecisionFilter,
+                        periodFilter = historyPeriodFilter,
+                        customDayKey = historyCustomDayKey
+                    )
                     refreshHistoryAndHeatmap()
                     Toast.makeText(this, "$removed registro${if (removed == 1) "" else "s"} removido${if (removed == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
                 }
@@ -473,6 +490,14 @@ class MainActivity : AppCompatActivity() {
         binding.btnFilterDecAccepted.setOnClickListener { setHistoryDecisionFilter("ACCEPTED") }
         binding.btnFilterDecRejected.setOnClickListener { setHistoryDecisionFilter("REJECTED") }
 
+        binding.btnFilterPeriodAll.setOnClickListener { setHistoryPeriodFilter("ALL") }
+        binding.btnFilterPeriodToday.setOnClickListener { setHistoryPeriodFilter("TODAY") }
+        binding.btnFilterPeriodYesterday.setOnClickListener { setHistoryPeriodFilter("YESTERDAY") }
+        binding.btnFilterPeriodWeek.setOnClickListener { setHistoryPeriodFilter("WEEK") }
+        binding.btnFilterPeriodMonth.setOnClickListener { setHistoryPeriodFilter("MONTH") }
+        binding.btnFilterPickCalendarDay.setOnClickListener { showHistoryCalendarPicker() }
+        binding.btnFilterClearCalendarDay.setOnClickListener { setHistoryPeriodFilter("ALL") }
+
         // Barra Flutuante Multi-Ponto (estilo foto)
         binding.btnToggleFloatingBar.setOnClickListener {
             if (!isAccessibilityEnabled() || !TabletSplitAccessibilityService.isServiceRunning) {
@@ -604,6 +629,65 @@ class MainActivity : AppCompatActivity() {
         renderHistoryCards(cachedCards)
     }
 
+    private fun setHistoryPeriodFilter(period: String) {
+        historyPeriodFilter = period
+        if (period != "CUSTOM_DAY") {
+            historyCustomDayKey = null
+        }
+        updateHistoryFilterButtons()
+        renderHistoryCards(cachedCards)
+    }
+
+    private fun showHistoryCalendarPicker() {
+        val cal = Calendar.getInstance()
+        val existingKey = historyCustomDayKey
+        if (!existingKey.isNullOrBlank()) {
+            val parts = existingKey.split("-")
+            if (parts.size == 3) {
+                val y = parts[0].toIntOrNull()
+                val m = parts[1].toIntOrNull()
+                val d = parts[2].toIntOrNull()
+                if (y != null && m != null && d != null) {
+                    cal.set(y, (m - 1).coerceIn(0, 11), d.coerceIn(1, 31))
+                }
+            }
+        }
+        val dialog = DatePickerDialog(
+            this,
+            { _, year, month, dayOfMonth ->
+                historyCustomDayKey = String.format(
+                    Locale.US,
+                    "%04d-%02d-%02d",
+                    year,
+                    month + 1,
+                    dayOfMonth
+                )
+                historyPeriodFilter = "CUSTOM_DAY"
+                updateHistoryFilterButtons()
+                renderHistoryCards(cachedCards)
+            },
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+        dialog.datePicker.maxDate = System.currentTimeMillis()
+        dialog.show()
+    }
+
+    private fun describeActiveHistoryPeriod(nowMs: Long = System.currentTimeMillis()): String {
+        val customKey = historyCustomDayKey
+        if (historyPeriodFilter == "CUSTOM_DAY" && !customKey.isNullOrBlank()) {
+            return RideStorage.formatDayLabel(customKey, nowMs)
+        }
+        return when (historyPeriodFilter) {
+            "TODAY" -> "Hoje"
+            "YESTERDAY" -> "Ontem"
+            "WEEK" -> "Semana (7 dias)"
+            "MONTH" -> "Mês (30 dias)"
+            else -> "Tudo"
+        }
+    }
+
     private fun styleSegmented(view: TextView, active: Boolean) {
         if (active) {
             view.setBackgroundResource(R.drawable.bg_segmented_active)
@@ -662,6 +746,26 @@ class MainActivity : AppCompatActivity() {
         styleSegmented(binding.btnFilterDecAll, historyDecisionFilter == "ALL")
         styleSegmented(binding.btnFilterDecAccepted, historyDecisionFilter == "ACCEPTED")
         styleSegmented(binding.btnFilterDecRejected, historyDecisionFilter == "REJECTED")
+
+        val customKey = historyCustomDayKey
+        val isCustomDay = historyPeriodFilter == "CUSTOM_DAY" && !customKey.isNullOrBlank()
+        styleSegmented(binding.btnFilterPeriodAll, !isCustomDay && historyPeriodFilter == "ALL")
+        styleSegmented(binding.btnFilterPeriodToday, !isCustomDay && historyPeriodFilter == "TODAY")
+        styleSegmented(binding.btnFilterPeriodYesterday, !isCustomDay && historyPeriodFilter == "YESTERDAY")
+        styleSegmented(binding.btnFilterPeriodWeek, !isCustomDay && historyPeriodFilter == "WEEK")
+        styleSegmented(binding.btnFilterPeriodMonth, !isCustomDay && historyPeriodFilter == "MONTH")
+
+        if (isCustomDay && customKey != null) {
+            val parts = customKey.split("-")
+            val brDate = if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else customKey
+            binding.btnFilterPickCalendarDay.text = "📅 Dia: $brDate (Trocar)"
+            binding.btnFilterPickCalendarDay.setTextColor(Color.parseColor("#38BDF8"))
+            binding.btnFilterClearCalendarDay.visibility = View.VISIBLE
+        } else {
+            binding.btnFilterPickCalendarDay.text = "📅 Escolher dia no calendário"
+            binding.btnFilterPickCalendarDay.setTextColor(Color.parseColor("#E2E8F0"))
+            binding.btnFilterClearCalendarDay.visibility = View.GONE
+        }
     }
 
     private fun showAboutDialog() {
@@ -3043,15 +3147,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openRouteInMaps(origin: String, destination: String) {
-        val d = Uri.encode(destination)
+        val cleanOrigin = origin.trim()
+        val cleanDest = destination.trim()
+        val o = Uri.encode(cleanOrigin)
+        val d = Uri.encode(cleanDest)
+        val url = if (cleanOrigin.isNotEmpty() && isLocatableAddress(cleanOrigin)) {
+            "https://www.google.com/maps/dir/?api=1&origin=$o&destination=$d&travelmode=driving"
+        } else {
+            "https://www.google.com/maps/dir/?api=1&destination=$d&travelmode=driving"
+        }
         try {
-            val intent = Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$d&travelmode=driving")
-            )
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             startActivity(intent)
         } catch (_: Exception) {
-            Toast.makeText(this, "Não foi possível abrir a rota no mapa", Toast.LENGTH_SHORT).show()
+            try {
+                val fallbackUrl = if (cleanOrigin.isNotEmpty() && isLocatableAddress(cleanOrigin)) {
+                    "https://maps.google.com/maps?saddr=$o&daddr=$d&dirflg=d"
+                } else {
+                    "https://maps.google.com/maps?daddr=$d&dirflg=d"
+                }
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Não foi possível abrir a rota no mapa", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -3070,16 +3188,77 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun buildHistoryDayHeaderView(
+        container: LinearLayout,
+        dayKey: String,
+        dayCards: List<SavedRideCard>,
+        nowMs: Long,
+        isFirst: Boolean
+    ): View {
+        val density = resources.displayMetrics.density
+        val padH = (12 * density).toInt()
+        val padV = (8 * density).toInt()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_dark_card_inner)
+            setPadding(padH, padV, padH, padV)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = if (isFirst) 0 else (10 * density).toInt()
+                bottomMargin = (8 * density).toInt()
+            }
+        }
+        val tvDay = TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            text = RideStorage.formatDayLabel(dayKey, nowMs)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val acceptedCards = dayCards.filter { it.decision == "ACCEPTED" }
+        val countWord = if (dayCards.size == 1) "corrida" else "corridas"
+        val summaryStr = if (acceptedCards.isNotEmpty()) {
+            val acceptedGross = acceptedCards.sumOf { it.offer.fareBRL }
+            "${dayCards.size} $countWord · ${acceptedCards.size} aceita${if (acceptedCards.size == 1) "" else "s"} (${RideCalculator.formatBRL(acceptedGross)})"
+        } else {
+            "${dayCards.size} $countWord"
+        }
+        val tvStats = TextView(this).apply {
+            text = summaryStr
+            setTextColor(Color.parseColor(if (acceptedCards.isNotEmpty()) "#34D399" else "#94A3B8"))
+            textSize = 11.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        row.addView(tvDay)
+        row.addView(tvStats)
+        return row
+    }
+
     private fun renderHistoryCards(cards: List<SavedRideCard>) {
         historyDirty = false
+        val nowMs = System.currentTimeMillis()
         val filtered = cards.filter { c ->
             val appMatch = historyAppFilter == "ALL" || c.offer.appName.equals(historyAppFilter, ignoreCase = true)
             val decMatch = historyDecisionFilter == "ALL" || c.decision == historyDecisionFilter
-            appMatch && decMatch
-        }
+            val periodMatch = RideStorage.matchesHistoryPeriod(
+                c.offer.timestamp,
+                historyPeriodFilter,
+                historyCustomDayKey,
+                nowMs
+            )
+            appMatch && decMatch && periodMatch
+        }.sortedByDescending { it.offer.timestamp }
 
         val countWord = if (filtered.size == 1) "cartão registrado" else "cartões registrados"
-        binding.tvHistoryCountSubtitle.text = "${filtered.size} $countWord com endereço, nota e lucro líquido"
+        val periodSuffix = if (historyPeriodFilter == "ALL" && historyCustomDayKey.isNullOrBlank()) {
+            ""
+        } else {
+            " · ${describeActiveHistoryPeriod(nowMs)}"
+        }
+        binding.tvHistoryCountSubtitle.text = "${filtered.size} $countWord$periodSuffix"
 
         val container = binding.llSavedCardsContainer
         container.removeAllViews()
@@ -3091,8 +3270,19 @@ class MainActivity : AppCompatActivity() {
         binding.tvSavedCardsEmpty.visibility = View.GONE
 
         val dateFmt = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
-        filtered.take(40).forEach { c ->
-            val itemView = layoutInflater.inflate(R.layout.item_saved_ride_card, container, false)
+        val visibleCards = filtered.take(150)
+        val groupedByDay = linkedMapOf<String, MutableList<SavedRideCard>>()
+        for (card in visibleCards) {
+            val dKey = RideStorage.dayKeyFromTimestamp(card.offer.timestamp)
+            groupedByDay.getOrPut(dKey) { mutableListOf() }.add(card)
+        }
+
+        var isFirstDayHeader = true
+        groupedByDay.forEach { (dayKey, dayCards) ->
+            container.addView(buildHistoryDayHeaderView(container, dayKey, dayCards, nowMs, isFirstDayHeader))
+            isFirstDayHeader = false
+            dayCards.forEach { c ->
+                val itemView = layoutInflater.inflate(R.layout.item_saved_ride_card, container, false)
             val root = itemView.findViewById<LinearLayout>(R.id.cardRootContainer)
             val tvHeader = itemView.findViewById<TextView>(R.id.tvCardHeader)
             val tvRating = itemView.findViewById<TextView>(R.id.tvCardRating)
@@ -3226,6 +3416,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             container.addView(itemView)
+            }
         }
     }
 
