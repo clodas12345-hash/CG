@@ -457,12 +457,16 @@ class FloatingOverlayManager(private val context: Context) {
             // Fecha o pop-up ao tocar no próprio cartão OU em qualquer lugar da tela pela 1ª vez
             val shownAtMono = SystemClock.elapsedRealtime()
             view.setOnClickListener {
+                TabletSplitAccessibilityService.notifyInternalOverlayTouch()
                 if (dismissPopupImmediate(packageName)) {
                     onUserDismissed?.invoke(packageName)
                 }
             }
             view.setOnTouchListener { _, event ->
                 val action = event.actionMasked
+                if (action == MotionEvent.ACTION_DOWN) {
+                    TabletSplitAccessibilityService.notifyInternalOverlayTouch()
+                }
                 if (action == MotionEvent.ACTION_OUTSIDE || action == MotionEvent.ACTION_DOWN) {
                     if ((SystemClock.elapsedRealtime() - shownAtMono) >= 120L) {
                         if (dismissPopupImmediate(packageName)) {

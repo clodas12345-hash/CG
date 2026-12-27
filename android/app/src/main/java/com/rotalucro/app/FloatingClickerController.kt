@@ -925,6 +925,7 @@ class FloatingClickerController(
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    TabletSplitAccessibilityService.notifyInternalOverlayTouch()
                     dragStartX = params.x
                     dragStartY = params.y
                     touchStartX = ev.rawX
@@ -1090,6 +1091,7 @@ class FloatingClickerController(
             val half = size / 2f
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    TabletSplitAccessibilityService.notifyInternalOverlayTouch()
                     dragStartX = params.x
                     dragStartY = params.y
                     touchStartX = event.rawX

@@ -191,6 +191,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         fun syncClickerState() {
             currentService?.syncClickerStateFromSettings()
         }
+
+        fun notifyInternalOverlayTouch() {
+            currentService?.markInternalOverlayTouch()
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -243,6 +247,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private var syntheticDownIgnoreUntilMs: Long = 0L
     @Volatile
     private var syntheticUpIgnoreUntilMs: Long = 0L
+    @Volatile
+    private var lastNonTargetInteractionMs: Long = 0L
+    @Volatile
+    private var lastInternalOverlayTouchMs: Long = 0L
+    private val pendingTouchSeq = AtomicLong(0L)
+    private var pendingTouchPauseRunnable: Runnable? = null
     @Volatile
     private var lastClickerActiveState: Boolean = false
     @Volatile
@@ -454,12 +464,108 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         return settings.clickerEnabled || floatingClicker?.isPlaying == true
     }
 
-    private fun registerManualScreenTouch() {
+    private fun cancelPendingTouchPause() {
+        pendingTouchSeq.incrementAndGet()
+        pendingTouchPauseRunnable?.let { handler.removeCallbacks(it) }
+        pendingTouchPauseRunnable = null
+    }
+
+    private fun markNonTargetInteraction() {
+        lastNonTargetInteractionMs = SystemClock.elapsedRealtime()
+        cancelPendingTouchPause()
+    }
+
+    private fun markInternalOverlayTouch() {
+        lastInternalOverlayTouchMs = SystemClock.elapsedRealtime()
+        cancelPendingTouchPause()
+    }
+
+    private fun resolveFocusedWindowPackage(): String? {
+        val windowList = try { windows } catch (_: Exception) { emptyList() }
+        var focusedOtherPkg: String? = null
+        var activeAppPkg: String? = null
+        for (window in windowList) {
+            val winType = try { window.type } catch (_: Exception) { AccessibilityWindowInfo.TYPE_APPLICATION }
+            val root = try { window.root } catch (_: Exception) { null } ?: continue
+            val pkg = resolveWindowPackageName(window, root)
+            if (pkg.isNullOrBlank() || pkg.contains("rotalucro", ignoreCase = true)) {
+                continue
+            }
+            val isFocused = try { window.isFocused } catch (_: Exception) { false }
+            val isActive = try { window.isActive } catch (_: Exception) { false }
+            if (isFocused && winType == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                return pkg
+            }
+            if (isFocused && focusedOtherPkg == null) {
+                focusedOtherPkg = pkg
+            } else if (isActive && winType == AccessibilityWindowInfo.TYPE_APPLICATION && activeAppPkg == null) {
+                activeAppPkg = pkg
+            }
+        }
+        if (!focusedOtherPkg.isNullOrBlank()) return focusedOtherPkg
+        if (!activeAppPkg.isNullOrBlank()) return activeAppPkg
+        val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
+        val activePkg = resolveWindowPackageName(null, activeRoot)
+        if (!activePkg.isNullOrBlank() && !activePkg.contains("rotalucro", ignoreCase = true)) {
+            return activePkg
+        }
+        return null
+    }
+
+    private fun scheduleTargetScopedTouchVerification() {
         val settings = getSettingsFast()
         if (!isAnyClickerActive(settings) || isSensitiveAppActive) return
+        val targetPkg = settings.clickerTargetPackage
+        if (targetPkg.isNullOrBlank()) return
+
+        val seq = pendingTouchSeq.incrementAndGet()
+        pendingTouchPauseRunnable?.let { handler.removeCallbacks(it) }
+        val runnable = Runnable {
+            if (pendingTouchSeq.get() != seq) return@Runnable
+            pendingTouchPauseRunnable = null
+            val currentSettings = getSettingsFast()
+            if (!isAnyClickerActive(currentSettings) || isSensitiveAppActive) return@Runnable
+            val nowMono = SystemClock.elapsedRealtime()
+            if (nowMono <= syntheticDownIgnoreUntilMs) return@Runnable
+            if ((nowMono - lastInternalOverlayTouchMs) <= 280L) return@Runnable
+            if ((nowMono - lastNonTargetInteractionMs) <= 260L) return@Runnable
+
+            val focusedPkg = resolveFocusedWindowPackage()
+            val curTargetPkg = currentSettings.clickerTargetPackage
+            // Só congela/pausa o clicador se o toque ocorreu na tela do app alvo (ex.: 99);
+            // toques na Uber, Waze ou outra janela dividida mantêm o clicador autônomo rodando.
+            if (!focusedPkg.isNullOrBlank() &&
+                !curTargetPkg.isNullOrBlank() &&
+                isSameMonitoredApp(focusedPkg, curTargetPkg)
+            ) {
+                registerManualScreenTouch(curTargetPkg, reason = "toque_tela")
+            }
+        }
+        pendingTouchPauseRunnable = runnable
+        handler.postDelayed(runnable, 120L)
+    }
+
+    private fun registerManualScreenTouch(targetPkg: String? = null, reason: String = "toque") {
+        val settings = getSettingsFast()
+        if (!isAnyClickerActive(settings) || isSensitiveAppActive) return
+        val resolvedTarget = targetPkg ?: settings.clickerTargetPackage
+        if (!resolvedTarget.isNullOrBlank() && DriverSettings.is99Package(resolvedTarget)) {
+            pauseClickerFor99Interaction(settings, reason = reason)
+            return
+        }
         val pauseSec = settings.clickerPauseOnTouchSec.coerceIn(0, 120)
         if (pauseSec <= 0) return
-        touchPausedUntilMs = System.currentTimeMillis() + (pauseSec * 1000L)
+        val targetUntil = System.currentTimeMillis() + (pauseSec * 1000L)
+        if (targetUntil > touchPausedUntilMs) {
+            touchPausedUntilMs = targetUntil
+        }
+        val appLabel = DriverSettings.appNameFromPackage(resolvedTarget.orEmpty())
+        ClickCertoDiagLog.logThrottled(
+            key = "clicker_pause_touch_$appLabel",
+            tag = "CLICADOR",
+            message = "Clicador pausado por ${pauseSec}s ($appLabel · $reason)",
+            minIntervalMs = 2_000L
+        )
     }
 
     private fun pauseClickerFor99Interaction(settings: DriverSettings, reason: String) {
@@ -477,8 +583,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         )
     }
 
-    private fun pauseClickerForRide(appName: String, settings: DriverSettings, reason: String) {
+    private fun pauseClickerForRide(pkg: String, appName: String, settings: DriverSettings, reason: String) {
         if (isSensitiveAppActive) return
+        val targetPkg = settings.clickerTargetPackage
+        if (!targetPkg.isNullOrBlank() && !isSameMonitoredApp(pkg, targetPkg)) {
+            // Oferta em outro app da tela dividida (ex.: Uber) não congela o clicador rodando na 99
+            return
+        }
         val now = System.currentTimeMillis()
         val baseSec = settings.pauseOnRideSec.coerceIn(5, 30)
         // Na 99 Motorista, garante pausa mínima de 10s igual ao toque manual na tela
@@ -503,7 +614,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         was99OfferEvidenceVisible = true
         // Mantém a pausa renovada enquanto o card da 99 estiver tocando/visível na tela (mín. 10s após encerrar).
-        pauseClickerForRide("99", settings, reason)
+        pauseClickerForRide(DriverSettings.PACKAGE_99, "99", settings, reason)
     }
 
     private fun is99IncomingRideCardEvidence(lines: List<String>): Boolean {
@@ -734,8 +845,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 val action = event.actionMasked
                 if (action == MotionEvent.ACTION_OUTSIDE || action == MotionEvent.ACTION_DOWN) {
                     val nowMono = SystemClock.elapsedRealtime()
-                    if (nowMono > syntheticDownIgnoreUntilMs) {
-                        registerManualScreenTouch()
+                    if (nowMono > syntheticDownIgnoreUntilMs && (nowMono - lastInternalOverlayTouchMs) > 280L) {
+                        scheduleTargetScopedTouchVerification()
                     }
                 }
                 false
@@ -779,6 +890,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private fun removeTouchWatcherImmediate() {
+        cancelPendingTouchPause()
         val view = touchWatcherView ?: return
         val wm = touchWatcherWm
         touchWatcherView = null
@@ -806,8 +918,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (pm != null && !pm.isInteractive) return false
         val safeDuration = durationMs.coerceIn(20L, 10_000L)
         val nowMono = SystemClock.elapsedRealtime()
-        syntheticDownIgnoreUntilMs = nowMono + 320L
-        syntheticUpIgnoreUntilMs = nowMono + safeDuration + 450L
+        syntheticDownIgnoreUntilMs = nowMono + 450L
+        syntheticUpIgnoreUntilMs = nowMono + safeDuration + 700L
         return try {
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, safeDuration))
@@ -1727,7 +1839,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             was99OfferEvidenceVisible = true
             last99OfferCuePauseMs = now
         }
-        pauseClickerForRide(appName, settings, source)
+        pauseClickerForRide(pkg, appName, settings, source)
 
         // 1) PRIORIDADE MÁXIMA: exibe o pop-up flutuante imediatamente na main thread livre
         if (::overlayManager.isInitialized) {
@@ -3020,6 +3132,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         if (eventPkg == null) {
+            if (!rawEventPkg.isNullOrBlank() &&
+                rawEventPkg != "android" &&
+                rawEventPkg != "com.android.systemui" &&
+                !rawEventPkg.contains("rotalucro", ignoreCase = true) &&
+                (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                    eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
+                    eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+                    eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                    eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
+                    eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            ) {
+                markNonTargetInteraction()
+            }
             if (rawEventPkg.isNullOrBlank() || rawEventPkg == "android") {
                 val nowNeutral = SystemClock.elapsedRealtime()
                 if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -3073,39 +3198,53 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         val is99Pkg = DriverSettings.is99Package(eventPkg)
 
-        // Detecta imediatamente quando o motorista clica em "Aceitar" ou "Recusar" (e pausa o clicador se toque manual)
+        // Detecta imediatamente quando o motorista clica em "Aceitar" ou "Recusar" (e só pausa o clicador se o clique foi no próprio app alvo)
         if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             val clickSettings = getSettingsFast()
             val targetPkg = clickSettings.clickerTargetPackage
-            val isClickingOtherApp = !targetPkg.isNullOrBlank() && !isSameMonitoredApp(eventPkg, targetPkg)
-            if (is99Pkg && (isClickingOtherApp || SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs)) {
-                pauseClickerFor99Interaction(clickSettings, reason = "clique")
-            } else if (SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
-                registerManualScreenTouch()
+            val isClickerTarget = !targetPkg.isNullOrBlank() && isSameMonitoredApp(eventPkg, targetPkg)
+            if (isClickerTarget) {
+                if (SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
+                    if (is99Pkg) {
+                        pauseClickerFor99Interaction(clickSettings, reason = "clique")
+                    } else {
+                        registerManualScreenTouch(targetPkg, reason = "clique")
+                    }
+                }
+            } else {
+                // Clique na Uber/outro app em tela dividida não pausa o clicador autônomo na 99
+                markNonTargetInteraction()
             }
             handleViewClicked(eventPkg, event)
             return
         }
 
-        // Qualquer interação direta dentro da 99 (rolar, segurar, digitar, mudar foco) pausa o clicador por no mínimo 10s
+        // Qualquer interação direta dentro do app alvo do clicador (ex.: 99) pausa o clicador;
+        // interações em outros apps (ex.: Uber) deixam o clicador da 99 rodando autonomamente.
         val isInteractionEvent = eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
             eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
             eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
             eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED
         if (isInteractionEvent) {
-            if (is99Pkg) {
-                val interactSettings = getSettingsFast()
-                val targetPkg = interactSettings.clickerTargetPackage
-                val isClickingOtherApp = !targetPkg.isNullOrBlank() && !isSameMonitoredApp(eventPkg, targetPkg)
-                if (isClickingOtherApp || SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
+            val interactSettings = getSettingsFast()
+            val targetPkg = interactSettings.clickerTargetPackage
+            val isClickerTarget = !targetPkg.isNullOrBlank() && isSameMonitoredApp(eventPkg, targetPkg)
+            if (isClickerTarget) {
+                if (SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
                     val reason = when (eventType) {
                         AccessibilityEvent.TYPE_VIEW_SCROLLED -> "rolagem"
                         AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> "toque_longo"
                         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> "digitacao"
                         else -> "foco"
                     }
-                    pauseClickerFor99Interaction(interactSettings, reason = reason)
+                    if (is99Pkg) {
+                        pauseClickerFor99Interaction(interactSettings, reason = reason)
+                    } else {
+                        registerManualScreenTouch(targetPkg, reason = reason)
+                    }
                 }
+            } else {
+                markNonTargetInteraction()
             }
             return
         }
@@ -3115,8 +3254,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val hasOfferCue = !isWindowChange && eventLooksLikeOfferCue(event)
         val settings = getSettingsFast(forceRefresh = isWindowChange)
         val appKey = appSlotKey(eventPkg)
+        val isClickerTarget = !settings.clickerTargetPackage.isNullOrBlank() &&
+            isSameMonitoredApp(eventPkg, settings.clickerTargetPackage)
+        if (!isClickerTarget && eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            markNonTargetInteraction()
+        }
         if (is99Pkg) {
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                isClickerTarget &&
+                SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs
+            ) {
                 pauseClickerFor99Interaction(settings, reason = "tela_99")
             }
             if (is99IncomingRideEvent(event, isNotification = eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED)) {
