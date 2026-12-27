@@ -29,6 +29,7 @@ import {
   matchesHistoryPeriod,
   RideHistoryPanel,
 } from './components/RideHistoryPanel';
+import { evaluateRideRiskArea } from './components/RiskAreaMapPanel';
 import { ScreenReaderPanel } from './components/ScreenReaderPanel';
 import { TabletSplitSimulator } from './components/TabletSplitSimulator';
 import type {
@@ -40,10 +41,11 @@ import type {
   RideApp,
   RideCalculation,
   RideOffer,
+  RiskAreaConfig,
   Split2Orientation,
   SplitZoneId,
 } from './types/ride';
-import { DEFAULT_AUTO_ACCEPT_CONFIG } from './types/ride';
+import { DEFAULT_AUTO_ACCEPT_CONFIG, DEFAULT_RISK_AREA_CONFIG } from './types/ride';
 import {
   buildDayComparisonSummaries,
   computeWeightedStats,
@@ -63,7 +65,9 @@ import {
 } from './utils/rideCalculator';
 import {
   buildRideIdentityKey,
+  RISK_AREA_SPEECH_MESSAGE,
   shouldAlertSameRide,
+  speakRiskAreaAlert,
   speakSoftRideVerdict,
 } from './utils/rideVoice';
 import { sanitizePreferredHexKeys } from './utils/spHexGrid';
@@ -74,6 +78,7 @@ const STORAGE_SETTINGS_KEY = 'rotalucro_settings_v1';
 const STORAGE_HISTORY_KEY = 'rotalucro_history_v1';
 const STORAGE_THEME_KEY = 'rotalucro_theme_v1';
 const STORAGE_AUTO_ACCEPT_KEY = 'rotalucro_auto_accept_v1';
+const STORAGE_RISK_AREA_KEY = 'rotalucro_risk_area_v1';
 
 const DEFAULT_AUTOMATION: AutomationConfig = {
   enabled: false,
@@ -168,6 +173,26 @@ export default function App() {
       return DEFAULT_AUTO_ACCEPT_CONFIG;
     }
   });
+  const [riskAreaConfig, setRiskAreaConfig] = useState<RiskAreaConfig>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_RISK_AREA_KEY);
+      if (!raw) return DEFAULT_RISK_AREA_CONFIG;
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_RISK_AREA_CONFIG,
+        ...parsed,
+        enabled: parsed?.enabled !== false,
+        alertMode:
+          parsed?.alertMode === 'origin' || parsed?.alertMode === 'dest' ? parsed.alertMode : 'either',
+        riskHexKeys: Array.isArray(parsed?.riskHexKeys)
+          ? sanitizePreferredHexKeys(parsed.riskHexKeys)
+          : [],
+      };
+    } catch {
+      return DEFAULT_RISK_AREA_CONFIG;
+    }
+  });
+  const [riskAlertBanner, setRiskAlertBanner] = useState<string | null>(null);
   const [automation, setAutomation] = useState<AutomationConfig>(DEFAULT_AUTOMATION);
   const [history, setHistory] = useState<AnalyzedRideRecord[]>(loadInitialHistory);
 
@@ -297,6 +322,15 @@ export default function App() {
     }
   }, []);
 
+  const handleRiskAreaChange = useCallback((next: RiskAreaConfig) => {
+    setRiskAreaConfig(next);
+    try {
+      localStorage.setItem(STORAGE_RISK_AREA_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -394,19 +428,37 @@ export default function App() {
         voiceGender: settings.voiceGender ?? 'female',
       });
 
+      const riskMatch = evaluateRideRiskArea(offer, riskAreaConfig);
+      if (riskMatch.matched) {
+        setRiskAlertBanner(`${RISK_AREA_SPEECH_MESSAGE} (${riskMatch.whereLabel})`);
+        window.setTimeout(() => setRiskAlertBanner(null), 7000);
+        speakRiskAreaAlert({
+          enabled: settings.voiceReadEnabled ?? true,
+          rideKey,
+          voiceGender: settings.voiceGender ?? 'female',
+        });
+      }
+
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try {
-          new Notification(`${offer.app}: ${calc.verdictLabel} (${formatBRL(offer.fareBRL)})`, {
-            body: `${formatBRL(calc.grossPerKm)}/km · ${formatBRL(calc.grossPerHour)}/h · ${offer.originAddress}`,
-            icon: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
-            badge: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
-          });
+          new Notification(
+            riskMatch.matched
+              ? `⚠ Área de Risco · ${offer.app} (${formatBRL(offer.fareBRL)})`
+              : `${offer.app}: ${calc.verdictLabel} (${formatBRL(offer.fareBRL)})`,
+            {
+              body: riskMatch.matched
+                ? `${RISK_AREA_SPEECH_MESSAGE} (${riskMatch.whereLabel})`
+                : `${formatBRL(calc.grossPerKm)}/km · ${formatBRL(calc.grossPerHour)}/h · ${offer.originAddress}`,
+              icon: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
+              badge: '/assets/aistudio/file_000000009734820e85bd048c38abc8b1_990225b7.png',
+            }
+          );
         } catch {
           // ignore notification errors in restricted iframes
         }
       }
     },
-    [settings.voiceGender, settings.voiceReadEnabled]
+    [riskAreaConfig, settings.voiceGender, settings.voiceReadEnabled]
   );
 
   const triggerRideOffer = useCallback(
@@ -1359,11 +1411,31 @@ export default function App() {
             onSeedSampleHistory={handleSeedSampleHistory}
             autoAcceptConfig={autoAcceptConfig}
             onAutoAcceptChange={handleAutoAcceptChange}
+            riskAreaConfig={riskAreaConfig}
+            onRiskAreaChange={handleRiskAreaChange}
+            voiceEnabled={settings.voiceReadEnabled ?? true}
+            voiceGender={settings.voiceGender ?? 'female'}
           />
         )}
 
         {activeTab === 'android' && <AndroidBlueprintPanel />}
       </main>
+
+      {riskAlertBanner && (
+        <div
+          role="alert"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[1100] px-4 py-2.5 rounded-xl bg-rose-600 text-white text-xs sm:text-sm font-bold shadow-2xl border border-rose-300/60 flex items-center gap-2 max-w-[92vw]"
+        >
+          <span>⚠ {riskAlertBanner}</span>
+          <button
+            type="button"
+            onClick={() => setRiskAlertBanner(null)}
+            className="ml-1 px-1.5 py-0.5 rounded bg-rose-800/70 hover:bg-rose-800 text-[11px]"
+          >
+            OK
+          </button>
+        </div>
+      )}
 
       <nav
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 dark:bg-[#0B0F17]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center"

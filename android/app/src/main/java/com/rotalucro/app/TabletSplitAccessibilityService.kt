@@ -1255,7 +1255,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 ?: Rect(0, 0, fullW, fullH)
         }
         val region = TabletSplitOcrExtractor.resolveRegionForBounds(effectiveBounds, fullW, fullH)
-        val minCooldownMs = if (isOcrOverlayOpen) 2_600L else 1_800L
+        val minCooldownMs = 1_800L
         val nowMono = SystemClock.elapsedRealtime()
         val lastAttempt = lastOcrAttemptByRegionMs[region.name] ?: 0L
         if (lastAttempt > 0L && (nowMono - lastAttempt) < minCooldownMs) {
@@ -1279,6 +1279,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             return
         }
         lastOcrAttemptByRegionMs[region.name] = nowMono
+        val overlayRectsAtStart = if (::overlayManager.isInitialized) {
+            overlayManager.getActiveOverlayScreenRects()
+        } else {
+            emptyList()
+        }
 
         val handleCapturedFrame: (ScreenCaptureOcrService.CapturedFrame?) -> Unit = handleCaptured@{ frame ->
             if (frame == null) {
@@ -1313,6 +1318,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 }
                 ocrInProgress.set(false)
             }
+            val currentOverlayRects = if (::overlayManager.isInitialized) {
+                overlayManager.getActiveOverlayScreenRects()
+            } else {
+                emptyList()
+            }
+            val excludedOverlayRects = overlayRectsAtStart + currentOverlayRects
             ocrExtractor.analyzeSplitRegion(
                 fullScreenBitmap = frame.bitmap,
                 paneBounds = effectiveBounds,
@@ -1322,6 +1333,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 screenWidth = frame.screenWidth,
                 screenHeight = frame.screenHeight,
                 shouldAbort = { !isServiceRunning || isSensitiveAppActive },
+                excludeScreenRects = excludedOverlayRects,
                 onRawLines = { _, rawLines, _ ->
                     if (appName == "99" && !isSensitiveAppActive && isServiceRunning) {
                         val has99CardEvidence = is99IncomingRideCardEvidence(rawLines)
@@ -1401,7 +1413,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                         if (lineCount >= 2 && ocrActiveOfferApps.containsKey(appKey)) {
                             val misses = (ocrNoMatchCountByApp[appKey] ?: 0) + 1
                             ocrNoMatchCountByApp[appKey] = misses
-                            if (misses >= 3) {
+                            if (misses >= 2) {
                                 ClickCertoDiagLog.log(
                                     "OCR",
                                     "$appName OCR (${reg.label}): oferta não visível em $misses leituras -> fechando pop-up OCR"
@@ -1791,9 +1803,78 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 4) Aceite automático inteligente (opcional, desligado por padrão)
+        // 4) Alerta de Área de Risco (verifica embarque e destino em segundo plano)
+        checkAndAlertRiskArea(appKey, offer, settings, rideIdentityKey)
+
+        // 5) Aceite automático inteligente (opcional, desligado por padrão)
         maybeTriggerAutoAccept(appKey, offer, calc, settings)
         return true
+    }
+
+    private fun checkAndAlertRiskArea(
+        pkg: String,
+        offer: RideOffer,
+        settings: DriverSettings,
+        rideIdentityKey: String
+    ) {
+        if (!settings.riskAreaAlertEnabled) return
+        val riskKeysSnapshot = HashSet(settings.riskHexKeys.filter { !RideStorage.isSpHexExclusion(it) })
+        if (riskKeysSnapshot.isEmpty()) return
+
+        val alertMode = settings.riskAlertMode
+        val offerId = offer.id
+        val checkOrigin = alertMode == "either" || alertMode == "origin"
+        val checkDest = alertMode == "either" || alertMode == "dest"
+
+        ioExecutor.execute {
+            val originPt = if (checkOrigin) {
+                resolveAddressLatLng(offer.originAddress)
+                    ?: (if (offer.originLat != null && offer.originLng != null) offer.originLat to offer.originLng else null)
+            } else null
+            val destPt = if (checkDest) {
+                resolveAddressLatLng(offer.destinationAddress)
+            } else null
+
+            val originInRisk = originPt != null &&
+                RideStorage.isLatLngInPreferredHex(originPt.first, originPt.second, riskKeysSnapshot)
+            val destInRisk = destPt != null &&
+                RideStorage.isLatLngInPreferredHex(destPt.first, destPt.second, riskKeysSnapshot)
+
+            val matched = when (alertMode) {
+                "origin" -> originInRisk
+                "dest" -> destInRisk
+                else -> originInRisk || destInRisk
+            }
+            if (!matched) return@execute
+
+            val whereLabel = when {
+                originInRisk && destInRisk -> "Embarque e Destino"
+                originInRisk -> "Embarque"
+                else -> "Destino"
+            }
+            val bannerText = "⚠ Área de risco ($whereLabel) · Analisar valor"
+            ClickCertoDiagLog.log("RISCO", "${offer.appName}: $bannerText [$rideIdentityKey]")
+
+            handler.post {
+                val activePending = pendingOffers[pkg]
+                if (activePending != null && activePending.id == offerId) {
+                    if (::overlayManager.isInitialized) {
+                        overlayManager.updateRiskWarning(pkg, bannerText)
+                    }
+                }
+                if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized) {
+                    voiceSpeaker.speakRiskAlert(rideKey = rideIdentityKey)
+                }
+                try {
+                    android.widget.Toast.makeText(
+                        applicationContext,
+                        "Corrida em área de risco ($whereLabel) — Analisar valor",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } catch (_: Throwable) {
+                }
+            }
+        }
     }
 
     private fun isAppAllowedForAutoAccept(pkg: String, settings: DriverSettings): Boolean {

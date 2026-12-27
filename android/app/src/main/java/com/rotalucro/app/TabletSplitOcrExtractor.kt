@@ -1,6 +1,9 @@
 package com.rotalucro.app
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -144,7 +147,8 @@ class TabletSplitOcrExtractor {
         onOffer: (OcrRegionResult) -> Unit,
         onNoMatch: (region: SplitRegion, lineCount: Int) -> Unit = { _, _ -> },
         onError: (region: SplitRegion, errorMessage: String) -> Unit = { _, _ -> },
-        onRawLines: ((region: SplitRegion, lines: List<String>, cropInfo: String) -> Unit)? = null
+        onRawLines: ((region: SplitRegion, lines: List<String>, cropInfo: String) -> Unit)? = null,
+        excludeScreenRects: List<Rect> = emptyList()
     ) {
         if (shouldAbort() || isClosed) {
             onNoMatch(region, 0)
@@ -167,11 +171,21 @@ class TabletSplitOcrExtractor {
             screenHeight = screenHeight
         )
         val cropInfo = "bmp=${fullScreenBitmap.width}x${fullScreenBitmap.height} tela=${screenWidth}x${screenHeight} crop=${mappedBounds.left},${mappedBounds.top}-${mappedBounds.right},${mappedBounds.bottom}"
-        val cropped = cropBitmapSafely(fullScreenBitmap, mappedBounds)
-        if (cropped == null) {
+        val rawCropped = cropBitmapSafely(fullScreenBitmap, mappedBounds)
+        if (rawCropped == null) {
             onError(region, "Recorte inválido para região ${region.label} ($cropInfo)")
             return
         }
+        val cropped = maskExcludedRects(
+            cropped = rawCropped,
+            cropBoundsInBitmap = mappedBounds,
+            fullBitmapWidth = fullScreenBitmap.width,
+            fullBitmapHeight = fullScreenBitmap.height,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            excludeScreenRects = excludeScreenRects,
+            sourceBitmap = fullScreenBitmap
+        )
 
         val client = getRecognizer()
         if (client == null) {
@@ -622,8 +636,10 @@ class TabletSplitOcrExtractor {
             "você está conectado",
             "voce esta conectado",
             "meu painel",
-            "desconectar",
-            "definir meu destino"
+            "definir meu destino",
+            "99 abastece",
+            "solicitações (",
+            "solicitacoes ("
         )
 
         private val EARNINGS_SKIP_MARKERS = listOf(
@@ -718,6 +734,24 @@ class TabletSplitOcrExtractor {
             "ganhos", "saldo", "solicitações", "solicitacoes", "tarifa", "verificado",
             "cpf verif", "verif.", "ofereça", "ofereca", "não afeta", "nao afeta",
             "online", "offline", "radar"
+        )
+
+        private val OWN_OVERLAY_BLOCK_MARKERS = listOf(
+            "ganho por km",
+            "ganho por hora",
+            "dist. total",
+            "dist total",
+            "tempo total",
+            "lucro líq",
+            "lucro liq",
+            "ótima · aceitar",
+            "otima · aceitar",
+            "otima • aceitar",
+            "avaliar · média",
+            "avaliar · media",
+            "ruim · recusar",
+            "líq: r$",
+            "liq: r$"
         )
 
         fun resolveRegionForBounds(bounds: Rect, screenWidth: Int): SplitRegion {
@@ -835,6 +869,54 @@ class TabletSplitOcrExtractor {
                     minIntervalMs = 5_000L
                 )
                 null
+            }
+        }
+
+        private fun maskExcludedRects(
+            cropped: Bitmap,
+            cropBoundsInBitmap: Rect,
+            fullBitmapWidth: Int,
+            fullBitmapHeight: Int,
+            screenWidth: Int,
+            screenHeight: Int,
+            excludeScreenRects: List<Rect>,
+            sourceBitmap: Bitmap
+        ): Bitmap {
+            if (excludeScreenRects.isEmpty() || cropped.isRecycled) return cropped
+            val mappedExcludes = mutableListOf<Rect>()
+            for (r in excludeScreenRects) {
+                if (r.width() <= 0 || r.height() <= 0) continue
+                val mapped = mapScreenBoundsToBitmap(r, fullBitmapWidth, fullBitmapHeight, screenWidth, screenHeight)
+                val localLeft = (mapped.left - cropBoundsInBitmap.left).coerceIn(0, cropped.width)
+                val localTop = (mapped.top - cropBoundsInBitmap.top).coerceIn(0, cropped.height)
+                val localRight = (mapped.right - cropBoundsInBitmap.left).coerceIn(0, cropped.width)
+                val localBottom = (mapped.bottom - cropBoundsInBitmap.top).coerceIn(0, cropped.height)
+                if (localRight > localLeft && localBottom > localTop) {
+                    mappedExcludes.add(Rect(localLeft, localTop, localRight, localBottom))
+                }
+            }
+            if (mappedExcludes.isEmpty()) return cropped
+            return try {
+                val target = if (cropped.isMutable && cropped !== sourceBitmap) {
+                    cropped
+                } else {
+                    val copy = cropped.copy(Bitmap.Config.ARGB_8888, true)
+                    if (copy !== cropped && cropped !== sourceBitmap && !cropped.isRecycled) {
+                        cropped.recycle()
+                    }
+                    copy
+                }
+                val canvas = Canvas(target)
+                val paint = Paint().apply {
+                    color = Color.BLACK
+                    style = Paint.Style.FILL
+                }
+                for (ex in mappedExcludes) {
+                    canvas.drawRect(ex, paint)
+                }
+                target
+            } catch (_: Throwable) {
+                cropped
             }
         }
 
@@ -1025,7 +1107,11 @@ class TabletSplitOcrExtractor {
             if (rawLines.isEmpty()) return null
             val cleanedLines = rawLines
                 .map { normalizeOcrTextLine(it) }
-                .filter { it.isNotEmpty() && !EARNINGS_PILL_ARROW_REGEX.matches(it) }
+                .filter { line ->
+                    if (line.isEmpty() || EARNINGS_PILL_ARROW_REGEX.matches(line)) return@filter false
+                    val lower = line.lowercase(Locale.ROOT)
+                    OWN_OVERLAY_BLOCK_MARKERS.none { lower.contains(it) }
+                }
             if (cleanedLines.size < 3) return null
 
             // Bloqueia telas em viagem/navegação ou de valor acumulado do dia/ganhos sem oferta real

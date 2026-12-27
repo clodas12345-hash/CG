@@ -75,13 +75,23 @@ class MainActivity : AppCompatActivity() {
     private var selectedStopMode: String = "infinite"
 
     // Auto-Accept & São Paulo preferred hex regions state
-    private var calorSubTab: String = "heat" // "heat" | "auto"
+    private var calorSubTab: String = "heat" // "heat" | "auto" | "risk"
     private var selectedHexGridMode: String = "auto" // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     private var selectedHexBrush: Int = 0
     private var selectedHexPaintAdd: Boolean = true
     private var selectedHexPencilMode: Boolean = false
     private var selectedPreferredHexKeys: Set<String> = emptySet()
     private val spHexUndoStack = java.util.ArrayDeque<Set<String>>()
+
+    // Risk area (Área de Risco) state
+    private var selectedRiskHexGridMode: String = "auto"
+    private var selectedRiskHexBrush: Int = 0
+    private var selectedRiskHexPaintAdd: Boolean = true
+    private var selectedRiskHexPencilMode: Boolean = false
+    private var selectedRiskHexKeys: Set<String> = emptySet()
+    private val riskHexUndoStack = java.util.ArrayDeque<Set<String>>()
+    private var suppressRiskAreaChange: Boolean = false
+    private val bgUiExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var selectedAutoAcceptStartHour: Int = 18
     private var selectedAutoAcceptStartMinute: Int = 0
     private var selectedAutoAcceptEndHour: Int = 22
@@ -339,10 +349,10 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (activeTab == 4) {
-            if (calorSubTab == "auto") {
-                binding.spHexPickerMapView.onResume()
-            } else {
-                binding.hexHeatmapView.onResume()
+            when (calorSubTab) {
+                "auto" -> binding.spHexPickerMapView.onResume()
+                "risk" -> binding.spRiskHexPickerMapView.onResume()
+                else -> binding.hexHeatmapView.onResume()
             }
         }
         val latestSettings = RideStorage.loadSettings(this)
@@ -360,6 +370,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         binding.hexHeatmapView.onPause()
         binding.spHexPickerMapView.onPause()
+        binding.spRiskHexPickerMapView.onPause()
         super.onPause()
     }
 
@@ -1518,26 +1529,58 @@ class MainActivity : AppCompatActivity() {
             styleNavItem(binding.ivNavHistorico, binding.tvNavHistorico, tab == 3)
             styleNavItem(binding.ivNavCalor, binding.tvNavCalor, tab == 4)
 
+            if (tab != 4) {
+                binding.hexHeatmapView.onPause()
+                binding.spHexPickerMapView.onPause()
+                binding.spRiskHexPickerMapView.onPause()
+            }
+
             if (tab == 3 && historyDirty) {
-                renderHistoryCards(cachedCards)
+                binding.scrollTabHistorico.post {
+                    if (activeTab == 3 && historyDirty) {
+                        renderHistoryCards(cachedCards)
+                    }
+                }
             }
             if (tab == 4) {
-                if (calorSubTab == "auto") {
-                    binding.spHexPickerMapView.ensureInitialized()
-                    binding.spHexPickerMapView.onResume()
-                    binding.spHexPickerMapView.setState(
-                        selectedHexGridMode,
-                        selectedPreferredHexKeys,
-                        selectedHexBrush,
-                        selectedHexPaintAdd
-                    )
-                } else {
-                    binding.hexHeatmapView.ensureInitialized()
-                    binding.hexHeatmapView.onResume()
-                    if (heatmapDirty) {
-                        renderHeatmapSection(cachedHeatmapCards)
+                binding.scrollTabCalor.post {
+                    if (activeTab != 4) return@post
+                    when (calorSubTab) {
+                        "auto" -> {
+                            binding.hexHeatmapView.onPause()
+                            binding.spRiskHexPickerMapView.onPause()
+                            binding.spHexPickerMapView.ensureInitialized()
+                            binding.spHexPickerMapView.onResume()
+                            binding.spHexPickerMapView.setState(
+                                selectedHexGridMode,
+                                selectedPreferredHexKeys,
+                                selectedHexBrush,
+                                selectedHexPaintAdd
+                            )
+                        }
+                        "risk" -> {
+                            binding.hexHeatmapView.onPause()
+                            binding.spHexPickerMapView.onPause()
+                            binding.spRiskHexPickerMapView.setRiskTheme(true)
+                            binding.spRiskHexPickerMapView.ensureInitialized()
+                            binding.spRiskHexPickerMapView.onResume()
+                            binding.spRiskHexPickerMapView.setState(
+                                selectedRiskHexGridMode,
+                                selectedRiskHexKeys,
+                                selectedRiskHexBrush,
+                                selectedRiskHexPaintAdd
+                            )
+                        }
+                        else -> {
+                            binding.spHexPickerMapView.onPause()
+                            binding.spRiskHexPickerMapView.onPause()
+                            binding.hexHeatmapView.ensureInitialized()
+                            binding.hexHeatmapView.onResume()
+                            if (heatmapDirty) {
+                                renderHeatmapSection(cachedHeatmapCards)
+                            }
+                        }
                     }
-                    binding.hexHeatmapView.post { binding.hexHeatmapView.centerOnDriverOrZones() }
                 }
             }
         }
@@ -1563,6 +1606,14 @@ class MainActivity : AppCompatActivity() {
         )
         binding.spinnerAutoAcceptRegionMode.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, regionModes)
+
+        val riskModes = listOf(
+            "Início OU Final em área de risco (Rec.)",
+            "Só início (embarque) na área",
+            "Só final (destino) na área"
+        )
+        binding.spinnerRiskAlertMode.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, riskModes)
     }
 
     private fun setupSpHexAndAutoAcceptControls() {
@@ -1613,28 +1664,60 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun updateSubTabUi() {
+            val isHeat = calorSubTab == "heat"
             val isAuto = calorSubTab == "auto"
-            binding.llCalorHeatmapSection.visibility = if (isAuto) View.GONE else View.VISIBLE
+            val isRisk = calorSubTab == "risk"
+            binding.llCalorHeatmapSection.visibility = if (isHeat) View.VISIBLE else View.GONE
             binding.llCalorAutoAcceptSection.visibility = if (isAuto) View.VISIBLE else View.GONE
+            binding.llCalorRiskAreaSection.visibility = if (isRisk) View.VISIBLE else View.GONE
+
             binding.btnCalorSubHeat.backgroundTintList =
-                ColorStateList.valueOf(Color.parseColor(if (!isAuto) "#059669" else "#1E293B"))
-            binding.btnCalorSubHeat.setTextColor(Color.parseColor(if (!isAuto) "#FFFFFF" else "#CBD5E1"))
+                ColorStateList.valueOf(Color.parseColor(if (isHeat) "#059669" else "#1E293B"))
+            binding.btnCalorSubHeat.setTextColor(Color.parseColor(if (isHeat) "#FFFFFF" else "#CBD5E1"))
+
             binding.btnCalorSubAuto.backgroundTintList =
                 ColorStateList.valueOf(Color.parseColor(if (isAuto) "#059669" else "#1E293B"))
             binding.btnCalorSubAuto.setTextColor(Color.parseColor(if (isAuto) "#FFFFFF" else "#CBD5E1"))
-            if (isAuto) {
-                binding.spHexPickerMapView.ensureInitialized()
-                binding.spHexPickerMapView.onResume()
-                binding.spHexPickerMapView.setState(
-                    selectedHexGridMode,
-                    selectedPreferredHexKeys,
-                    selectedHexBrush,
-                    selectedHexPaintAdd
-                )
-            } else {
-                binding.hexHeatmapView.ensureInitialized()
-                binding.hexHeatmapView.onResume()
-                if (heatmapDirty) renderHeatmapSection(cachedHeatmapCards)
+
+            binding.btnCalorSubRisk.backgroundTintList =
+                ColorStateList.valueOf(Color.parseColor(if (isRisk) "#DC2626" else "#1E293B"))
+            binding.btnCalorSubRisk.setTextColor(Color.parseColor(if (isRisk) "#FFFFFF" else "#FCA5A5"))
+
+            binding.scrollTabCalor.post {
+                when {
+                    isAuto -> {
+                        binding.hexHeatmapView.onPause()
+                        binding.spRiskHexPickerMapView.onPause()
+                        binding.spHexPickerMapView.ensureInitialized()
+                        binding.spHexPickerMapView.onResume()
+                        binding.spHexPickerMapView.setState(
+                            selectedHexGridMode,
+                            selectedPreferredHexKeys,
+                            selectedHexBrush,
+                            selectedHexPaintAdd
+                        )
+                    }
+                    isRisk -> {
+                        binding.hexHeatmapView.onPause()
+                        binding.spHexPickerMapView.onPause()
+                        binding.spRiskHexPickerMapView.setRiskTheme(true)
+                        binding.spRiskHexPickerMapView.ensureInitialized()
+                        binding.spRiskHexPickerMapView.onResume()
+                        binding.spRiskHexPickerMapView.setState(
+                            selectedRiskHexGridMode,
+                            selectedRiskHexKeys,
+                            selectedRiskHexBrush,
+                            selectedRiskHexPaintAdd
+                        )
+                    }
+                    else -> {
+                        binding.spHexPickerMapView.onPause()
+                        binding.spRiskHexPickerMapView.onPause()
+                        binding.hexHeatmapView.ensureInitialized()
+                        binding.hexHeatmapView.onResume()
+                        if (heatmapDirty) renderHeatmapSection(cachedHeatmapCards)
+                    }
+                }
             }
         }
 
@@ -1644,6 +1727,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnCalorSubAuto.setOnClickListener {
             calorSubTab = "auto"
+            updateSubTabUi()
+        }
+        binding.btnCalorSubRisk.setOnClickListener {
+            calorSubTab = "risk"
             updateSubTabUi()
         }
 
@@ -1756,6 +1843,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         setupSpRegionChecklistControls()
+        setupRiskAreaControls(neighborhoods)
 
         binding.switchAutoAcceptEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
@@ -2033,6 +2121,301 @@ class MainActivity : AppCompatActivity() {
         RideStorage.saveSettings(this, collectSettingsFromUi())
         Toast.makeText(this, "Desenho anterior desfeito", Toast.LENGTH_SHORT).show()
         return true
+    }
+
+    private fun pushRiskHexUndoSnapshot(snapshot: Set<String> = selectedRiskHexKeys) {
+        val copy = LinkedHashSet(snapshot)
+        if (riskHexUndoStack.peekLast() == copy) return
+        riskHexUndoStack.addLast(copy)
+        while (riskHexUndoStack.size > 30) {
+            riskHexUndoStack.removeFirst()
+        }
+    }
+
+    private fun performRiskHexUndo(activeMap: SpHexPickerMapView): Boolean {
+        if (activeMap.undoLastPendingStroke()) {
+            updateRiskHexToolbarUi()
+            Toast.makeText(this, "Traço anterior desfeito", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        if (riskHexUndoStack.isEmpty()) {
+            Toast.makeText(this, "Nenhuma demarcação anterior para desfazer", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        selectedRiskHexKeys = riskHexUndoStack.removeLast()
+        binding.spRiskHexPickerMapView.setState(
+            selectedRiskHexGridMode,
+            selectedRiskHexKeys,
+            selectedRiskHexBrush,
+            selectedRiskHexPaintAdd
+        )
+        if (activeMap !== binding.spRiskHexPickerMapView) {
+            activeMap.setState(
+                selectedRiskHexGridMode,
+                selectedRiskHexKeys,
+                selectedRiskHexBrush,
+                selectedRiskHexPaintAdd
+            )
+        }
+        updateRiskHexToolbarUi()
+        RideStorage.saveSettings(this, collectSettingsFromUi())
+        Toast.makeText(this, "Área de risco desfeita", Toast.LENGTH_SHORT).show()
+        return true
+    }
+
+    private fun updateRiskHexToolbarUi() {
+        val active = ColorStateList.valueOf(Color.parseColor("#DC2626"))
+        val inactive = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+        binding.btnRiskHexModeAuto.backgroundTintList = if (selectedRiskHexGridMode == "auto") active else inactive
+        binding.btnRiskHexModeMacro.backgroundTintList = if (selectedRiskHexGridMode == "e") active else inactive
+        binding.btnRiskHexMode500m.backgroundTintList = if (selectedRiskHexGridMode == "z") active else inactive
+        binding.btnRiskHexMode500m2.backgroundTintList = if (selectedRiskHexGridMode == "a") active else inactive
+        binding.btnRiskHexBrush0.backgroundTintList = if (selectedRiskHexBrush == 0) active else inactive
+        binding.btnRiskHexBrush1.backgroundTintList = if (selectedRiskHexBrush == 1) active else inactive
+        binding.btnRiskHexBrush2.backgroundTintList = if (selectedRiskHexBrush == 2) active else inactive
+        binding.btnRiskHexPaintMode.text = if (selectedRiskHexPaintAdd) "+ Marcar" else "− Remover"
+        binding.btnRiskHexPaintMode.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (selectedRiskHexPaintAdd) "#DC2626" else "#334155")
+        )
+        binding.btnRiskHexPencil.backgroundTintList = if (selectedRiskHexPencilMode) active else inactive
+        binding.btnRiskHexPencil.text = if (selectedRiskHexPencilMode) "Lápis ATIVO" else "Lápis"
+        binding.btnRiskHexPencil.setTextColor(Color.parseColor(if (selectedRiskHexPencilMode) "#FFFFFF" else "#CBD5E1"))
+
+        val canUndo = riskHexUndoStack.isNotEmpty() || binding.spRiskHexPickerMapView.hasPendingDrawing()
+        binding.btnRiskHexUndo.isEnabled = canUndo
+        binding.btnRiskHexUndo.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (canUndo) "#334155" else "#1E293B")
+        )
+        binding.btnRiskHexUndo.setTextColor(Color.parseColor(if (canUndo) "#FFFFFF" else "#64748B"))
+
+        val count = selectedRiskHexKeys.count { !RideStorage.isSpHexExclusion(it) }
+        binding.tvRiskHexCount.text = when (count) {
+            0 -> "0 áreas de risco marcadas"
+            1 -> "1 área de risco marcada"
+            else -> "$count áreas de risco marcadas"
+        }
+    }
+
+    private fun setupRiskAreaControls(spots: List<*>) {
+        val density = resources.displayMetrics.density
+        binding.spRiskHexPickerMapView.setRiskTheme(true)
+        binding.llRiskNeighborhoodChips.removeAllViews()
+        val riskSpots = listOf(
+            Triple("Centro", -23.5505, -46.6333),
+            Triple("Paulista", -23.5614, -46.6559),
+            Triple("Tatuapé", -23.5401, -46.5766),
+            Triple("Penha", -23.5249, -46.5442),
+            Triple("Itaquera", -23.5425, -46.4562),
+            Triple("Capão", -23.6669, -46.7745),
+            Triple("Grajaú", -23.7485, -46.6968),
+            Triple("Brasilândia", -23.4578, -46.6915),
+            Triple("Guarulhos", -23.4543, -46.5333),
+            Triple("Heliópolis", -23.6114, -46.5906),
+            Triple("Paraisópolis", -23.6163, -46.7276)
+        )
+        for ((name, lat, lng) in riskSpots) {
+            val chip = Button(this).apply {
+                text = name
+                isAllCaps = false
+                textSize = 11f
+                setTextColor(Color.parseColor("#FECACA"))
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
+                minimumWidth = 0
+                minWidth = 0
+                minimumHeight = (30 * density).toInt()
+                minHeight = (30 * density).toInt()
+                setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+                setOnClickListener {
+                    binding.spRiskHexPickerMapView.setRiskTheme(true)
+                    binding.spRiskHexPickerMapView.ensureInitialized()
+                    binding.spRiskHexPickerMapView.jumpTo(lat, lng, 13.0)
+                }
+            }
+            binding.llRiskNeighborhoodChips.addView(
+                chip,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    (30 * density).toInt()
+                ).apply { marginEnd = (6 * density).toInt() }
+            )
+        }
+
+        binding.switchRiskAlertEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressRiskAreaChange) return@setOnCheckedChangeListener
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            Toast.makeText(
+                this,
+                if (isChecked) "Alerta de área de risco ativado" else "Alerta de área de risco desativado",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        binding.spinnerRiskAlertMode.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressRiskAreaChange) return
+                RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+
+        fun syncRiskMap() {
+            updateRiskHexToolbarUi()
+            binding.spRiskHexPickerMapView.setRiskTheme(true)
+            binding.spRiskHexPickerMapView.setState(
+                selectedRiskHexGridMode,
+                selectedRiskHexKeys,
+                selectedRiskHexBrush,
+                selectedRiskHexPaintAdd
+            )
+        }
+
+        binding.btnRiskHexModeAuto.setOnClickListener { selectedRiskHexGridMode = "auto"; syncRiskMap() }
+        binding.btnRiskHexModeMacro.setOnClickListener { selectedRiskHexGridMode = "e"; syncRiskMap() }
+        binding.btnRiskHexMode500m.setOnClickListener { selectedRiskHexGridMode = "z"; syncRiskMap() }
+        binding.btnRiskHexMode500m2.setOnClickListener { selectedRiskHexGridMode = "a"; syncRiskMap() }
+        binding.btnRiskHexBrush0.setOnClickListener { selectedRiskHexBrush = 0; syncRiskMap() }
+        binding.btnRiskHexBrush1.setOnClickListener { selectedRiskHexBrush = 1; syncRiskMap() }
+        binding.btnRiskHexBrush2.setOnClickListener { selectedRiskHexBrush = 2; syncRiskMap() }
+
+        binding.btnRiskHexPaintMode.setOnClickListener {
+            selectedRiskHexPaintAdd = !selectedRiskHexPaintAdd
+            syncRiskMap()
+        }
+        binding.btnRiskHexPencil.setOnClickListener {
+            selectedRiskHexPencilMode = !selectedRiskHexPencilMode
+            binding.spRiskHexPickerMapView.setRiskTheme(true)
+            binding.spRiskHexPickerMapView.ensureInitialized()
+            binding.spRiskHexPickerMapView.setPencilMode(selectedRiskHexPencilMode)
+            updateRiskHexToolbarUi()
+        }
+        binding.btnRiskHexUndo.setOnClickListener {
+            performRiskHexUndo(binding.spRiskHexPickerMapView)
+        }
+        binding.btnRiskHexClearAll.setOnClickListener {
+            if (selectedRiskHexKeys.isEmpty()) {
+                binding.spRiskHexPickerMapView.clearPendingDrawing()
+                Toast.makeText(this, "Nenhuma área de risco marcada", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val count = selectedRiskHexKeys.size
+            AlertDialog.Builder(this)
+                .setTitle("Limpar áreas de risco")
+                .setMessage("Deseja remover todas as $count áreas de risco marcadas?")
+                .setPositiveButton("Limpar") { _, _ ->
+                    pushRiskHexUndoSnapshot()
+                    binding.spRiskHexPickerMapView.clearPendingDrawing()
+                    selectedRiskHexKeys = emptySet()
+                    syncRiskMap()
+                    RideStorage.saveSettings(this, collectSettingsFromUi())
+                    Toast.makeText(this, "Áreas de risco limpas", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+        binding.btnExpandRiskHexMap.setOnClickListener {
+            openFullscreenRiskHexMapDialog()
+        }
+
+        binding.spRiskHexPickerMapView.onPreferredKeysChanged = { keys ->
+            if (keys != selectedRiskHexKeys) {
+                pushRiskHexUndoSnapshot()
+                selectedRiskHexKeys = keys
+                updateRiskHexToolbarUi()
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+        }
+        binding.spRiskHexPickerMapView.onPolygonDrawn = { tier, polygon ->
+            pushRiskHexUndoSnapshot()
+            selectedRiskHexKeys = RideStorage.fillPolygonSpHexKeys(selectedRiskHexKeys, tier, polygon)
+            syncRiskMap()
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            Toast.makeText(this, "Área de risco salva em vermelho!", Toast.LENGTH_SHORT).show()
+        }
+        binding.spRiskHexPickerMapView.onPendingStrokesChanged = {
+            updateRiskHexToolbarUi()
+        }
+    }
+
+    private fun openFullscreenRiskHexMapDialog() {
+        binding.spRiskHexPickerMapView.setRiskTheme(true)
+        binding.spRiskHexPickerMapView.ensureInitialized()
+        val (startLat, startLng, startZoom) = binding.spRiskHexPickerMapView.getViewport()
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B0F17"))
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#111827"))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        val tvTitle = TextView(this).apply {
+            text = "Área de Risco · SP"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnClose = Button(this).apply {
+            text = "Concluir ✓"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#DC2626"))
+            setOnClickListener { dialog.dismiss() }
+        }
+        topBar.addView(tvTitle)
+        topBar.addView(btnClose)
+        root.addView(topBar)
+
+        val fsMap = SpHexPickerMapView(this)
+        fsMap.setRiskTheme(true)
+        fsMap.onPreferredKeysChanged = { keys ->
+            if (keys != selectedRiskHexKeys) {
+                pushRiskHexUndoSnapshot()
+                selectedRiskHexKeys = keys
+                updateRiskHexToolbarUi()
+                binding.spRiskHexPickerMapView.setState(selectedRiskHexGridMode, selectedRiskHexKeys, selectedRiskHexBrush, selectedRiskHexPaintAdd)
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+            }
+        }
+        fsMap.onPolygonDrawn = { tier, polygon ->
+            pushRiskHexUndoSnapshot()
+            selectedRiskHexKeys = RideStorage.fillPolygonSpHexKeys(selectedRiskHexKeys, tier, polygon)
+            updateRiskHexToolbarUi()
+            fsMap.setState(selectedRiskHexGridMode, selectedRiskHexKeys, selectedRiskHexBrush, selectedRiskHexPaintAdd)
+            binding.spRiskHexPickerMapView.setState(selectedRiskHexGridMode, selectedRiskHexKeys, selectedRiskHexBrush, selectedRiskHexPaintAdd)
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            Toast.makeText(this, "Área de risco salva em vermelho!", Toast.LENGTH_SHORT).show()
+        }
+        root.addView(
+            fsMap,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                setMargins(dp(8), dp(8), dp(8), dp(8))
+            }
+        )
+
+        dialog.setContentView(root)
+        dialog.setOnDismissListener {
+            val (endLat, endLng, endZoom) = fsMap.getViewport()
+            fsMap.onPause()
+            binding.spRiskHexPickerMapView.setState(selectedRiskHexGridMode, selectedRiskHexKeys, selectedRiskHexBrush, selectedRiskHexPaintAdd)
+            binding.spRiskHexPickerMapView.setPencilMode(selectedRiskHexPencilMode)
+            binding.spRiskHexPickerMapView.jumpTo(endLat, endLng, endZoom)
+            binding.spRiskHexPickerMapView.onResume()
+        }
+        dialog.show()
+        fsMap.ensureInitialized()
+        fsMap.setState(selectedRiskHexGridMode, selectedRiskHexKeys, selectedRiskHexBrush, selectedRiskHexPaintAdd)
+        fsMap.setPencilMode(selectedRiskHexPencilMode)
+        fsMap.jumpTo(startLat, startLng, startZoom)
+        fsMap.onResume()
     }
 
     private fun updateAutoAcceptScheduleButtons() {
@@ -3038,6 +3421,23 @@ class MainActivity : AppCompatActivity() {
         }
         selectedPreferredHexKeys = s.preferredHexKeys
         updateHexToolbarUi()
+
+        suppressRiskAreaChange = true
+        binding.switchRiskAlertEnabled.isChecked = s.riskAreaAlertEnabled
+        val riskModeIdx = when (s.riskAlertMode) {
+            "origin" -> 1
+            "dest" -> 2
+            else -> 0
+        }
+        binding.spinnerRiskAlertMode.setSelection(riskModeIdx)
+        suppressRiskAreaChange = false
+        selectedRiskHexGridMode = if (s.riskHexGridMode == "auto" || s.riskHexGridMode in RideStorage.HEX_TIERS_FINE_TO_COARSE) {
+            s.riskHexGridMode
+        } else {
+            "auto"
+        }
+        selectedRiskHexKeys = s.riskHexKeys
+        updateRiskHexToolbarUi()
     }
 
     private fun collectSettingsFromUi(): DriverSettings {
@@ -3123,7 +3523,15 @@ class MainActivity : AppCompatActivity() {
             autoAcceptEndMinute = selectedAutoAcceptEndMinute.coerceIn(0, 59),
             autoAcceptScheduleRegionOnly = binding.cbAutoAcceptScheduleRegionOnly.isChecked,
             preferredHexGridMode = selectedHexGridMode,
-            preferredHexKeys = selectedPreferredHexKeys
+            preferredHexKeys = selectedPreferredHexKeys,
+            riskAreaAlertEnabled = binding.switchRiskAlertEnabled.isChecked,
+            riskAlertMode = when (binding.spinnerRiskAlertMode.selectedItemPosition) {
+                1 -> "origin"
+                2 -> "dest"
+                else -> "either"
+            },
+            riskHexGridMode = selectedRiskHexGridMode,
+            riskHexKeys = selectedRiskHexKeys
         )
     }
 
@@ -3132,6 +3540,7 @@ class MainActivity : AppCompatActivity() {
         KeepAliveAutomationService.sync(applicationContext)
         voiceSpeaker?.shutdown()
         voiceSpeaker = null
+        bgUiExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -3262,17 +3671,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshHistoryAndHeatmap() {
-        val cards = RideStorage.loadCards(this)
-        val heatmapCards = RideStorage.loadHeatmapCards(this)
-        cachedCards = cards
-        cachedHeatmapCards = heatmapCards
-        renderSummaryKpis(cards)
-        historyDirty = true
-        heatmapDirty = true
-        if (activeTab == 3) {
-            renderHistoryCards(cards)
-        } else if (activeTab == 4) {
-            renderHeatmapSection(heatmapCards)
+        bgUiExecutor.execute {
+            val cards = RideStorage.loadCards(applicationContext)
+            val heatmapCards = RideStorage.loadHeatmapCards(applicationContext)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                cachedCards = cards
+                cachedHeatmapCards = heatmapCards
+                renderSummaryKpis(cards)
+                historyDirty = true
+                heatmapDirty = true
+                if (activeTab == 3) {
+                    renderHistoryCards(cards)
+                } else if (activeTab == 4 && calorSubTab == "heat") {
+                    renderHeatmapSection(heatmapCards)
+                }
+            }
         }
     }
 
@@ -3358,7 +3772,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvSavedCardsEmpty.visibility = View.GONE
 
         val dateFmt = SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR"))
-        val visibleCards = filtered.take(150)
+        val visibleCards = filtered.take(60)
         val groupedByDay = linkedMapOf<String, MutableList<SavedRideCard>>()
         for (card in visibleCards) {
             val dKey = RideStorage.dayKeyFromTimestamp(card.offer.timestamp)

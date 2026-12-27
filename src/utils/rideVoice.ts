@@ -234,3 +234,55 @@ export function speakSoftRideVerdict(
     return false;
   }
 }
+
+export const RISK_AREA_SPEECH_MESSAGE = 'Corrida em área de risco, analisar valor';
+
+export function speakRiskAreaAlert(options?: {
+  enabled?: boolean;
+  rideKey?: string;
+  bypassCooldown?: boolean;
+  nowMs?: number;
+  voiceGender?: VoiceGenderPreference;
+}): boolean {
+  if (options?.enabled === false) return false;
+  const nowMs = options?.nowMs ?? Date.now();
+  const riskKey = `risk|${options?.rideKey || 'default'}`;
+
+  if (!options?.bypassCooldown && !shouldAlertSameRide(riskKey, recentSpeechByKey, nowMs)) {
+    return false;
+  }
+
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return false;
+  }
+
+  try {
+    const synth = window.speechSynthesis;
+    const gender: VoiceGenderPreference = options?.voiceGender === 'male' ? 'male' : 'female';
+    const utterance = new SpeechSynthesisUtterance(RISK_AREA_SPEECH_MESSAGE);
+    utterance.lang = 'pt-BR';
+    utterance.rate = SOFT_VOICE_RATE;
+    utterance.volume = SOFT_VOICE_VOLUME;
+
+    const { voice: chosenVoice, matchedExplicitGender } = selectSofterPtBrVoice(
+      synth.getVoices(),
+      gender
+    );
+    if (chosenVoice) {
+      utterance.voice = chosenVoice;
+    }
+    utterance.pitch =
+      gender === 'male'
+        ? matchedExplicitGender
+          ? 0.92
+          : 0.78
+        : 0.98;
+
+    // Enfileira logo após a fala do veredito para não cortar o valor da corrida
+    synth.speak(utterance);
+    return true;
+  } catch {
+    return false;
+  }
+}
+

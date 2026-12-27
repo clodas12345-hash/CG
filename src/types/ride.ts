@@ -158,3 +158,19 @@ export const DEFAULT_AUTO_ACCEPT_CONFIG: AutoAcceptConfig = {
   preferredHexKeys: [],
 };
 
+export type RiskAlertMode = 'either' | 'origin' | 'dest';
+
+export interface RiskAreaConfig {
+  enabled: boolean;
+  alertMode: RiskAlertMode;
+  gridMode: HexGridMode;
+  riskHexKeys: string[];
+}
+
+export const DEFAULT_RISK_AREA_CONFIG: RiskAreaConfig = {
+  enabled: true,
+  alertMode: 'either',
+  gridMode: 'auto',
+  riskHexKeys: [],
+};
+

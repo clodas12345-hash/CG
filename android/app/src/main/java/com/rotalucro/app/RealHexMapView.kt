@@ -144,13 +144,17 @@ class RealHexMapView @JvmOverloads constructor(
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_DOWN -> {
                         v.parent?.requestDisallowInterceptTouchEvent(true)
+                        parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         v.parent?.requestDisallowInterceptTouchEvent(false)
+                        parent?.requestDisallowInterceptTouchEvent(false)
                     }
                 }
                 false
             }
+            mv.isClickable = true
+            mv.isFocusable = true
             mv.setOnTouchListener(touchListener)
 
             removeAllViews()
@@ -230,7 +234,7 @@ class RealHexMapView @JvmOverloads constructor(
             mv.onResume()
             lastRenderSignature = ""
             redrawOverlays(force = true)
-            if (!hasAutoCentered) {
+            if (!hasAutoCentered && zones.isNotEmpty()) {
                 hasAutoCentered = true
                 post { centerOnDriverOrZones() }
             }

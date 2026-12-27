@@ -61,6 +61,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
     private var brushRadius: Int = 0
     private var paintAddMode: Boolean = true
     private var pencilMode: Boolean = false
+    private var riskTheme: Boolean = false
     private var preferredKeys: MutableSet<String> = linkedSetOf()
 
     private val spCenter = GeoPoint(RideStorage.SP_CENTER_LAT, RideStorage.SP_CENTER_LNG)
@@ -188,7 +189,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
                             return false
                         }
                     },
-                    160L
+                    260L
                 )
             )
 
@@ -255,7 +256,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 8f * density
-                    setColor(Color.parseColor("#E6059669"))
+                    setColor(Color.parseColor(if (riskTheme) "#E6DC2626" else "#E6059669"))
                 }
                 setOnClickListener {
                     val mvCur = mapView ?: return@setOnClickListener
@@ -300,6 +301,18 @@ class SpHexPickerMapView @JvmOverloads constructor(
             }
         } else {
             desiredZoom = if (safeMode == "auto") 11.0 else RideStorage.idealZoomForHexTier(safeMode)
+        }
+    }
+
+    fun setRiskTheme(isRisk: Boolean) {
+        if (riskTheme == isRisk) return
+        riskTheme = isRisk
+        (zoomPromptBtn?.background as? GradientDrawable)?.setColor(
+            Color.parseColor(if (riskTheme) "#E6DC2626" else "#E6059669")
+        )
+        drawOverlay?.applyTheme(riskTheme)
+        if (initialized) {
+            redraw()
         }
     }
 
@@ -445,7 +458,8 @@ class SpHexPickerMapView @JvmOverloads constructor(
 
             val posCount = preferredKeys.count { !RideStorage.isSpHexExclusion(it) }
             val prefix = if (gridMode == "auto") "Auto · " else ""
-            badgeView?.text = "$prefix${RideStorage.labelForHexTier(activeTier)} · $posCount reg."
+            val unitLabel = if (riskTheme) "risco" else "reg."
+            badgeView?.text = "$prefix${RideStorage.labelForHexTier(activeTier)} · $posCount $unitLabel"
 
             if (!boxValid) {
                 mv.invalidate()
@@ -483,7 +497,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
 
             var drawnSelected = 0
             for (item in visible) {
-                if (drawnSelected >= 340) break
+                if (drawnSelected >= 200) break
                 val itemIdx = RideStorage.HEX_TIERS_FINE_TO_COARSE.indexOf(item.tier)
                 val isCoarser = itemIdx > activeIdx
                 val isSame = item.tier == activeTier
@@ -491,12 +505,18 @@ class SpHexPickerMapView @JvmOverloads constructor(
                 val poly = Polygon(mv).apply {
                     points = buildHexGeoVertices(GeoPoint(item.cLat, item.cLng), spacing)
                     if (isCoarser) {
-                        fillPaint.color = Color.parseColor("#3634D399")
-                        outlinePaint.color = Color.parseColor("#B8059669")
+                        fillPaint.color = Color.parseColor(if (riskTheme) "#36F87171" else "#3634D399")
+                        outlinePaint.color = Color.parseColor(if (riskTheme) "#B8DC2626" else "#B8059669")
                         outlinePaint.strokeWidth = 1.4f * density
                     } else {
-                        fillPaint.color = Color.parseColor(if (isSame) "#6B10B981" else "#5C10B981")
-                        outlinePaint.color = Color.parseColor("#047857")
+                        fillPaint.color = Color.parseColor(
+                            if (riskTheme) {
+                                if (isSame) "#6BEF4444" else "#5CEF4444"
+                            } else {
+                                if (isSame) "#6B10B981" else "#5C10B981"
+                            }
+                        )
+                        outlinePaint.color = Color.parseColor(if (riskTheme) "#991B1B" else "#047857")
                         outlinePaint.strokeWidth = (if (isSame) 1.8f else 1.2f) * density
                     }
                     setOnClickListener { _, _, eventPos ->
@@ -522,7 +542,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
                 val maxR = maxOf(nw.second, se.second, ne.second, sw.second) + 1
 
                 var drawnGrid = 0
-                val maxCells = 260
+                val maxCells = 130
                 for (r in minR..maxR) {
                     if (drawnGrid >= maxCells) break
                     for (q in minQ..maxQ) {
@@ -616,7 +636,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
         private val previewPath = Path()
 
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#059669")
+            color = Color.parseColor(if (riskTheme) "#DC2626" else "#059669")
             style = Paint.Style.STROKE
             strokeWidth = 3.8f * density
             strokeCap = Paint.Cap.ROUND
@@ -625,7 +645,7 @@ class SpHexPickerMapView @JvmOverloads constructor(
         }
 
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#4D34D399")
+            color = Color.parseColor(if (riskTheme) "#4DF87171" else "#4D34D399")
             style = Paint.Style.STROKE
             strokeWidth = 9.5f * density
             strokeCap = Paint.Cap.ROUND
@@ -634,12 +654,12 @@ class SpHexPickerMapView @JvmOverloads constructor(
         }
 
         private val previewFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#4A10B981")
+            color = Color.parseColor(if (riskTheme) "#4AEF4444" else "#4A10B981")
             style = Paint.Style.FILL
         }
 
         private val endpointFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#10B981")
+            color = Color.parseColor(if (riskTheme) "#EF4444" else "#10B981")
             style = Paint.Style.FILL
         }
 
@@ -647,6 +667,14 @@ class SpHexPickerMapView @JvmOverloads constructor(
             color = Color.WHITE
             style = Paint.Style.STROKE
             strokeWidth = 2f * density
+        }
+
+        fun applyTheme(isRisk: Boolean) {
+            strokePaint.color = Color.parseColor(if (isRisk) "#DC2626" else "#059669")
+            glowPaint.color = Color.parseColor(if (isRisk) "#4DF87171" else "#4D34D399")
+            previewFillPaint.color = Color.parseColor(if (isRisk) "#4AEF4444" else "#4A10B981")
+            endpointFillPaint.color = Color.parseColor(if (isRisk) "#EF4444" else "#10B981")
+            invalidate()
         }
 
         fun hasPending(): Boolean = pendingStrokes.isNotEmpty() || activeStroke.isNotEmpty()

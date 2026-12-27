@@ -115,6 +115,10 @@ data class DriverSettings(
     val autoAcceptScheduleRegionOnly: Boolean = false,
     val preferredHexGridMode: String = "auto", // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
     val preferredHexKeys: Set<String> = emptySet(),
+    val riskAreaAlertEnabled: Boolean = true,
+    val riskAlertMode: String = "either", // "either" | "origin" | "dest"
+    val riskHexGridMode: String = "auto", // "auto" | "a" | "b" | "z" | "c" | "d" | "e"
+    val riskHexKeys: Set<String> = emptySet(),
     val floatingBarKeepOpen: Boolean = false,
     val floatingBarKeepPlaying: Boolean = false,
     val voiceGender: String = "female", // "female" | "male"
@@ -673,6 +677,14 @@ object RideStorage {
                     if (it in setOf("auto", "a", "b", "z", "c", "d", "e")) it else "auto"
                 },
                 preferredHexKeys = sanitizeSpHexKeys(parseStringSet(json.optJSONArray("preferredHexKeys"))),
+                riskAreaAlertEnabled = json.optBoolean("riskAreaAlertEnabled", true),
+                riskAlertMode = json.optString("riskAlertMode", "either").let {
+                    if (it in setOf("either", "origin", "dest")) it else "either"
+                },
+                riskHexGridMode = json.optString("riskHexGridMode", "auto").let {
+                    if (it in setOf("auto", "a", "b", "z", "c", "d", "e")) it else "auto"
+                },
+                riskHexKeys = sanitizeSpHexKeys(parseStringSet(json.optJSONArray("riskHexKeys"))),
                 floatingBarKeepOpen = json.optBoolean("floatingBarKeepOpen", false),
                 floatingBarKeepPlaying = json.optBoolean("floatingBarKeepPlaying", false),
                 voiceGender = json.optString("voiceGender", "female").let { if (it == "male") "male" else "female" },
@@ -788,6 +800,14 @@ object RideStorage {
                 hexArr.put(k)
             }
             put("preferredHexKeys", hexArr)
+            put("riskAreaAlertEnabled", settings.riskAreaAlertEnabled)
+            put("riskAlertMode", if (settings.riskAlertMode in setOf("either", "origin", "dest")) settings.riskAlertMode else "either")
+            put("riskHexGridMode", if (settings.riskHexGridMode in setOf("auto", "a", "b", "z", "c", "d", "e")) settings.riskHexGridMode else "auto")
+            val riskHexArr = JSONArray()
+            for (k in settings.riskHexKeys.take(4000)) {
+                riskHexArr.put(k)
+            }
+            put("riskHexKeys", riskHexArr)
             val stepsArr = JSONArray()
             for (step in settings.clickerSteps) {
                 stepsArr.put(

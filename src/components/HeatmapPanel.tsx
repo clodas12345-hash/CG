@@ -1,7 +1,7 @@
-import { Clock, Flame, Hexagon, TrendingUp, X } from 'lucide-react';
+import { Clock, Flame, Hexagon, ShieldAlert, TrendingUp, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { AnalyzedRideRecord, AutoAcceptConfig, RideApp } from '../types/ride';
-import { DEFAULT_AUTO_ACCEPT_CONFIG } from '../types/ride';
+import type { AnalyzedRideRecord, AutoAcceptConfig, RideApp, RiskAreaConfig } from '../types/ride';
+import { DEFAULT_AUTO_ACCEPT_CONFIG, DEFAULT_RISK_AREA_CONFIG } from '../types/ride';
 import {
   buildHourlyBreakdownForDay,
   computeWeightedStats,
@@ -12,6 +12,7 @@ import {
   todayDayKey,
 } from '../utils/rideAnalytics';
 import { extractRegion, formatBRL } from '../utils/rideCalculator';
+import { RiskAreaMapPanel } from './RiskAreaMapPanel';
 import { SpPreferredHexMap } from './SpPreferredHexMap';
 
 interface HeatmapPanelProps {
@@ -19,6 +20,10 @@ interface HeatmapPanelProps {
   onSeedSampleHistory: () => void;
   autoAcceptConfig?: AutoAcceptConfig;
   onAutoAcceptChange?: (next: AutoAcceptConfig) => void;
+  riskAreaConfig?: RiskAreaConfig;
+  onRiskAreaChange?: (next: RiskAreaConfig) => void;
+  voiceEnabled?: boolean;
+  voiceGender?: 'female' | 'male';
 }
 
 const TIME_SLOTS = [
@@ -48,8 +53,12 @@ export function HeatmapPanel({
   onSeedSampleHistory,
   autoAcceptConfig = DEFAULT_AUTO_ACCEPT_CONFIG,
   onAutoAcceptChange,
+  riskAreaConfig = DEFAULT_RISK_AREA_CONFIG,
+  onRiskAreaChange,
+  voiceEnabled = true,
+  voiceGender = 'female',
 }: HeatmapPanelProps) {
-  const [subView, setSubView] = useState<'heat' | 'auto_regions'>('auto_regions');
+  const [subView, setSubView] = useState<'heat' | 'auto_regions' | 'risk_area'>('auto_regions');
   const [scope, setScope] = useState<'accepted' | 'all'>('accepted');
   const [appFilter, setAppFilter] = useState<'Todas' | RideApp>('Todas');
   const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
@@ -168,12 +177,12 @@ export function HeatmapPanel({
 
   return (
     <div className="space-y-5">
-      {/* Mode switcher: Heat Matrix vs São Paulo Hexagonal Preferred Regions & Auto-Accept */}
-      <div className="inline-flex p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700">
+      {/* Mode switcher: Heat Matrix vs São Paulo Hexagonal Preferred Regions vs Risk Area */}
+      <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700 gap-1">
         <button
           type="button"
           onClick={() => setSubView('auto_regions')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
             subView === 'auto_regions'
               ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
               : 'text-slate-600 dark:text-slate-400'
@@ -185,7 +194,7 @@ export function HeatmapPanel({
         <button
           type="button"
           onClick={() => setSubView('heat')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
             subView === 'heat'
               ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm'
               : 'text-slate-600 dark:text-slate-400'
@@ -194,12 +203,31 @@ export function HeatmapPanel({
           <Flame className="w-3.5 h-3.5" />
           Mapa de Calor
         </button>
+        <button
+          type="button"
+          onClick={() => setSubView('risk_area')}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            subView === 'risk_area'
+              ? 'bg-rose-600 text-white shadow-sm'
+              : 'text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+          }`}
+        >
+          <ShieldAlert className="w-3.5 h-3.5" />
+          Área de Risco
+        </button>
       </div>
 
       {subView === 'auto_regions' ? (
         <SpPreferredHexMap
           config={autoAcceptConfig}
           onChange={(next) => onAutoAcceptChange?.(next)}
+        />
+      ) : subView === 'risk_area' ? (
+        <RiskAreaMapPanel
+          config={riskAreaConfig}
+          onChange={(next) => onRiskAreaChange?.(next)}
+          voiceEnabled={voiceEnabled}
+          voiceGender={voiceGender}
         />
       ) : (
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">

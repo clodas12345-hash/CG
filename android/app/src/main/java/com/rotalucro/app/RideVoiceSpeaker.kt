@@ -255,6 +255,30 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         speakRaw(message, queueMode)
     }
 
+    fun speakRiskAlert(rideKey: String = "", bypassCooldown: Boolean = false) {
+        val message = "Corrida em área de risco, analisar valor"
+        val now = System.currentTimeMillis()
+        val effectiveKey = if (rideKey.isNotBlank()) "risk|$rideKey" else "risk|default"
+
+        if (!bypassCooldown) {
+            val lastForRide = recentSpokenByKey[effectiveKey] ?: 0L
+            if (lastForRide > 0L && (now - lastForRide) < SAME_RIDE_SPEECH_COOLDOWN_MS) {
+                ClickCertoDiagLog.log("VOZ", "Cooldown alerta risco ativo ($effectiveKey), fala ignorada")
+                return
+            }
+            recentSpokenByKey[effectiveKey] = now
+        }
+
+        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 4_500L) {
+            TextToSpeech.QUEUE_ADD
+        } else {
+            TextToSpeech.QUEUE_FLUSH
+        }
+        lastSpokenMessage = message
+        lastSpokenTimeMs = now
+        speakRaw(message, queueMode)
+    }
+
     private fun speakRaw(message: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.postAtFrontOfQueue { speakRaw(message, queueMode) }

@@ -32,7 +32,8 @@ class FloatingOverlayManager(private val context: Context) {
     private data class OverlayEntry(
         val view: View,
         val wm: WindowManager,
-        val pulseAnimator: AnimatorSet? = null
+        val pulseAnimator: AnimatorSet? = null,
+        @Volatile var screenRect: Rect = Rect()
     )
 
     private val defaultWindowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -42,9 +43,21 @@ class FloatingOverlayManager(private val context: Context) {
     @Volatile
     private var activePackageSnapshot: Set<String> = emptySet()
 
+    @Volatile
+    private var activeOverlayRectsSnapshot: List<Rect> = emptyList()
+
     fun hasActiveOverlays(): Boolean = activePackageSnapshot.isNotEmpty()
 
     fun getActivePackages(): Set<String> = activePackageSnapshot
+
+    fun getActiveOverlayScreenRects(): List<Rect> = activeOverlayRectsSnapshot.map { Rect(it) }
+
+    private fun refreshOverlaySnapshots() {
+        activePackageSnapshot = activeOverlays.keys.toSet()
+        activeOverlayRectsSnapshot = activeOverlays.values
+            .map { Rect(it.screenRect) }
+            .filter { it.width() > 0 && it.height() > 0 }
+    }
 
     private fun getScreenSize(): Pair<Int, Int> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -144,13 +157,13 @@ class FloatingOverlayManager(private val context: Context) {
     }
 
     private fun startHourPulseAnimator(hourBox: View, hourValue: View): AnimatorSet {
-        val scaleX = ObjectAnimator.ofFloat(hourBox, View.SCALE_X, 1.0f, 1.045f).apply {
+        val scaleX = ObjectAnimator.ofFloat(hourBox, View.SCALE_X, 1.0f, 1.025f).apply {
             duration = 620L
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
             interpolator = AccelerateDecelerateInterpolator()
         }
-        val scaleY = ObjectAnimator.ofFloat(hourBox, View.SCALE_Y, 1.0f, 1.045f).apply {
+        val scaleY = ObjectAnimator.ofFloat(hourBox, View.SCALE_Y, 1.0f, 1.025f).apply {
             duration = 620L
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
@@ -236,14 +249,17 @@ class FloatingOverlayManager(private val context: Context) {
             tvPerKm.setTextColor(heroColor)
             tvPerHour.setTextColor(Color.WHITE)
 
-            tvPerKm.text = RideCalculator.formatBRL(calc.grossPerKm)
-            tvPerHour.text = RideCalculator.formatBRL(calc.grossPerHour)
+            val perKmText = RideCalculator.formatBRL(calc.grossPerKm)
+            val perHourText = RideCalculator.formatBRL(calc.grossPerHour)
+            val netProfitText = RideCalculator.formatBRL(calc.netProfitBRL)
+            tvPerKm.text = perKmText
+            tvPerHour.text = perHourText
             tvNetPerKm.text = "Líq: ${RideCalculator.formatBRL(calc.netPerKm)}/km"
             tvNetPerHour.text = "Líq: ${RideCalculator.formatBRL(calc.netPerHour)}/h"
 
             tvTotalDist.text = String.format(Locale.US, "%.1f km", calc.totalDistanceKm)
             tvTotalTime.text = "${calc.totalTimeMin} min"
-            tvNet.text = RideCalculator.formatBRL(calc.netProfitBRL)
+            tvNet.text = netProfitText
             tvNet.setTextColor(
                 if (calc.netProfitBRL >= 0) Color.WHITE else Color.parseColor("#FDA4AF")
             )
@@ -265,22 +281,42 @@ class FloatingOverlayManager(private val context: Context) {
             val isMultiWindowSplit = isHorizontalSplit || isVerticalSplit
 
             val desiredWidth = when {
-                isTabletDevice && !isMultiWindowSplit -> (360 * density).toInt()
-                isHorizontalSplit && safeWidth < (screenW * 0.40f) -> (260 * density).toInt()
-                isHorizontalSplit -> (300 * density).toInt()
-                else -> (332 * density).toInt()
+                isTabletDevice && !isMultiWindowSplit -> (372 * density).toInt()
+                isHorizontalSplit && safeWidth < (screenW * 0.40f) -> (268 * density).toInt()
+                isHorizontalSplit -> (312 * density).toInt()
+                else -> (348 * density).toInt()
             }
-            val maxPaneWidth = (safeWidth - (16 * density).toInt()).coerceAtLeast((200 * density).toInt())
+            val maxPaneWidth = (safeWidth - (12 * density).toInt()).coerceAtLeast((200 * density).toInt())
             val popupWidth = desiredWidth
-                .coerceAtMost((safeWidth * 0.94f).toInt())
+                .coerceAtMost((safeWidth * 0.96f).toInt())
                 .coerceAtMost(maxPaneWidth)
                 .coerceAtLeast((200 * density).toInt())
                 .coerceAtMost(screenW)
 
-            // Ajusta levemente a fonte dos números principais em split-screen de 3 janelas estreitas
-            if (popupWidth < (280 * density).toInt()) {
-                tvPerKm.textSize = 15f
-                tvPerHour.textSize = 20.5f
+            // Ajusta o tamanho da fonte dinamicamente para valores de 3+ dígitos e telas divididas estreitas
+            val isNarrowPopup = popupWidth < (290 * density).toInt()
+            val tvPerHourUnit = view.findViewById<TextView>(R.id.tvOverlayPerHourUnit)
+            tvPerHour.textSize = when {
+                isNarrowPopup && perHourText.length >= 10 -> 13.5f
+                isNarrowPopup && perHourText.length >= 9 -> 15f
+                isNarrowPopup -> 18f
+                perHourText.length >= 11 -> 15.5f // R$ 1.200,00
+                perHourText.length >= 9 -> 18.5f  // R$ 120,00
+                perHourText.length == 8 -> 21f    // R$ 90,63
+                else -> 23f
+            }
+            tvPerHourUnit?.textSize = if (perHourText.length >= 9 || isNarrowPopup) 10.5f else 11.5f
+            tvPerKm.textSize = when {
+                isNarrowPopup && perKmText.length >= 8 -> 13.5f
+                isNarrowPopup -> 14.5f
+                perKmText.length >= 9 -> 14.5f
+                perKmText.length >= 8 -> 15.5f
+                else -> 17f
+            }
+            if (netProfitText.length >= 10) {
+                tvNet.textSize = 11.5f
+            }
+            if (isNarrowPopup) {
                 tvVerdictLabel.textSize = 12.5f
                 tvApp.textSize = 10f
             }
@@ -397,8 +433,32 @@ class FloatingOverlayManager(private val context: Context) {
                 } catch (_: Throwable) {
                     null
                 }
-                activeOverlays[packageName] = OverlayEntry(view, addedWm, pulse)
-                activePackageSnapshot = activeOverlays.keys.toSet()
+                val padPx = (14 * density).toInt()
+                val estRect = Rect(
+                    (targetX - padPx).coerceAtLeast(0),
+                    (targetY - padPx).coerceAtLeast(0),
+                    (targetX + popupWidth + padPx).coerceAtMost(screenW),
+                    (targetY + (210 * density).toInt() + padPx).coerceAtMost(screenH)
+                )
+                val entry = OverlayEntry(view, addedWm, pulse, estRect)
+                view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    if (v.width > 0 && v.height > 0) {
+                        val loc = IntArray(2)
+                        v.getLocationOnScreen(loc)
+                        val measuredRect = Rect(
+                            (loc[0] - padPx).coerceAtLeast(0),
+                            (loc[1] - padPx).coerceAtLeast(0),
+                            (loc[0] + v.width + padPx).coerceAtMost(screenW),
+                            (loc[1] + v.height + padPx).coerceAtMost(screenH)
+                        )
+                        if (measuredRect != entry.screenRect) {
+                            entry.screenRect = measuredRect
+                            refreshOverlaySnapshots()
+                        }
+                    }
+                }
+                activeOverlays[packageName] = entry
+                refreshOverlaySnapshots()
                 ClickCertoDiagLog.log("POPUP", "Pop-up exibido ($packageName, $typeLabel, ${popupWidth}px em x=$targetX, y=$targetY)")
             } else {
                 val detail = lastErr?.let { "${it.javaClass.simpleName}: ${it.message?.take(60).orEmpty()}" } ?: "Sem janela disponível"
@@ -416,7 +476,7 @@ class FloatingOverlayManager(private val context: Context) {
 
     private fun dismissPopupImmediate(packageName: String): Boolean {
         val entry = activeOverlays.remove(packageName) ?: return false
-        activePackageSnapshot = activeOverlays.keys.toSet()
+        refreshOverlaySnapshots()
         try {
             entry.pulseAnimator?.cancel()
         } catch (_: Throwable) {
@@ -443,6 +503,25 @@ class FloatingOverlayManager(private val context: Context) {
             mainHandler.post {
                 dismissPopupImmediate(packageName)
             }
+        }
+    }
+
+    fun updateRiskWarning(packageName: String, warningText: String) {
+        val task = Runnable {
+            val entry = activeOverlays[packageName] ?: return@Runnable
+            val banner = entry.view.findViewById<TextView>(R.id.tvOverlayRiskBanner) ?: return@Runnable
+            if (warningText.isBlank()) {
+                banner.visibility = View.GONE
+            } else {
+                banner.text = warningText
+                banner.visibility = View.VISIBLE
+            }
+            entry.view.requestLayout()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            mainHandler.post(task)
         }
     }
 

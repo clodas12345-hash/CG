@@ -2775,10 +2775,17 @@ object RideParser {
                 }
             } else {
                 val resolvedPickupKm = approxPickupKm ?: singlePair?.km ?: 1.0
-                pickupKm = resolvedPickupKm
-                tripKm = (estimatedTotalKm - resolvedPickupKm).coerceAtLeast(0.5)
-                pickupMin = singlePair?.mins ?: estimateLegMinutes(pickupKm, isPickup = true)
-                tripMin = estimateLegMinutes(tripKm, isPickup = false)
+                if (resolvedPickupKm >= estimatedTotalKm - 0.5) {
+                    pickupKm = 0.0
+                    tripKm = maxOf(resolvedPickupKm, estimatedTotalKm)
+                    pickupMin = 0
+                    tripMin = singlePair?.mins ?: estimateLegMinutes(tripKm, isPickup = false)
+                } else {
+                    pickupKm = resolvedPickupKm
+                    tripKm = (estimatedTotalKm - resolvedPickupKm).coerceAtLeast(0.5)
+                    pickupMin = singlePair?.mins ?: estimateLegMinutes(pickupKm, isPickup = true)
+                    tripMin = estimateLegMinutes(tripKm, isPickup = false)
+                }
             }
         } else {
             val safeText = lines.filter { line ->
