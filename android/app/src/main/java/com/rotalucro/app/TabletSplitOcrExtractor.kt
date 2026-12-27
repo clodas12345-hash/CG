@@ -845,7 +845,7 @@ class TabletSplitOcrExtractor {
                 .replace('\n', ' ')
                 .trim()
             if (s.isEmpty()) return ""
-            s = OCR_CURRENCY_GLITCH_REGEX.replace(s, "R$ ")
+            s = OCR_CURRENCY_GLITCH_REGEX.replace(s) { "R$ " }
             s = OCR_SPACED_COMMA_REGEX.replace(s, "$1,$2")
             s = MULTI_SPACE_REGEX.replace(s, " ").trim()
             return s
