@@ -1352,6 +1352,7 @@ class MainActivity : AppCompatActivity() {
             floatingBarKeepPlaying = false
         )
         RideStorage.saveSettings(this, updated)
+        KeepAliveAutomationService.setPausedByBankMode(applicationContext, true)
         val disabledSelf = TabletSplitAccessibilityService.disableServiceCompletely()
         ScreenCaptureOcrService.stop(applicationContext)
         KeepAliveAutomationService.stop(applicationContext)
@@ -3556,6 +3557,7 @@ class MainActivity : AppCompatActivity() {
             )
             appendLine("Apps marcados p/ leitura: ${enabledReadApps.joinToString(", ")}")
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
+            appendLine("Proteção 2º plano (Acessibilidade 100%): ${if (KeepAliveAutomationService.isForegroundRunning) "Ativa" else "Inativa"}")
             appendLine("Localização (GPS): ${tag(locOk)}")
             appendLine("Leitor conectado agora: ${if (svcRunning) "Sim" else "Não"}")
             val ocrState = when {

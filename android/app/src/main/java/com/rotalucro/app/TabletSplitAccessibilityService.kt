@@ -168,6 +168,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         fun disableServiceCompletely(): Boolean {
             val svc = currentService ?: return false
+            KeepAliveAutomationService.setPausedByBankMode(svc.applicationContext, true)
             stopAndDisableClickerCompletely()
             KeepAliveAutomationService.stop(svc.applicationContext)
             svc.handleSensitiveAppEntered("Modo Banco manual", updateStatus = false)
@@ -967,6 +968,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         ) {
             floatingClicker?.show(autoStartIfSaved = false)
         }
+        KeepAliveAutomationService.setPausedByBankMode(applicationContext, false)
         KeepAliveAutomationService.sync(applicationContext)
     }
 
@@ -3209,16 +3211,13 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        val settings = getSettingsFast(forceRefresh = true)
-        if (settings.hasAnyBackgroundAutomation() ||
-            floatingClicker?.isVisible == true ||
-            floatingClicker?.isPlaying == true
-        ) {
+        if (KeepAliveAutomationService.shouldKeepAlive(applicationContext)) {
             KeepAliveAutomationService.sync(applicationContext)
+            KeepAliveAutomationService.scheduleRestartIfNeeded(applicationContext, delayMs = 1_500L)
             ClickCertoDiagLog.logThrottled(
                 key = "svc_task_removed",
                 tag = "SERVIÇO",
-                message = "App principal fechado dos recentes -> clicador e aceite mantidos ativos em 2º plano",
+                message = "App principal fechado dos recentes -> Acessibilidade mantida ativa em 2º plano",
                 minIntervalMs = 3000L
             )
         }
@@ -3251,6 +3250,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             overlayManager.dismissAll()
         }
         currentService = null
+        if (KeepAliveAutomationService.shouldKeepAlive(applicationContext)) {
+            KeepAliveAutomationService.sync(applicationContext)
+            KeepAliveAutomationService.scheduleRestartIfNeeded(applicationContext, delayMs = 2_000L)
+        }
         return super.onUnbind(intent)
     }
 
@@ -3314,6 +3317,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         ocrNoMatchCountByApp.clear()
         activeOfferRideKey.clear()
         ocrExtractor.close()
+        if (KeepAliveAutomationService.shouldKeepAlive(applicationContext)) {
+            KeepAliveAutomationService.sync(applicationContext)
+            KeepAliveAutomationService.scheduleRestartIfNeeded(applicationContext, delayMs = 2_000L)
+        }
     }
 }
 
