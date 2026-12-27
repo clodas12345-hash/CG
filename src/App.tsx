@@ -24,7 +24,11 @@ import {
   type GestureEffect,
 } from './components/DriverPhoneSimulator';
 import { HeatmapPanel } from './components/HeatmapPanel';
-import { RideHistoryPanel } from './components/RideHistoryPanel';
+import {
+  type HistoryPeriodFilter,
+  matchesHistoryPeriod,
+  RideHistoryPanel,
+} from './components/RideHistoryPanel';
 import { ScreenReaderPanel } from './components/ScreenReaderPanel';
 import { TabletSplitSimulator } from './components/TabletSplitSimulator';
 import type {
@@ -351,14 +355,26 @@ export default function App() {
   );
 
   const handleClearFiltered = useCallback(
-    (appFilter: 'Todas' | RideApp, decisionFilter: 'Todas' | 'accepted' | 'rejected') => {
+    (
+      appFilter: 'Todas' | RideApp,
+      decisionFilter: 'Todas' | 'accepted' | 'rejected',
+      periodFilter: HistoryPeriodFilter = 'ALL',
+      customDayKey?: string
+    ) => {
+      const nowMs = Date.now();
       setHistory((prev) => {
         return prev.filter((item) => {
           const matchApp = appFilter === 'Todas' || item.offer.app === appFilter;
           const matchDecision =
             decisionFilter === 'Todas' || item.decision === decisionFilter;
+          const matchPeriod = matchesHistoryPeriod(
+            item.offer.timestamp,
+            periodFilter,
+            customDayKey,
+            nowMs
+          );
           // Se o item casa com os filtros atuais, removemos (limpamos); caso contrário, mantemos.
-          const matchesFilter = matchApp && matchDecision;
+          const matchesFilter = matchApp && matchDecision && matchPeriod;
           return !matchesFilter;
         });
       });

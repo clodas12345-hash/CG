@@ -989,6 +989,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 message = "$appName árvore consultada ($refreshKey): 0 linhas de cartaz",
                 minIntervalMs = 3_500L
             )
+            val isTinyFloatingShortcut = windowType == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                bounds.width() in 1 until 260 &&
+                bounds.height() in 1 until 260
+            if (isTinyFloatingShortcut) {
+                return false
+            }
             val ocrBounds = if (appName == "99" && (bounds.width() < 260 || bounds.height() < 260)) {
                 last99WindowBounds?.takeIf { it.width() >= 260 && it.height() >= 260 } ?: Rect()
             } else {
@@ -2399,11 +2405,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             val isFloating = entry.third.first
             val isSplitPane = entry.third.second
             val winType = entry.third.third
-            anyMonitoredVisible = true
             val winId = try { window.id } catch (_: Exception) { idx }
             val winActive = try { window.isActive } catch (_: Exception) { false }
             val winFocused = try { window.isFocused } catch (_: Exception) { false }
             val winLayer = try { window.layer } catch (_: Exception) { -1 }
+            if (DriverSettings.is99Package(pkg) && isFloating && bounds.width() in 1 until 260 && bounds.height() in 1 until 260) {
+                continue
+            }
+            anyMonitoredVisible = true
             if (DriverSettings.is99Package(pkg)) {
                 any99Visible = true
                 val wArea = bounds.width().toLong().coerceAtLeast(0L) * bounds.height().toLong().coerceAtLeast(0L)

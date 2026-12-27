@@ -1,4 +1,5 @@
 import {
+  Calendar,
   Clock,
   Download,
   LayoutGrid,
@@ -8,8 +9,9 @@ import {
   Star,
   Table2,
   Trash2,
+  X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { AnalyzedRideRecord, RideApp, VerdictLevel } from '../types/ride';
 import {
   ALL_MAIN_CATEGORIES,
@@ -43,10 +45,106 @@ function buildMapsDirectionsUrl(origin: string, destination: string): string {
   return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}`;
 }
 
+export type HistoryPeriodFilter =
+  | 'ALL'
+  | 'TODAY'
+  | 'YESTERDAY'
+  | 'WEEK'
+  | 'MONTH'
+  | 'CUSTOM_DAY';
+
+export function dayKeyFromTimestamp(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function matchesHistoryPeriod(
+  ts: number,
+  period: HistoryPeriodFilter,
+  customDayKey?: string,
+  nowMs: number = Date.now()
+): boolean {
+  if (period === 'CUSTOM_DAY' || (customDayKey && customDayKey.trim().length > 0)) {
+    if (!customDayKey) return true;
+    return dayKeyFromTimestamp(ts) === customDayKey;
+  }
+  if (period === 'TODAY') {
+    return dayKeyFromTimestamp(ts) === dayKeyFromTimestamp(nowMs);
+  }
+  if (period === 'YESTERDAY') {
+    const y = new Date(nowMs);
+    y.setDate(y.getDate() - 1);
+    return dayKeyFromTimestamp(ts) === dayKeyFromTimestamp(y.getTime());
+  }
+  if (period === 'WEEK') {
+    const start = new Date(nowMs);
+    start.setDate(start.getDate() - 6);
+    start.setHours(0, 0, 0, 0);
+    return ts >= start.getTime();
+  }
+  if (period === 'MONTH') {
+    const start = new Date(nowMs);
+    start.setDate(start.getDate() - 29);
+    start.setHours(0, 0, 0, 0);
+    return ts >= start.getTime();
+  }
+  return true;
+}
+
+function formatHistoryDayLabel(dayKey: string, nowMs: number = Date.now()): string {
+  const todayKey = dayKeyFromTimestamp(nowMs);
+  const y = new Date(nowMs);
+  y.setDate(y.getDate() - 1);
+  const yesterdayKey = dayKeyFromTimestamp(y.getTime());
+  const [yy, mm, dd] = dayKey.split('-');
+  const shortDate = yy && mm && dd ? `${dd}/${mm}` : dayKey;
+  if (dayKey === todayKey) return `Hoje (${shortDate})`;
+  if (dayKey === yesterdayKey) return `Ontem (${shortDate})`;
+  if (yy && mm && dd) {
+    const dateObj = new Date(Number(yy), Number(mm) - 1, Number(dd));
+    const dow = dateObj
+      .toLocaleDateString('pt-BR', { weekday: 'short' })
+      .replace('.', '');
+    const cap = dow.charAt(0).toUpperCase() + dow.slice(1);
+    return `${cap} (${shortDate})`;
+  }
+  return shortDate;
+}
+
+function describeHistoryPeriod(
+  period: HistoryPeriodFilter,
+  customDayKey: string,
+  nowMs: number = Date.now()
+): string {
+  if (period === 'CUSTOM_DAY' && customDayKey) {
+    return formatHistoryDayLabel(customDayKey, nowMs);
+  }
+  switch (period) {
+    case 'TODAY':
+      return 'Hoje';
+    case 'YESTERDAY':
+      return 'Ontem';
+    case 'WEEK':
+      return 'Semana (7 dias)';
+    case 'MONTH':
+      return 'Mês (30 dias)';
+    default:
+      return 'Tudo';
+  }
+}
+
 interface RideHistoryPanelProps {
   records: AnalyzedRideRecord[];
   onDeleteRecord: (id: string) => void;
-  onClearFiltered: (appFilter: 'Todas' | RideApp, decisionFilter: 'Todas' | 'accepted' | 'rejected') => void;
+  onClearFiltered: (
+    appFilter: 'Todas' | RideApp,
+    decisionFilter: 'Todas' | 'accepted' | 'rejected',
+    periodFilter?: HistoryPeriodFilter,
+    customDayKey?: string
+  ) => void;
 }
 
 export function RideHistoryPanel({
@@ -61,32 +159,73 @@ export function RideHistoryPanel({
   const [decisionFilter, setDecisionFilter] = useState<
     'Todas' | 'accepted' | 'rejected'
   >('Todas');
+  const [periodFilter, setPeriodFilter] = useState<HistoryPeriodFilter>('ALL');
+  const [customDayKey, setCustomDayKey] = useState<string>('');
   const [confirmState, setConfirmState] = useState<
     | { kind: 'delete'; record: AnalyzedRideRecord }
-    | { kind: 'clear'; count: number; appDesc: string; decDesc: string }
+    | { kind: 'clear'; count: number; appDesc: string; decDesc: string; periodDesc: string }
     | null
   >(null);
 
+  const todayKey = dayKeyFromTimestamp(Date.now());
+
   const matchingClearCount = useMemo(() => {
+    const nowMs = Date.now();
     return records.filter((item) => {
       const matchApp = appFilter === 'Todas' || item.offer.app === appFilter;
       const matchDecision =
         decisionFilter === 'Todas' || item.decision === decisionFilter;
-      return matchApp && matchDecision;
+      const matchPeriod = matchesHistoryPeriod(
+        item.offer.timestamp,
+        periodFilter,
+        customDayKey,
+        nowMs
+      );
+      return matchApp && matchDecision && matchPeriod;
     }).length;
-  }, [records, appFilter, decisionFilter]);
+  }, [records, appFilter, decisionFilter, periodFilter, customDayKey]);
 
   const filtered = useMemo(() => {
-    return records.filter((item) => {
-      if (appFilter !== 'Todas' && item.offer.app !== appFilter) return false;
-      if (categoryFilter !== 'Todas' && item.offer.category !== categoryFilter) {
-        return false;
+    const nowMs = Date.now();
+    return records
+      .filter((item) => {
+        if (appFilter !== 'Todas' && item.offer.app !== appFilter) return false;
+        if (categoryFilter !== 'Todas' && item.offer.category !== categoryFilter) {
+          return false;
+        }
+        if (verdictFilter !== 'Todos' && item.calc.verdict !== verdictFilter) return false;
+        if (decisionFilter !== 'Todas' && item.decision !== decisionFilter) return false;
+        if (!matchesHistoryPeriod(item.offer.timestamp, periodFilter, customDayKey, nowMs)) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.offer.timestamp - a.offer.timestamp);
+  }, [records, appFilter, categoryFilter, verdictFilter, decisionFilter, periodFilter, customDayKey]);
+
+  const groupedByDay = useMemo(() => {
+    const groups = new Map<string, AnalyzedRideRecord[]>();
+    for (const item of filtered) {
+      const key = dayKeyFromTimestamp(item.offer.timestamp);
+      const list = groups.get(key);
+      if (list) {
+        list.push(item);
+      } else {
+        groups.set(key, [item]);
       }
-      if (verdictFilter !== 'Todos' && item.calc.verdict !== verdictFilter) return false;
-      if (decisionFilter !== 'Todas' && item.decision !== decisionFilter) return false;
-      return true;
+    }
+    return Array.from(groups.entries()).map(([dayKey, items]) => {
+      const accepted = items.filter((r) => r.decision === 'accepted');
+      const acceptedGross = accepted.reduce((sum, r) => sum + r.offer.fareBRL, 0);
+      return {
+        dayKey,
+        label: formatHistoryDayLabel(dayKey),
+        items,
+        acceptedCount: accepted.length,
+        acceptedGross,
+      };
     });
-  }, [records, appFilter, categoryFilter, verdictFilter, decisionFilter]);
+  }, [filtered]);
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
@@ -262,20 +401,6 @@ export function RideHistoryPanel({
           </select>
 
           <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            aria-label="Filtrar por categoria"
-            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
-          >
-            <option value="Todas">Todas categorias</option>
-            {ALL_MAIN_CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-
-          <select
             value={decisionFilter}
             onChange={(e) =>
               setDecisionFilter(e.target.value as 'Todas' | 'accepted' | 'rejected')
@@ -324,24 +449,95 @@ export function RideHistoryPanel({
                     : decisionFilter === 'rejected'
                       ? 'somente corridas recusadas'
                       : 'todas as corridas (aceitas e recusadas)';
+                const periodDesc = describeHistoryPeriod(periodFilter, customDayKey);
                 setConfirmState({
                   kind: 'clear',
                   count: matchingClearCount,
                   appDesc,
                   decDesc,
+                  periodDesc,
                 });
               }}
               className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
             >
-              {appFilter === 'Todas' && decisionFilter === 'Todas'
+              {appFilter === 'Todas' &&
+              decisionFilter === 'Todas' &&
+              periodFilter === 'ALL' &&
+              !customDayKey
                 ? 'Limpar Tudo'
-                : `Limpar (${appFilter === 'Todas' ? 'Todos apps' : appFilter} · ${
-                    decisionFilter === 'Todas'
-                      ? 'Todas decisões'
-                      : decisionFilter === 'accepted'
-                        ? 'Só Aceitas'
-                        : 'Só Recusadas'
-                  })`}
+                : `Limpar (${appFilter === 'Todas' ? 'Todos' : appFilter} · ${describeHistoryPeriod(periodFilter, customDayKey)})`}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Period / Day separation bar + Calendar date picker */}
+      <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800">
+          {(
+            [
+              { id: 'ALL', label: 'Tudo' },
+              { id: 'TODAY', label: 'Hoje' },
+              { id: 'YESTERDAY', label: 'Ontem' },
+              { id: 'WEEK', label: 'Semana' },
+              { id: 'MONTH', label: 'Mês' },
+            ] as const
+          ).map((opt) => {
+            const active = periodFilter === opt.id && !customDayKey;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setCustomDayKey('');
+                  setPeriodFilter(opt.id);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+            <Calendar className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+            <span className="whitespace-nowrap">Dia no calendário:</span>
+            <input
+              type="date"
+              max={todayKey}
+              value={customDayKey}
+              aria-label="Escolher dia no calendário"
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val) {
+                  setCustomDayKey(val);
+                  setPeriodFilter('CUSTOM_DAY');
+                } else {
+                  setCustomDayKey('');
+                  setPeriodFilter('ALL');
+                }
+              }}
+              className="bg-transparent text-xs font-mono font-semibold text-slate-900 dark:text-white focus:outline-none"
+            />
+          </label>
+
+          {customDayKey && (
+            <button
+              type="button"
+              onClick={() => {
+                setCustomDayKey('');
+                setPeriodFilter('ALL');
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              Limpar dia
             </button>
           )}
         </div>
@@ -357,8 +553,23 @@ export function RideHistoryPanel({
           </p>
         </div>
       ) : viewMode === 'cards' ? (
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map((item) => {
+        <div className="p-5 space-y-6">
+          {groupedByDay.map((group) => (
+            <div key={group.dayKey} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/70">
+                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                  {group.label}
+                </span>
+                <span className="text-xs font-semibold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {group.items.length} {group.items.length === 1 ? 'corrida' : 'corridas'}
+                  {group.acceptedCount > 0
+                    ? ` · ${group.acceptedCount} ${group.acceptedCount === 1 ? 'aceita' : 'aceitas'} (${formatBRL(group.acceptedGross)})`
+                    : ''}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {group.items.map((item) => {
             const vInfo = verdictLabelMap[item.calc.verdict];
             const originRegion =
               item.offer.originRegion || extractRegion(item.offer.originAddress);
@@ -519,6 +730,9 @@ export function RideHistoryPanel({
               </article>
             );
           })}
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -537,7 +751,24 @@ export function RideHistoryPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {filtered.map((item) => {
+              {groupedByDay.map((group) => (
+                <Fragment key={group.dayKey}>
+                  <tr className="bg-slate-100/90 dark:bg-slate-800/70">
+                    <td colSpan={9} className="py-2 px-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          {group.label}
+                        </span>
+                        <span className="font-semibold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                          {group.items.length} {group.items.length === 1 ? 'corrida' : 'corridas'}
+                          {group.acceptedCount > 0
+                            ? ` · ${group.acceptedCount} ${group.acceptedCount === 1 ? 'aceita' : 'aceitas'} (${formatBRL(group.acceptedGross)})`
+                            : ''}
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                  {group.items.map((item) => {
                 const vInfo = verdictLabelMap[item.calc.verdict];
                 return (
                   <tr
@@ -633,6 +864,8 @@ export function RideHistoryPanel({
                   </tr>
                 );
               })}
+                </Fragment>
+              ))}
             </tbody>
           </table>
         </div>
@@ -643,7 +876,7 @@ export function RideHistoryPanel({
         title={confirmState?.kind === 'clear' ? 'Limpar histórico' : 'Excluir corrida'}
         message={
           confirmState?.kind === 'clear'
-            ? `Deseja limpar ${confirmState.decDesc} de ${confirmState.appDesc} (${confirmState.count} registro${confirmState.count === 1 ? '' : 's'})? Esta ação remove os registros selecionados do histórico.`
+            ? `Deseja limpar ${confirmState.decDesc} de ${confirmState.appDesc} no período "${confirmState.periodDesc}" (${confirmState.count} registro${confirmState.count === 1 ? '' : 's'})? Esta ação remove os registros selecionados do histórico.`
             : confirmState?.kind === 'delete'
               ? `Deseja excluir a corrida ${confirmState.record.offer.app} de ${formatBRL(confirmState.record.offer.fareBRL)} do histórico?`
               : ''
@@ -653,7 +886,7 @@ export function RideHistoryPanel({
         onConfirm={() => {
           if (!confirmState) return;
           if (confirmState.kind === 'clear') {
-            onClearFiltered(appFilter, decisionFilter);
+            onClearFiltered(appFilter, decisionFilter, periodFilter, customDayKey);
           } else {
             onDeleteRecord(confirmState.record.offer.id);
           }

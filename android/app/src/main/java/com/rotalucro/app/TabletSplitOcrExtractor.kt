@@ -577,6 +577,43 @@ class TabletSplitOcrExtractor {
             "saldo disponivel",
             "última viagem",
             "ultima viagem",
+            "valor da última corrida",
+            "valor da ultima corrida",
+            "ganhos desta semana",
+            "ver central de ganhos",
+            "central de ganhos",
+            "taxa99",
+            "/km (hoje)",
+            "(solicitação) dia",
+            "(solicitacao) dia",
+            "recompensas",
+            "por solicitação",
+            "por solicitacao",
+            "área de serviço",
+            "area de servico",
+            "garantidos",
+            "finalize ",
+            "começa amanhã",
+            "comeca amanha",
+            "começa hoje",
+            "comeca hoje",
+            "acelera 99",
+            "escolha suas recompensas",
+            "extra/corrida",
+            "período de vigência",
+            "periodo de vigencia",
+            "campanhas",
+            "a demanda em sua área",
+            "a demanda em sua area",
+            "ainda buscando solicitações",
+            "ainda buscando solicitacoes",
+            "mapa de chamadas",
+            "solicitação(ões)",
+            "solicitacao(oes)",
+            "painel",
+            "buscando",
+            "conectar",
+            "desconectar",
             "procurando viagens",
             "você está online",
             "voce esta online",
@@ -620,6 +657,16 @@ class TabletSplitOcrExtractor {
             "taxa de parada",
             "tarifa dinâmica",
             "tarifa dinamica",
+            "valor da última corrida",
+            "valor da ultima corrida",
+            "ganhos desta semana",
+            "por solicitação",
+            "por solicitacao",
+            "garantidos",
+            "/km (hoje)",
+            "(solicitação) dia",
+            "(solicitacao) dia",
+            "extra/corrida",
             "est. de",
             "para retirada",
             "promoção",
@@ -1014,6 +1061,14 @@ class TabletSplitOcrExtractor {
             joinedLower: String,
             region: SplitRegion
         ): RideOffer? {
+            if (DAILY_EARNINGS_BLOCK_MARKERS.any { joinedLower.contains(it) }) {
+                val hasStrongMetrics = RATE_PER_KM_REGEX.containsMatchIn(joinedLower) &&
+                    DISTANCE_REGEX.findAll(joinedLower).count() >= 2 &&
+                    DURATION_REGEX.findAll(joinedLower).count() >= 2
+                if (!hasStrongMetrics && !joinedLower.contains("aceitar") && !joinedLower.contains("escolher")) {
+                    return null
+                }
+            }
             val hasOfferSignal = OFFER_ACTION_MARKERS.any { joinedLower.contains(it) } ||
                 RATE_PER_KM_REGEX.containsMatchIn(joinedLower) ||
                 lines.any { STREET_ADDRESS_REGEX.containsMatchIn(it) }
@@ -1064,7 +1119,8 @@ class TabletSplitOcrExtractor {
                 }
             }
 
-            // Não inventa valores fictícios: exige pelo menos distância + tempo reais (ou taxa R$/km exibida pelo app)
+            // Não inventa valores fictícios: exige ao menos uma distância/duração real (nunca apenas R$/km isolado em painel)
+            if (distanceHits.isEmpty() && durationHits.isEmpty()) return null
             if (distanceHits.isEmpty() && ratePerKm == null) return null
             if (durationHits.isEmpty() && ratePerKm == null) return null
 

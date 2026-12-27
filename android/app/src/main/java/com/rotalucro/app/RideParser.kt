@@ -153,6 +153,43 @@ object RideParser {
         "amanha, mais tarde",
         "ganhos de hoje",
         "ganhos do dia",
+        "ganhos desta semana",
+        "valor da última corrida",
+        "valor da ultima corrida",
+        "ver central de ganhos",
+        "central de ganhos",
+        "taxa99",
+        "recompensas",
+        "garantidos",
+        "finalize ",
+        "por solicitação",
+        "por solicitacao",
+        "área de serviço",
+        "area de servico",
+        "começa amanhã",
+        "comeca amanha",
+        "começa hoje",
+        "comeca hoje",
+        "acelera 99",
+        "escolha suas recompensas",
+        "cancelar cadastro",
+        "extra/corrida",
+        "período de vigência",
+        "periodo de vigencia",
+        "campanhas",
+        "a demanda em sua área",
+        "a demanda em sua area",
+        "ainda buscando solicitações",
+        "ainda buscando solicitacoes",
+        "mapa de chamadas",
+        "solicitação(ões)",
+        "solicitacao(oes)",
+        "home_daily_income",
+        "home_dash_board",
+        "painel",
+        "buscando",
+        "conectar",
+        "desconectar",
         "última viagem",
         "ultima viagem",
         "você está online",
@@ -425,6 +462,41 @@ object RideParser {
         "saldo disponivel",
         "última viagem",
         "ultima viagem",
+        "valor da última corrida",
+        "valor da ultima corrida",
+        "ganhos desta semana",
+        "ver central de ganhos",
+        "central de ganhos",
+        "taxa99",
+        "/km (hoje)",
+        "(solicitação) dia",
+        "(solicitacao) dia",
+        "recompensas",
+        "por solicitação",
+        "por solicitacao",
+        "área de serviço",
+        "area de servico",
+        "garantidos",
+        "finalize ",
+        "começa amanhã",
+        "comeca amanha",
+        "começa hoje",
+        "comeca hoje",
+        "acelera 99",
+        "escolha suas recompensas",
+        "extra/corrida",
+        "período de vigência",
+        "periodo de vigencia",
+        "campanhas",
+        "a demanda em sua área",
+        "a demanda em sua area",
+        "ainda buscando solicitações",
+        "ainda buscando solicitacoes",
+        "mapa de chamadas",
+        "solicitação(ões)",
+        "solicitacao(oes)",
+        "home_daily_income",
+        "home_dash_board",
         "procurando viagens",
         "você está online",
         "voce esta online",
@@ -1423,6 +1495,12 @@ object RideParser {
             val hasEarningsPillOnly = lines.any { EARNINGS_PILL_ARROW_REGEX.matches(it) } &&
                 !hasOfferBtnInAll && !hasAcceptOrPickCta && !joined.contains("/km")
             if (hasEarningsPillOnly) return null
+            val hasRealOfferStructure = hasAcceptOrPickCta ||
+                prelimPairs.size >= 2 ||
+                (prelimPairs.isNotEmpty() && lines.any { looksLikeStreetAddress(cleanAddressText(it)) })
+            if (IDLE_SCREEN_MARKERS.any { joined.contains(it) } && !hasRealOfferStructure) {
+                return null
+            }
 
             val hasInDriveModalAction = joined.contains("fechar") || joined.contains("pular")
             val hasInDriveOffer = isInDrive && (
@@ -1434,7 +1512,7 @@ object RideParser {
                     ((joined.contains("preço justo") || joined.contains("preco justo")) && hasInDriveModalAction)
                 )
             val is99List = is99 &&
-                (joined.contains("solicitações") || joined.contains("solicitacoes") || joined.contains("escolha uma"))
+                (joined.contains("escolha uma") || ((joined.contains("solicitações") || joined.contains("solicitacoes")) && (prelimPairs.isNotEmpty() || hasAcceptOrPickCta)))
             val has99RateOrBadge = is99 && (
                 is99OfferText(joined) ||
                     has99CategoryBadge(joined) ||
@@ -1522,7 +1600,11 @@ object RideParser {
                 val hasDistAndTimeTokens = is99 &&
                     DIST_WORD_REGEX.containsMatchIn(joined) &&
                     TIME_WORD_REGEX.containsMatchIn(joined)
-                if (pairs.isNotEmpty() || ((hasUberRateOrBadge || has99RateOrBadge) && hasRatePerKm) || hasDistAndTimeTokens) {
+                if (pairs.isNotEmpty() ||
+                    hasDistAndTimeTokens ||
+                    (isInDrive && hasInDriveOffer && hasRatePerKm) ||
+                    (hasAcceptOrPickCta && hasRatePerKm)
+                ) {
                     return if (is99) sliceTop99ListCard(lines) else lines
                 }
             }
@@ -2450,9 +2532,9 @@ object RideParser {
         }
 
         val has99ListHeader = is99 && (
-            joinedAll.contains("solicitações") ||
-                joinedAll.contains("solicitacoes") ||
-                joinedAll.contains("escolha uma")
+            joinedAll.contains("escolha uma") ||
+                ((joinedAll.contains("solicitações") || joinedAll.contains("solicitacoes")) &&
+                    (structuredPairs.isNotEmpty() || hasAcceptOrPickCta))
             )
         val has99Offer = is99 && (
             is99OfferText(joinedAll) ||
@@ -2465,7 +2547,18 @@ object RideParser {
                 joinedAll.contains("/km") ||
                 appDisplayedRatePerKm != null
             )
-        val hasIdleUiMarkers = !hasAcceptOrPickCta && !has99ListHeader && !has99Offer && IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }
+        val hasIdleUiMarkers = !hasStrongOfferProof && structuredPairs.isEmpty() && IDLE_SCREEN_MARKERS.any { joinedAll.contains(it) }
+        if (hasIdleUiMarkers) {
+            if (isMonitoredApp) {
+                ClickCertoDiagLog.logThrottled(
+                    key = "${appDiagLabel}_parse_idle",
+                    tag = "${appDiagLabel.uppercase()}_PARSER",
+                    message = "Tela $appDiagLabel bloqueada: painel/campanha/recompensas sem oferta real",
+                    minIntervalMs = 3_500L
+                )
+            }
+            return null
+        }
         val hasLooseDistAndTime = (is99 || isUber || isInDrive) &&
             DIST_WORD_REGEX.containsMatchIn(joinedAll) &&
             TIME_WORD_REGEX.containsMatchIn(joinedAll)
@@ -2486,7 +2579,7 @@ object RideParser {
         // Exige estritamente estrutura de cartaz de oferta (nunca lê telas paradas sem oferta)
         if (isUber) {
             val validUber = (hasOfferButton || hasStrongCard || hasUberHeader) &&
-                (structuredPairs.isNotEmpty() || appDisplayedRatePerKm != null)
+                (structuredPairs.isNotEmpty() || (appDisplayedRatePerKm != null && lines.any { looksLikeStreetAddress(cleanAddressText(it)) }))
             if (!validUber) {
                 ClickCertoDiagLog.logThrottled(
                     key = "Uber_parse_invalid",
@@ -2510,7 +2603,7 @@ object RideParser {
             }
         } else if (is99) {
             val valid99 = (hasOfferButton || hasStrongCard || has99PopupHeader || has99ListHeader) &&
-                (structuredPairs.isNotEmpty() || appDisplayedRatePerKm != null || hasLooseDistAndTime)
+                (structuredPairs.isNotEmpty() || hasLooseDistAndTime)
             if (!valid99) {
                 ClickCertoDiagLog.logThrottled(
                     key = "99_parse_invalid",
@@ -2617,7 +2710,9 @@ object RideParser {
                 tripMin = secondPair.mins
                 tripKm = secondPair.km
             }
-        } else if ((isInDrive || isUber || is99) && appDisplayedRatePerKm != null) {
+        } else if (appDisplayedRatePerKm != null &&
+            (isInDrive || structuredPairs.isNotEmpty() || approxPickupKm != null)
+        ) {
             metricsEstimated = true
             val singlePair = structuredPairs.getOrNull(0)
             val estimatedTotalKm = (fareBRL / appDisplayedRatePerKm).coerceIn(1.0, 200.0)
