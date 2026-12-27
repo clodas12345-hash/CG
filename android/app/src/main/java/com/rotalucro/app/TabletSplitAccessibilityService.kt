@@ -460,6 +460,21 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         touchPausedUntilMs = System.currentTimeMillis() + (pauseSec * 1000L)
     }
 
+    private fun pauseClickerFor99Interaction(settings: DriverSettings, reason: String) {
+        if (!isAnyClickerActive(settings) || isSensitiveAppActive) return
+        val pauseSec = maxOf(settings.clickerPauseOnTouchSec, 10).coerceIn(10, 120)
+        val targetUntil = System.currentTimeMillis() + (pauseSec * 1000L)
+        if (targetUntil > touchPausedUntilMs) {
+            touchPausedUntilMs = targetUntil
+        }
+        ClickCertoDiagLog.logThrottled(
+            key = "clicker_pause_99_interacao",
+            tag = "CLICADOR",
+            message = "Clicador pausado por ${pauseSec}s (99 · interação: $reason)",
+            minIntervalMs = 2_000L
+        )
+    }
+
     private fun pauseClickerForRide(appName: String, settings: DriverSettings, reason: String) {
         if (isSensitiveAppActive) return
         val now = System.currentTimeMillis()
@@ -481,21 +496,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private fun pauseClickerFor99CueIfNew(settings: DriverSettings, reason: String, forceOnNewNotification: Boolean = false) {
         if (!isAnyClickerActive(settings) || isSensitiveAppActive) return
         val now = System.currentTimeMillis()
-        if (forceOnNewNotification) {
-            if ((now - last99OfferCuePauseMs) >= 3_000L) {
-                last99OfferCuePauseMs = now
-                was99OfferEvidenceVisible = true
-                pauseClickerForRide("99", settings, reason)
-            }
-            return
-        }
-        if (!was99OfferEvidenceVisible) {
+        if (!was99OfferEvidenceVisible || (forceOnNewNotification && (now - last99OfferCuePauseMs) >= 2_000L)) {
             last99OfferCuePauseMs = now
-            was99OfferEvidenceVisible = true
-            pauseClickerForRide("99", settings, reason)
-        } else {
-            was99OfferEvidenceVisible = true
         }
+        was99OfferEvidenceVisible = true
+        // Mantém a pausa renovada enquanto o card da 99 estiver tocando/visível na tela (mín. 10s após encerrar).
+        pauseClickerForRide("99", settings, reason)
     }
 
     private fun is99IncomingRideCardEvidence(lines: List<String>): Boolean {
@@ -583,6 +589,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             joined.contains("deslize para aceitar") ||
             joined.contains("não afeta a ta") ||
             joined.contains("nao afeta a ta") ||
+            joined.contains("tarifa base dinâmica") ||
+            joined.contains("tarifa base dinamica") ||
             joined.contains("escolher uma") ||
             (joined.contains("r$") && (
                 joined.contains("aceitar") ||
@@ -590,7 +598,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     joined.contains("escolher") ||
                     joined.contains("solicitaç") ||
                     joined.contains("solicitac") ||
-                    joined.contains("negocia")
+                    joined.contains("negocia") ||
+                    joined.contains("prioritário") ||
+                    joined.contains("prioritario") ||
+                    joined.contains("tarifa base") ||
+                    joined.contains("dinheiro") ||
+                    joined.contains("cartão verif") ||
+                    joined.contains("cartao verif") ||
+                    joined.contains("/km")
                 ))
         if (isNotification) {
             return strongCue || joined.contains("chamada de corrida") || joined.contains("passageiro")
@@ -907,6 +922,10 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
                     AccessibilityEvent.TYPE_WINDOWS_CHANGED or
                     AccessibilityEvent.TYPE_VIEW_CLICKED or
+                    AccessibilityEvent.TYPE_VIEW_LONG_CLICKED or
+                    AccessibilityEvent.TYPE_VIEW_SCROLLED or
+                    AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_FOCUSED or
                     AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
                 feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
                 notificationTimeout = 0L
@@ -3045,12 +3064,42 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         ensureForegroundWatchdog()
 
+        val is99Pkg = DriverSettings.is99Package(eventPkg)
+
         // Detecta imediatamente quando o motorista clica em "Aceitar" ou "Recusar" (e pausa o clicador se toque manual)
         if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            if (SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
+            val clickSettings = getSettingsFast()
+            val targetPkg = clickSettings.clickerTargetPackage
+            val isClickingOtherApp = !targetPkg.isNullOrBlank() && !isSameMonitoredApp(eventPkg, targetPkg)
+            if (is99Pkg && (isClickingOtherApp || SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs)) {
+                pauseClickerFor99Interaction(clickSettings, reason = "clique")
+            } else if (SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
                 registerManualScreenTouch()
             }
             handleViewClicked(eventPkg, event)
+            return
+        }
+
+        // Qualquer interação direta dentro da 99 (rolar, segurar, digitar, mudar foco) pausa o clicador por no mínimo 10s
+        val isInteractionEvent = eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED
+        if (isInteractionEvent) {
+            if (is99Pkg) {
+                val interactSettings = getSettingsFast()
+                val targetPkg = interactSettings.clickerTargetPackage
+                val isClickingOtherApp = !targetPkg.isNullOrBlank() && !isSameMonitoredApp(eventPkg, targetPkg)
+                if (isClickingOtherApp || SystemClock.elapsedRealtime() > syntheticUpIgnoreUntilMs) {
+                    val reason = when (eventType) {
+                        AccessibilityEvent.TYPE_VIEW_SCROLLED -> "rolagem"
+                        AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> "toque_longo"
+                        AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> "digitacao"
+                        else -> "foco"
+                    }
+                    pauseClickerFor99Interaction(interactSettings, reason = reason)
+                }
+            }
             return
         }
 
@@ -3059,14 +3108,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val hasOfferCue = !isWindowChange && eventLooksLikeOfferCue(event)
         val settings = getSettingsFast(forceRefresh = isWindowChange)
         val appKey = appSlotKey(eventPkg)
-        if (DriverSettings.is99Package(eventPkg) &&
-            is99IncomingRideEvent(event, isNotification = eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED)
-        ) {
-            pauseClickerFor99CueIfNew(
-                settings = settings,
-                reason = if (eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) "notificacao_99" else "evento_99",
-                forceOnNewNotification = eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
-            )
+        if (is99Pkg) {
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                pauseClickerFor99Interaction(settings, reason = "tela_99")
+            }
+            if (is99IncomingRideEvent(event, isNotification = eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED)) {
+                pauseClickerFor99CueIfNew(
+                    settings = settings,
+                    reason = if (eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) "notificacao_99" else "evento_99",
+                    forceOnNewNotification = eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+                )
+            }
         }
         if (!isPackageEnabledForReading(eventPkg, settings)) {
             lastSeenAppPackage = eventPkg
