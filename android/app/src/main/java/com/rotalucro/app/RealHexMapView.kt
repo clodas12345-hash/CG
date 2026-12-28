@@ -358,6 +358,9 @@ class RealHexMapView @JvmOverloads constructor(
         val tileDir = File(baseDir, "tiles").apply { mkdirs() }
         cfg.osmdroidBasePath = baseDir
         cfg.osmdroidTileCache = tileDir
+        cfg.tileDownloadThreads = 4.toShort()
+        cfg.tileFileSystemThreads = 4.toShort()
+        cfg.tileFileSystemCacheMaxBytes = 100L * 1024L * 1024L
     }
 
     private fun getDriverLocationGeoPoint(): GeoPoint? {
