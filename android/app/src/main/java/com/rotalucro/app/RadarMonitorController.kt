@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 
 object RadarMonitorController {
@@ -24,6 +25,12 @@ object RadarMonitorController {
 
     @Volatile
     private var lastFixLocation: Location? = null
+
+    @Volatile
+    private var lastGpsFixMonoMs: Long = 0L
+
+    @Volatile
+    private var activeRadarId: String? = null
 
     private var appContext: Context? = null
     private var overlay: FloatingRadarOverlay? = null
@@ -153,7 +160,7 @@ object RadarMonitorController {
         var registered = false
         try {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 5f, locationListener, Looper.getMainLooper())
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_200L, 0f, locationListener, Looper.getMainLooper())
                 registered = true
             }
         } catch (_: Throwable) {
@@ -183,6 +190,7 @@ object RadarMonitorController {
             }
             isMonitoring = false
         }
+        activeRadarId = null
         overlay?.hide()
         if (!keepVoice) {
             voiceSpeakerRef = null
@@ -193,6 +201,7 @@ object RadarMonitorController {
     private fun handleLocationUpdate(location: Location) {
         val ctx = appContext ?: return
         if (sensitivePaused || KeepAliveAutomationService.isPausedByBankMode(ctx)) {
+            activeRadarId = null
             overlay?.hide()
             return
         }
@@ -201,30 +210,44 @@ object RadarMonitorController {
             stopInternal(keepVoice = true)
             return
         }
+        val nowMono = SystemClock.elapsedRealtime()
+        if (location.provider == LocationManager.GPS_PROVIDER) {
+            lastGpsFixMonoMs = nowMono
+        } else if (lastGpsFixMonoMs > 0L && (nowMono - lastGpsFixMonoMs) < 10_000L) {
+            // Ignora saltos imprecisos de rede/Wi-Fi enquanto o GPS estiver ativo
+            return
+        }
         lastFixLocation = location
         FixedRadarManager.syncFromOsmIfNeeded(ctx, location.latitude, location.longitude, force = false)
 
+        val currentActive = activeRadarId
         val match = FixedRadarManager.findNearestApproachingRadar(
             context = ctx,
             location = location,
-            alertDistanceMeters = settings.radarAlertDistanceMeters
+            alertDistanceMeters = settings.radarAlertDistanceMeters,
+            activeRadarId = currentActive
         )
         if (match == null) {
+            activeRadarId = null
             overlay?.hideRadarAlertOnly()
             maybeShowFloatingUpdateReminder(ctx, settings, location)
             return
         }
 
         val limit = match.radar.maxSpeedKmh
-        val shouldSuppressForLowSpeed = settings.radarOnlyAboveLimit &&
+        val alreadyShowingThisRadar = (currentActive == match.radar.id)
+        val shouldSuppressForLowSpeed = !alreadyShowingThisRadar &&
+            settings.radarOnlyAboveLimit &&
             limit > 0 &&
             match.currentSpeedKmh < (limit - 5)
 
         if (shouldSuppressForLowSpeed) {
+            activeRadarId = null
             overlay?.hideRadarAlertOnly()
             return
         }
 
+        activeRadarId = match.radar.id
         if (settings.radarPopupEnabled) {
             overlay?.showOrUpdate(
                 radarId = match.radar.id,
@@ -232,6 +255,7 @@ object RadarMonitorController {
                 maxSpeedKmh = limit,
                 currentSpeedKmh = match.currentSpeedKmh,
                 onIgnoreRadar = { ignoredId ->
+                    if (activeRadarId == ignoredId) activeRadarId = null
                     FixedRadarManager.ignoreRadar(ctx, ignoredId)
                 }
             )

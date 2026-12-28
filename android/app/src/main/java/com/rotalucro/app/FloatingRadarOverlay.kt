@@ -80,7 +80,8 @@ class FloatingRadarOverlay(private val context: Context) {
             val existing = rootView
             if (existing != null) {
                 bindValues(distanceMeters, maxSpeedKmh, currentSpeedKmh)
-                mainHandler.postDelayed(autoHideRunnable, 7_000L)
+                val timeoutMs = if (radarId == "sample") 7_000L else 120_000L
+                mainHandler.postDelayed(autoHideRunnable, timeoutMs)
                 return@Runnable
             }
             isShowingReminder = false
@@ -134,7 +135,8 @@ class FloatingRadarOverlay(private val context: Context) {
                     wm.addView(container, params)
                     rootView = container
                     rootParams = params
-                    mainHandler.postDelayed(autoHideRunnable, 7_000L)
+                    val timeoutMs = if (radarId == "sample") 7_000L else 120_000L
+                    mainHandler.postDelayed(autoHideRunnable, timeoutMs)
                     return@Runnable
                 } catch (_: Throwable) {
                     try {

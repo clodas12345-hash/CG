@@ -67,6 +67,7 @@ object FixedRadarManager {
     private data class TrackedApproach(
         val minDistMeters: Float,
         val lastDistMeters: Float,
+        val peakMaxDistMeters: Float,
         val updatedMonoMs: Long
     )
 
@@ -223,7 +224,8 @@ object FixedRadarManager {
     fun findNearestApproachingRadar(
         context: Context,
         location: Location,
-        alertDistanceMeters: Int
+        alertDistanceMeters: Int,
+        activeRadarId: String? = null
     ): RadarMatch? {
         ensureLoaded(context.applicationContext)
         val index = gridIndex
@@ -237,14 +239,14 @@ object FixedRadarManager {
         val hasReliableBearing = location.hasBearing() && (!location.hasSpeed() || location.speed >= 2.6f)
         val driverBearing = if (hasReliableBearing) normalizeDeg(location.bearing) else 0f
         val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
-        val maxDist = computeEffectiveAlertDistance(alertDistanceMeters, speedKmh).toFloat()
+        val currentSpeedMaxDist = computeEffectiveAlertDistance(alertDistanceMeters, speedKmh).toFloat()
         val nowMono = SystemClock.elapsedRealtime()
 
         // Limpa rastros antigos para manter memória mínima
         if (approachByRadarId.size > 60) {
             val it = approachByRadarId.entries.iterator()
             while (it.hasNext()) {
-                if ((nowMono - it.next().value.updatedMonoMs) >= 45_000L) {
+                if ((nowMono - it.next().value.updatedMonoMs) >= 90_000L) {
                     it.remove()
                 }
             }
@@ -260,9 +262,16 @@ object FixedRadarManager {
                 for (radar in cell) {
                     Location.distanceBetween(lat, lon, radar.lat, radar.lon, results)
                     val dist = results[0]
-                    if (dist > maxDist) {
-                        val old = approachByRadarId[radar.id]
-                        if (old != null && dist > maxDist + 140f) {
+                    val prev = approachByRadarId[radar.id]
+                    val isAlreadyActive = !activeRadarId.isNullOrBlank() && radar.id == activeRadarId
+                    val effectiveMaxDist = if (prev != null && isAlreadyActive) {
+                        maxOf(currentSpeedMaxDist, prev.peakMaxDistMeters)
+                    } else {
+                        currentSpeedMaxDist
+                    }
+
+                    if (dist > effectiveMaxDist) {
+                        if (prev != null && dist > effectiveMaxDist + 140f) {
                             approachByRadarId.remove(radar.id)
                         }
                         continue
@@ -271,34 +280,40 @@ object FixedRadarManager {
                     val bearingToRadar = normalizeDeg(results[1])
                     if (hasReliableBearing) {
                         val aheadDiff = angleDiffDeg(driverBearing, bearingToRadar)
-                        // Ignora radares atrás do carro ou fora do cone frontal (±52°)
-                        if (dist > 28f && aheadDiff > 52f) {
+                        val maxAheadAngle = if (isAlreadyActive) 76f else 52f
+                        // Ignora radares atrás do carro ou após desviar da rota
+                        if (dist > 28f && aheadDiff > maxAheadAngle) {
+                            if (isAlreadyActive) approachByRadarId.remove(radar.id)
                             continue
                         }
-                        // Filtro lateral: evita apitar para radar de via paralela distante > 45m do eixo
+                        // Filtro lateral: rigoroso ao iniciar o aviso, mais tolerante em curvas após já detectado
+                        val maxCrossTrack = if (isAlreadyActive) 75.0 else 45.0
                         val crossTrack = dist * sin(Math.toRadians(aheadDiff.toDouble()))
-                        if (dist > 45f && abs(crossTrack) > 45.0) {
+                        if (dist > 45f && abs(crossTrack) > maxCrossTrack) {
+                            if (isAlreadyActive) approachByRadarId.remove(radar.id)
                             continue
                         }
                         // Se o radar tem direção cadastrada no OSM, valida o sentido da via
                         val rBearing = radar.bearingDeg
-                        if (rBearing != null && angleDiffDeg(driverBearing, rBearing) > 68f) {
+                        val maxRoadBearingDiff = if (isAlreadyActive) 84f else 68f
+                        if (rBearing != null && angleDiffDeg(driverBearing, rBearing) > maxRoadBearingDiff) {
+                            if (isAlreadyActive) approachByRadarId.remove(radar.id)
                             continue
                         }
                     }
 
-                    val prev = approachByRadarId[radar.id]
                     val nextMin = if (prev == null) dist else minOf(prev.minDistMeters, dist)
-                    // Se já passou do radar e está se afastando (> 22m além do ponto mais próximo), encerra o alerta
+                    // Só encerra depois que passar do ponto mais próximo e começar a se afastar
                     val movingAwayAfterPass = prev != null &&
                         dist > (prev.minDistMeters + 22f) &&
-                        dist > (prev.lastDistMeters + 8f)
+                        dist > (prev.lastDistMeters + 2f)
                     if (movingAwayAfterPass) {
                         continue
                     }
                     approachByRadarId[radar.id] = TrackedApproach(
                         minDistMeters = nextMin,
                         lastDistMeters = dist,
+                        peakMaxDistMeters = effectiveMaxDist,
                         updatedMonoMs = nowMono
                     )
 
