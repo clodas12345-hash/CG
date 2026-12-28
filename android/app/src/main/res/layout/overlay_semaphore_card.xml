@@ -87,7 +87,6 @@
 
     <!-- Corpo principal do card -->
     <LinearLayout
-        android:id="@+id/overlayCardBody"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:clipChildren="false"
@@ -118,7 +117,6 @@
                 android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/tvOverlayPerKmLabel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
@@ -244,7 +242,6 @@
                 android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/tvOverlayTotalDistLabel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
@@ -279,7 +276,6 @@
                 android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/tvOverlayTotalTimeLabel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
@@ -314,7 +310,6 @@
                 android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/tvOverlayNetLabel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
