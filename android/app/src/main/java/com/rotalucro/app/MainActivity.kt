@@ -515,10 +515,11 @@ class MainActivity : AppCompatActivity() {
             updatePermissionStatus()
         }
         val autoSaveRadarPref = android.widget.CompoundButton.OnCheckedChangeListener { _, _ ->
-            if (suppressRadarChange) return@setOnCheckedChangeListener
-            RideStorage.saveSettings(this, collectSettingsFromUi())
-            RadarMonitorController.syncState(applicationContext)
-            TabletSplitAccessibilityService.syncRadarState()
+            if (!suppressRadarChange) {
+                RideStorage.saveSettings(this, collectSettingsFromUi())
+                RadarMonitorController.syncState(applicationContext)
+                TabletSplitAccessibilityService.syncRadarState()
+            }
         }
         binding.cbRadarPopupEnabled.setOnCheckedChangeListener(autoSaveRadarPref)
         binding.cbRadarVoiceEnabled.setOnCheckedChangeListener(autoSaveRadarPref)
