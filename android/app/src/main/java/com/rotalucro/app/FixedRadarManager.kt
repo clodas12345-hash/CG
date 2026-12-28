@@ -31,6 +31,7 @@ object FixedRadarManager {
     private const val KEY_CONFIRMED_IDS = "confirmed_radar_ids"
     private const val KEY_CONFIRM_COUNTS_JSON = "radar_confirm_counts_json"
     private const val KEY_REJECT_COUNTS_JSON = "radar_reject_counts_json"
+    private const val KEY_SPEED_OVERRIDES_JSON = "radar_speed_overrides_json"
     private const val KEY_FILTER_VERSION = "radar_filter_version"
     private const val KEY_LAST_REMINDER_SHOWN_MS = "last_reminder_shown_ms"
     private const val KEY_REMINDER_SNOOZED_UNTIL_MS = "reminder_snoozed_until_ms"
@@ -86,6 +87,7 @@ object FixedRadarManager {
     private val approachByRadarId = ConcurrentHashMap<String, TrackedApproach>()
     private val confirmCounts = ConcurrentHashMap<String, Int>()
     private val rejectCounts = ConcurrentHashMap<String, Int>()
+    private val speedOverrides = ConcurrentHashMap<String, Int>()
     private val temporarySkipUntilMono = ConcurrentHashMap<String, Long>()
 
     data class RadarMatch(
@@ -118,6 +120,8 @@ object FixedRadarManager {
             }
             rejectCounts.clear()
             rejectCounts.putAll(loadCountMap(appCtx, KEY_REJECT_COUNTS_JSON))
+            speedOverrides.clear()
+            speedOverrides.putAll(loadCountMap(appCtx, KEY_SPEED_OVERRIDES_JSON))
             activeFilterVersion = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getInt(KEY_FILTER_VERSION, 1)
             rebuildSpatialIndexLocked()
@@ -315,6 +319,63 @@ object FixedRadarManager {
         }
         notifyListener()
         return newRejectCount
+    }
+
+    fun updateRadarSpeedLimit(context: Context, radarId: String, maxSpeedKmh: Int) {
+        if (radarId.isBlank() || radarId == "sample") return
+        val cleanSpeed = maxSpeedKmh.coerceIn(20, 140)
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        synchronized(indexLock) {
+            speedOverrides[radarId] = cleanSpeed
+            if ((confirmCounts[radarId] ?: 0) <= 0) {
+                confirmCounts[radarId] = 1
+            }
+            val nextConfirmed = (confirmedIds + radarId).toSet()
+            confirmedIds = nextConfirmed
+            if (radarId.startsWith("custom_")) {
+                val updatedCustom = customRadars.map { r ->
+                    if (r.id == radarId) r.copy(maxSpeedKmh = cleanSpeed) else r
+                }
+                customRadars = updatedCustom
+                saveCustomRadars(appCtx, updatedCustom)
+            }
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_SPEED_OVERRIDES_JSON, encodeCountMap(speedOverrides))
+                .putStringSet(KEY_CONFIRMED_IDS, nextConfirmed)
+                .putString(KEY_CONFIRM_COUNTS_JSON, encodeCountMap(confirmCounts))
+                .apply()
+            rebuildSpatialIndexLocked()
+        }
+        ClickCertoDiagLog.log("RADAR", "Velocidade do radar $radarId definida para ${cleanSpeed} km/h")
+        notifyListener()
+    }
+
+    fun getIgnoredRadarCount(context: Context): Int {
+        ensureLoaded(context.applicationContext)
+        return (ignoredIds + rejectCounts.keys).size
+    }
+
+    fun restoreIgnoredRadars(context: Context): Int {
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        var restored = 0
+        synchronized(indexLock) {
+            restored = (ignoredIds + rejectCounts.keys).size
+            ignoredIds = emptySet()
+            rejectCounts.clear()
+            temporarySkipUntilMono.clear()
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_IGNORED_IDS)
+                .remove(KEY_REJECT_COUNTS_JSON)
+                .apply()
+            rebuildSpatialIndexLocked()
+        }
+        ClickCertoDiagLog.log("RADAR", "Radares negados restaurados: $restored")
+        notifyListener()
+        return restored
     }
 
     fun findNearestApproachingRadar(
@@ -521,7 +582,9 @@ object FixedRadarManager {
             "cache local"
         }
         val customPart = if (customCount > 0) " + $customCount manual(is)" else ""
-        return "Base ativa: $osmCount fixos$customPart ($ageText)"
+        val ignoredCount = (ignoredIds + rejectCounts.keys).size
+        val ignoredPart = if (ignoredCount > 0) " · $ignoredCount negado(s)" else ""
+        return "Base ativa: $osmCount fixos$customPart ($ageText)$ignoredPart"
     }
 
     private fun fetchRadarsFromOverpass(lat: Double, lon: Double): List<SpeedRadar> {
@@ -586,7 +649,7 @@ object FixedRadarManager {
             val tags = obj.optJSONObject("tags")
             val maxSpeed = extractMaxSpeedFromTags(tags)
             val radarId = "osm_$id"
-            if (radarId !in confirmedIds && !isLikelyRealSpeedRadar(tags, maxSpeed)) {
+            if (radarId !in confirmedIds && radarId !in speedOverrides && !isLikelyRealSpeedRadar(tags, maxSpeed)) {
                 continue
             }
             val bearing = parseDirectionDeg(tags?.optString("direction"))
@@ -732,10 +795,17 @@ object FixedRadarManager {
         val ignored = ignoredIds
         val confirmed = confirmedIds
         val strictLegacyStrip = activeFilterVersion < CURRENT_FILTER_VERSION
+        val overrides = speedOverrides
         val map = HashMap<Long, MutableList<SpeedRadar>>()
         fun insertAll(list: List<SpeedRadar>) {
-            for (r in list) {
-                if (r.id in ignored) continue
+            for (raw in list) {
+                if (raw.id in ignored) continue
+                val overriddenSpeed = overrides[raw.id]
+                val r = if (overriddenSpeed != null && overriddenSpeed > 0) {
+                    raw.copy(maxSpeedKmh = overriddenSpeed)
+                } else {
+                    raw
+                }
                 // Cache antigo (antes do filtro v2): oculta câmeras genéricas sem limite de velocidade cadastrado
                 if (strictLegacyStrip && r.source == "osm" && r.maxSpeedKmh <= 0 && r.id !in confirmed) {
                     continue

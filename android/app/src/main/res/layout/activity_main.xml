@@ -1288,6 +1288,16 @@
                         android:textSize="12sp" />
 
                     <CheckBox
+                        android:id="@+id/cbRadarOverLimitBeep"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:buttonTint="#EF4444"
+                        android:checked="true"
+                        android:text="Bip sonoro rápido ao passar do limite"
+                        android:textColor="#E2E8F0"
+                        android:textSize="12sp" />
+
+                    <CheckBox
                         android:id="@+id/cbRadarUpdateReminder"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -1376,6 +1386,21 @@
                             android:textStyle="bold"
                             app:backgroundTint="@null" />
                     </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btnRadarRestoreIgnored"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_btn_outline_slate"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="Restaurar radares negados"
+                        android:textAllCaps="false"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@null" />
                 </LinearLayout>
 
                 <Button

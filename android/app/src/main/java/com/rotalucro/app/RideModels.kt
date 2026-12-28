@@ -138,6 +138,7 @@ data class DriverSettings(
     val radarVoiceEnabled: Boolean = true,
     val radarOnlyAboveLimit: Boolean = false,
     val radarUpdateReminderEnabled: Boolean = true,
+    val radarOverLimitBeepEnabled: Boolean = true,
     val radarBadgeXRatio: Float = 0.50f,
     val radarBadgeYRatio: Float = 0.08f
 ) {
@@ -712,6 +713,7 @@ object RideStorage {
                 radarVoiceEnabled = json.optBoolean("radarVoiceEnabled", true),
                 radarOnlyAboveLimit = json.optBoolean("radarOnlyAboveLimit", false),
                 radarUpdateReminderEnabled = json.optBoolean("radarUpdateReminderEnabled", true),
+                radarOverLimitBeepEnabled = json.optBoolean("radarOverLimitBeepEnabled", true),
                 radarBadgeXRatio = json.optDouble("radarBadgeXRatio", 0.50).toFloat().coerceIn(0.02f, 0.95f),
                 radarBadgeYRatio = json.optDouble("radarBadgeYRatio", 0.08).toFloat().coerceIn(0.02f, 0.90f)
             )
@@ -826,6 +828,7 @@ object RideStorage {
             put("radarVoiceEnabled", settings.radarVoiceEnabled)
             put("radarOnlyAboveLimit", settings.radarOnlyAboveLimit)
             put("radarUpdateReminderEnabled", settings.radarUpdateReminderEnabled)
+            put("radarOverLimitBeepEnabled", settings.radarOverLimitBeepEnabled)
             put("radarBadgeXRatio", settings.radarBadgeXRatio.coerceIn(0.02f, 0.95f).toDouble())
             put("radarBadgeYRatio", settings.radarBadgeYRatio.coerceIn(0.02f, 0.90f).toDouble())
             val hexArr = JSONArray()

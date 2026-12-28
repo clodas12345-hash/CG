@@ -524,6 +524,7 @@ class MainActivity : AppCompatActivity() {
         binding.cbRadarPopupEnabled.setOnCheckedChangeListener(autoSaveRadarPref)
         binding.cbRadarVoiceEnabled.setOnCheckedChangeListener(autoSaveRadarPref)
         binding.cbRadarOnlyAboveLimit.setOnCheckedChangeListener(autoSaveRadarPref)
+        binding.cbRadarOverLimitBeep.setOnCheckedChangeListener(autoSaveRadarPref)
         binding.cbRadarUpdateReminder.setOnCheckedChangeListener(autoSaveRadarPref)
         binding.spinnerRadarDistance.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -552,6 +553,15 @@ class MainActivity : AppCompatActivity() {
             val s = collectSettingsFromUi()
             RideStorage.saveSettings(this, s)
             RadarMonitorController.triggerSampleAlert(this, voiceSpeaker)
+        }
+        binding.btnRadarRestoreIgnored.setOnClickListener {
+            val restored = FixedRadarManager.restoreIgnoredRadars(this)
+            updateRadarStatusLabel()
+            if (restored > 0) {
+                Toast.makeText(this, "$restored radar(es) restaurado(s) na base.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Nenhum radar negado para restaurar.", Toast.LENGTH_SHORT).show()
+            }
         }
 
         // Toggle Clicador Ativado/Desativado
@@ -3519,6 +3529,7 @@ class MainActivity : AppCompatActivity() {
         binding.cbRadarPopupEnabled.isChecked = s.radarPopupEnabled
         binding.cbRadarVoiceEnabled.isChecked = s.radarVoiceEnabled
         binding.cbRadarOnlyAboveLimit.isChecked = s.radarOnlyAboveLimit
+        binding.cbRadarOverLimitBeep.isChecked = s.radarOverLimitBeepEnabled
         binding.cbRadarUpdateReminder.isChecked = s.radarUpdateReminderEnabled
         val radarDistIdx = when (s.radarAlertDistanceMeters) {
             300 -> 0
@@ -3634,7 +3645,8 @@ class MainActivity : AppCompatActivity() {
             radarPopupEnabled = binding.cbRadarPopupEnabled.isChecked,
             radarVoiceEnabled = binding.cbRadarVoiceEnabled.isChecked,
             radarOnlyAboveLimit = binding.cbRadarOnlyAboveLimit.isChecked,
-            radarUpdateReminderEnabled = binding.cbRadarUpdateReminder.isChecked
+            radarUpdateReminderEnabled = binding.cbRadarUpdateReminder.isChecked,
+            radarOverLimitBeepEnabled = binding.cbRadarOverLimitBeep.isChecked
         )
     }
 
@@ -3646,6 +3658,13 @@ class MainActivity : AppCompatActivity() {
         } else {
             summary
         }
+        val ignoredCount = FixedRadarManager.getIgnoredRadarCount(this)
+        binding.btnRadarRestoreIgnored.text = if (ignoredCount > 0) {
+            "Restaurar radares negados ($ignoredCount)"
+        } else {
+            "Restaurar radares negados"
+        }
+        binding.btnRadarRestoreIgnored.alpha = if (ignoredCount > 0) 1.0f else 0.65f
     }
 
     private fun triggerRegionalRadarSync(force: Boolean) {

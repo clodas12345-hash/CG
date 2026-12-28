@@ -7,13 +7,23 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 object RadarMonitorController {
+
+    private const val OVER_LIMIT_BEEP_INTERVAL_MS = 1_600L
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -31,6 +41,9 @@ object RadarMonitorController {
 
     @Volatile
     private var activeRadarId: String? = null
+
+    @Volatile
+    private var lastOverLimitBeepMonoMs: Long = 0L
 
     private var appContext: Context? = null
     private var overlay: FloatingRadarOverlay? = null
@@ -150,6 +163,9 @@ object RadarMonitorController {
                 bypassCooldown = true
             )
         }
+        if (settings.radarOverLimitBeepEnabled) {
+            OverLimitBeepPlayer.playDoublePip()
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -262,6 +278,9 @@ object RadarMonitorController {
                 onIgnoreRadar = { ignoredId ->
                     if (activeRadarId == ignoredId) activeRadarId = null
                     FixedRadarManager.ignoreRadar(ctx, ignoredId)
+                },
+                onSetRadarSpeed = { radarId, speedKmh ->
+                    FixedRadarManager.updateRadarSpeedLimit(ctx, radarId, speedKmh)
                 }
             )
         }
@@ -271,6 +290,12 @@ object RadarMonitorController {
                 maxSpeedKmh = limit,
                 radarId = match.radar.id
             )
+        }
+        if (settings.radarOverLimitBeepEnabled && limit > 0 && match.currentSpeedKmh > limit) {
+            if ((nowMono - lastOverLimitBeepMonoMs) >= OVER_LIMIT_BEEP_INTERVAL_MS) {
+                lastOverLimitBeepMonoMs = nowMono
+                OverLimitBeepPlayer.playDoublePip()
+            }
         }
     }
 
@@ -303,5 +328,78 @@ object RadarMonitorController {
                 FixedRadarManager.snoozeReminder(ctx, hours = 24)
             }
         )
+    }
+
+    private object OverLimitBeepPlayer {
+        private const val SAMPLE_RATE = 22_050
+        private val executor = Executors.newSingleThreadExecutor()
+        private val isPlaying = AtomicBoolean(false)
+
+        private val doublePipPcm: ShortArray by lazy {
+            val pip1Count = (SAMPLE_RATE * 0.075).roundToInt()
+            val gapCount = (SAMPLE_RATE * 0.045).roundToInt()
+            val pip2Count = (SAMPLE_RATE * 0.100).roundToInt()
+            val fadeCount = (SAMPLE_RATE * 0.006).roundToInt().coerceAtLeast(1)
+            val total = pip1Count + gapCount + pip2Count
+            val out = ShortArray(total)
+            val amp = Short.MAX_VALUE * 0.42
+
+            fun fillTone(offset: Int, count: Int, freqHz: Double) {
+                for (i in 0 until count) {
+                    val env = when {
+                        i < fadeCount -> i.toDouble() / fadeCount
+                        i >= count - fadeCount -> (count - 1 - i).toDouble() / fadeCount
+                        else -> 1.0
+                    }.coerceIn(0.0, 1.0)
+                    val s = sin(2.0 * PI * freqHz * i / SAMPLE_RATE) * amp * env
+                    out[offset + i] = s.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+            }
+
+            fillTone(0, pip1Count, 980.0)
+            fillTone(pip1Count + gapCount, pip2Count, 1320.0)
+            out
+        }
+
+        fun playDoublePip() {
+            if (!isPlaying.compareAndSet(false, true)) return
+            executor.execute {
+                var track: AudioTrack? = null
+                try {
+                    val pcm = doublePipPcm
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    val format = AudioFormat.Builder()
+                        .setSampleRate(SAMPLE_RATE)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                    track = AudioTrack.Builder()
+                        .setAudioAttributes(attrs)
+                        .setAudioFormat(format)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .setBufferSizeInBytes(pcm.size * 2)
+                        .build()
+                    val written = track.write(pcm, 0, pcm.size)
+                    if (written > 0) {
+                        track.play()
+                        Thread.sleep(260L)
+                        try {
+                            track.stop()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try {
+                        track?.release()
+                    } catch (_: Throwable) {
+                    }
+                    isPlaying.set(false)
+                }
+            }
+        }
     }
 }

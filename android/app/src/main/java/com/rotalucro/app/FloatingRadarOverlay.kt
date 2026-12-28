@@ -42,11 +42,15 @@ class FloatingRadarOverlay(private val context: Context) {
     private var tvCurrentSpeed: TextView? = null
     private var btnConfirmView: TextView? = null
     private var btnRowView: LinearLayout? = null
+    private var speedPickerRowView: LinearLayout? = null
     private var overLimitAnimator: AnimatorSet? = null
     private var currentRadarId: String = ""
     private var currentConfirmed: Boolean = false
     private var currentShowVoteButtons: Boolean = true
     private var confirmFeedbackUntilMono: Long = 0L
+    private var speedSavedFeedbackUntilMono: Long = 0L
+    private var lastSavedSpeedKmh: Int = 0
+    private var lastOnSetRadarSpeed: ((String, Int) -> Unit)? = null
     private var isShowingReminder: Boolean = false
     private var lastDistanceMeters: Int = 0
     private var lastMaxSpeedKmh: Int = 0
@@ -75,7 +79,8 @@ class FloatingRadarOverlay(private val context: Context) {
         isConfirmed: Boolean = false,
         showVoteButtons: Boolean = true,
         onConfirmRadar: ((String) -> Unit)? = null,
-        onIgnoreRadar: ((String) -> Unit)? = null
+        onIgnoreRadar: ((String) -> Unit)? = null,
+        onSetRadarSpeed: ((String, Int) -> Unit)? = null
     ) {
         val runTask = Runnable {
             val isAccessibilityCtx = context is AccessibilityService
@@ -86,14 +91,24 @@ class FloatingRadarOverlay(private val context: Context) {
             val isNewRadarEncounter = (currentRadarId != radarId) || rootView == null || isShowingReminder
             if (isNewRadarEncounter) {
                 confirmFeedbackUntilMono = 0L
+                speedSavedFeedbackUntilMono = 0L
+                lastSavedSpeedKmh = 0
                 currentConfirmed = isConfirmed
                 currentShowVoteButtons = showVoteButtons
+                speedPickerRowView?.visibility = View.GONE
             } else {
                 currentConfirmed = currentConfirmed || isConfirmed
             }
             currentRadarId = radarId
+            lastOnSetRadarSpeed = onSetRadarSpeed
             lastDistanceMeters = distanceMeters
-            lastMaxSpeedKmh = maxSpeedKmh
+            lastMaxSpeedKmh = if (maxSpeedKmh > 0) {
+                maxSpeedKmh
+            } else if (!isNewRadarEncounter && lastSavedSpeedKmh > 0) {
+                lastSavedSpeedKmh
+            } else {
+                0
+            }
             lastCurrentSpeedKmh = currentSpeedKmh
 
             if (rootView != null && isShowingReminder) {
@@ -102,6 +117,9 @@ class FloatingRadarOverlay(private val context: Context) {
 
             val existing = rootView
             if (existing != null) {
+                if (lastMaxSpeedKmh > 0) {
+                    speedPickerRowView?.visibility = View.GONE
+                }
                 btnRowView?.visibility = if (currentShowVoteButtons) View.VISIBLE else View.GONE
                 bindValues(lastDistanceMeters, lastMaxSpeedKmh, lastCurrentSpeedKmh)
                 val timeoutMs = if (radarId == "sample") 7_000L else 120_000L
@@ -125,6 +143,18 @@ class FloatingRadarOverlay(private val context: Context) {
                     hideImmediate()
                     if (idToIgnore.isNotBlank() && idToIgnore != "sample") {
                         onIgnoreRadar?.invoke(idToIgnore)
+                    }
+                },
+                onSetSpeed = { chosenSpeed ->
+                    val idToSet = currentRadarId
+                    speedPickerRowView?.visibility = View.GONE
+                    lastMaxSpeedKmh = chosenSpeed
+                    lastSavedSpeedKmh = chosenSpeed
+                    speedSavedFeedbackUntilMono = SystemClock.elapsedRealtime() + 2_000L
+                    currentConfirmed = true
+                    bindValues(lastDistanceMeters, lastMaxSpeedKmh, lastCurrentSpeedKmh)
+                    if (idToSet.isNotBlank() && idToSet != "sample") {
+                        lastOnSetRadarSpeed?.invoke(idToSet, chosenSpeed)
                     }
                 }
             )
@@ -402,10 +432,14 @@ class FloatingRadarOverlay(private val context: Context) {
         tvCurrentSpeed = null
         btnConfirmView = null
         btnRowView = null
+        speedPickerRowView = null
         currentRadarId = ""
         currentConfirmed = false
         currentShowVoteButtons = true
         confirmFeedbackUntilMono = 0L
+        speedSavedFeedbackUntilMono = 0L
+        lastSavedSpeedKmh = 0
+        lastOnSetRadarSpeed = null
         isShowingReminder = false
         try {
             wm.removeViewImmediate(v)
@@ -493,6 +527,12 @@ class FloatingRadarOverlay(private val context: Context) {
                 else -> 25f
             }
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, signTextDp)
+            val canPickSpeed = maxSpeedKmh <= 0 && currentRadarId.isNotBlank() && currentRadarId != "sample"
+            isClickable = canPickSpeed
+            (background as? GradientDrawable)?.setStroke(
+                ((if (isWide) 7f else 6f) * density).toInt().coerceAtLeast(4),
+                Color.parseColor(if (canPickSpeed) "#38BDF8" else "#DC2626")
+            )
         }
         val maxTextW = (when {
             isWide -> 152f
@@ -510,19 +550,24 @@ class FloatingRadarOverlay(private val context: Context) {
             val idealDp = if (isWide) 23f else if (isMedium) 19f else 15.5f
             fitBadgeLineDp(this, maxTextW, idealDp, 11f)
         }
-        val showConfirmFeedback = confirmFeedbackUntilMono > SystemClock.elapsedRealtime()
+        val nowMono = SystemClock.elapsedRealtime()
+        val showSpeedSavedFeedback = speedSavedFeedbackUntilMono > nowMono && lastSavedSpeedKmh > 0
+        val showConfirmFeedback = confirmFeedbackUntilMono > nowMono
         tvCurrentSpeed?.apply {
             text = when {
+                showSpeedSavedFeedback -> "Limite ${lastSavedSpeedKmh} km/h ✓"
                 showConfirmFeedback -> "Radar confirmado ✓"
                 isOverLimit -> "ACIMA · $currentSpeedKmh km/h"
                 currentSpeedKmh > 0 -> "Você: $currentSpeedKmh km/h"
+                maxSpeedKmh <= 0 && currentRadarId != "sample" -> "Toque em RAD p/ limite"
                 else -> "Radar fixo à frente"
             }
             setTextColor(
                 Color.parseColor(
                     when {
-                        showConfirmFeedback -> "#4ADE80"
+                        showSpeedSavedFeedback || showConfirmFeedback -> "#4ADE80"
                         isOverLimit -> "#FFFFFF"
+                        maxSpeedKmh <= 0 && currentSpeedKmh <= 0 && currentRadarId != "sample" -> "#38BDF8"
                         else -> "#E2E8F0"
                     }
                 )
@@ -554,7 +599,8 @@ class FloatingRadarOverlay(private val context: Context) {
 
     private fun buildBadgeView(
         onConfirm: () -> Unit,
-        onReject: () -> Unit
+        onReject: () -> Unit,
+        onSetSpeed: (Int) -> Unit
     ): FrameLayout {
         val screenDp = getScreenSize().first / density
         val isWide = screenDp >= 620f
@@ -608,6 +654,15 @@ class FloatingRadarOverlay(private val context: Context) {
                 setColor(Color.WHITE)
                 setStroke(((if (isWide) 7f else 6f) * density).toInt().coerceAtLeast(4), Color.parseColor("#DC2626"))
             }
+            setOnClickListener {
+                if (lastMaxSpeedKmh <= 0 && currentRadarId.isNotBlank() && currentRadarId != "sample") {
+                    TabletSplitAccessibilityService.notifyInternalOverlayTouch()
+                    speedPickerRowView?.let { picker ->
+                        picker.visibility = if (picker.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    }
+                }
+            }
+            isClickable = false
         }
         tvLimitSign = signView
         topRow.addView(signView, LinearLayout.LayoutParams(signSize, signSize))
@@ -655,6 +710,64 @@ class FloatingRadarOverlay(private val context: Context) {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
+
+        val pickerContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (7 * density).toInt()
+            }
+        }
+        val chipW = ((if (isWide) 52 else if (isMedium) 44 else 40) * density).toInt()
+        val chipH = ((if (isWide) 36 else if (isMedium) 33 else 30) * density).toInt()
+        val chipMargin = ((if (isWide) 3.5f else 2.5f) * density).toInt()
+        val chipTextDp = if (isWide) 15f else if (isMedium) 13.5f else 12.5f
+        val speedGroups = listOf(listOf(40, 50, 60, 70), listOf(80, 90, 100, 110))
+        for ((rowIdx, group) in speedGroups.withIndex()) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                if (rowIdx > 0) {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = (4 * density).toInt()
+                    }
+                }
+            }
+            for (spd in group) {
+                val chip = TextView(context).apply {
+                    text = spd.toString()
+                    gravity = Gravity.CENTER
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, chipTextDp)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 8f * density
+                        setColor(Color.parseColor("#1E293B"))
+                        setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#38BDF8"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(chipW, chipH).apply {
+                        marginStart = chipMargin
+                        marginEnd = chipMargin
+                    }
+                    setOnClickListener {
+                        TabletSplitAccessibilityService.notifyInternalOverlayTouch()
+                        onSetSpeed(spd)
+                    }
+                }
+                row.addView(chip)
+            }
+            pickerContainer.addView(row)
+        }
+        speedPickerRowView = pickerContainer
+        container.addView(pickerContainer)
 
         val btnDp = if (isWide) 50 else if (isMedium) 48 else 46
         val btnSize = (btnDp * density).toInt()
