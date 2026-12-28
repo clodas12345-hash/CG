@@ -63,6 +63,11 @@ object RideParser {
         "(?:R\\$\\s*(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?)|(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,4}(?:[.,]\\d{1,2})?)\\s*R\\$)",
         RegexOption.IGNORE_CASE
     )
+    private val NINE_NINE_RATE_PER_KM_REGEX = Regex(
+        "R\\$\\s*\\d+(?:[.,]\\d+)?\\s*/\\s*km",
+        RegexOption.IGNORE_CASE
+    )
+    private val SPLIT_CENTS_OR_BULLET_REGEX = Regex("^[\\s•·\\-–—|,\\d]*$")
 
     private val NINE_NINE_BADGE_REGEX = Regex(
         "[\\p{L}\\d\\- ]{2,24}\\s*[·•|/\\-]\\s*(?:dinheiro|cart[ãa]o|pix|pgto|pagamento|app|saldo|voucher|empresa)",
@@ -576,7 +581,19 @@ object RideParser {
         "combustivel",
         "hoje, mais tarde",
         "amanhã, mais tarde",
-        "amanha, mais tarde"
+        "amanha, mais tarde",
+        "bônus",
+        "bonus",
+        "gorjeta",
+        "pedágio",
+        "pedagio",
+        "desconto",
+        "cupom",
+        "reembolso",
+        "incentivo",
+        "taxa de",
+        "valor extra",
+        "ganho extra"
     )
 
     private val EARNINGS_PILL_ARROW_REGEX = Regex(
@@ -1979,14 +1996,17 @@ object RideParser {
             "meta diária", "meta diaria", "meta semanal", "horas online", "tempo online",
             "promoção", "promocao", "missão", "missao", "a mais por",
             "99 abastece", "99abastece", "posto de serviço", "posto de servico",
-            "combustível", "combustivel", "hoje, mais tarde", "amanhã, mais tarde", "amanha, mais tarde"
+            "combustível", "combustivel", "hoje, mais tarde", "amanhã, mais tarde", "amanha, mais tarde",
+            "bônus", "bonus", "dinâmica", "dinamica", "gorjeta", "pedágio", "pedagio",
+            "desconto", "cupom", "reembolso", "incentivo", "valor extra", "ganho extra", "taxa de"
         )
         val afterStop = listOf(
             "para retirada", "incluído para", "incluido para",
             "incluída para", "incluida para", "de dinâmica", "de dinamica",
             "tarifa base", "taxa de parada", "inclusa", "incluso",
             "na tarifa base", "ganhos de hoje", "ganhos do dia", "valor acumulado", "acumulado do dia",
-            "saldo atual", "valor recebido", "a mais por", "de gorjeta", "de pedágio", "de pedagio"
+            "saldo atual", "valor recebido", "a mais por", "de gorjeta", "de pedágio", "de pedagio",
+            "de bônus", "de bonus", "de desconto", "de incentivo", "de reembolso"
         )
         // Se houver outra ocorrência de "r$" separando no contexto antes/depois, limita ao trecho local
         val localBefore = beforeWindow.substringAfterLast("r$", beforeWindow)
@@ -2118,6 +2138,68 @@ object RideParser {
 
     private fun extractMainFares(lines: List<String>): List<Double> {
         return extractMainFareOccurrences(lines).map { it.value }
+    }
+
+    /**
+     * Seletor estrito para a 99:
+     * - Quando o cartão exibe "R$ X,XX/km" (ex.: "R$37,90 R$2,87/km" ou "R$32,37" acima de "R$3,40/km"),
+     *   aceita APENAS o valor imediatamente ancorado ao "R$/km" (e compatível com R$/km × km total quando disponível).
+     *   Qualquer outro valor R$ na tela (ganhos, dinâmica, bônus, pedágio, contraproposta, etc.) é descartado.
+     * - Sem "R$/km", aceita somente um valor logo acima do 1º par tempo/distância do cartão.
+     */
+    private fun selectStrict99Fare(
+        lines: List<String>,
+        fareOccurrences: List<FareOccurrence>,
+        structuredPairs: List<PairOccurrence>,
+        appDisplayedRatePerKm: Double?
+    ): FareOccurrence? {
+        if (fareOccurrences.isEmpty()) return null
+        val firstPairIdx = structuredPairs.firstOrNull()?.lineIndex ?: lines.size
+        val scopedCandidates = fareOccurrences.filter { it.lineIndex < firstPairIdx }
+            .ifEmpty { fareOccurrences }
+
+        val rateLineIndices = lines.indices.filter { idx ->
+            idx <= firstPairIdx && NINE_NINE_RATE_PER_KM_REGEX.containsMatchIn(lines[idx])
+        }
+
+        if (rateLineIndices.isNotEmpty()) {
+            val anchored = scopedCandidates.filter { occ ->
+                rateLineIndices.any { rateIdx ->
+                    when {
+                        occ.lineIndex == rateIdx -> true
+                        occ.lineIndex in (rateIdx - 3) until rateIdx -> {
+                            ((occ.lineIndex + 1) until rateIdx).all { betweenIdx ->
+                                val mid = lines[betweenIdx].trim()
+                                mid.isEmpty() || SPLIT_CENTS_OR_BULLET_REGEX.matches(mid)
+                            }
+                        }
+                        else -> false
+                    }
+                }
+            }
+            if (anchored.isEmpty()) {
+                return null
+            }
+            if (appDisplayedRatePerKm != null && structuredPairs.size >= 2) {
+                val twoLegKm = structuredPairs[0].km + structuredPairs[1].km
+                val allLegsKm = structuredPairs.sumOf { it.km }
+                val mathVerified = anchored.filter { occ ->
+                    val exp2 = appDisplayedRatePerKm * twoLegKm
+                    val expAll = appDisplayedRatePerKm * allLegsKm
+                    val ok2 = twoLegKm > 0.1 && abs(occ.value - exp2) <= maxOf(4.5, exp2 * 0.35)
+                    val okAll = allLegsKm > 0.1 && abs(occ.value - expAll) <= maxOf(4.5, expAll * 0.35)
+                    ok2 || okAll
+                }
+                return mathVerified.firstOrNull()
+            }
+            return anchored.first()
+        }
+
+        if (structuredPairs.isNotEmpty()) {
+            val nearHeader = fareOccurrences.filter { it.lineIndex in maxOf(0, firstPairIdx - 10) until firstPairIdx }
+            return nearHeader.firstOrNull()
+        }
+        return fareOccurrences.first()
     }
 
     private val PAIR_NOISE_STRIP_REGEX = Regex(
@@ -2692,16 +2774,37 @@ object RideParser {
             return null
         }
 
-        // Seleciona o valor do próprio cartaz (no inDrive, sempre o 1º valor principal antes dos botões R$ 33 / R$ 36)
-        val chosenFare = if (isInDrive || structuredPairs.isEmpty()) {
-            fareOccurrences.first()
-        } else {
-            val firstPairIdx = structuredPairs[0].lineIndex
-            val fareBeforePair = fareOccurrences.filter { it.lineIndex in maxOf(0, firstPairIdx - 32) until firstPairIdx }
-            when {
-                structuredPairs.size >= 4 -> fareOccurrences.first()
-                fareBeforePair.isNotEmpty() -> fareBeforePair.last()
-                else -> fareOccurrences.first()
+        // Seleciona o valor do próprio cartaz:
+        // - Na 99, exige ancoragem estrita ao valor principal do cartão ("R$/km" ao lado/abaixo) e descarta outros R$
+        // - No inDrive, sempre o 1º valor principal antes dos botões R$ 33 / R$ 36
+        val chosenFare = when {
+            is99 -> {
+                val strict99 = selectStrict99Fare(
+                    lines = fareSearchLines,
+                    fareOccurrences = fareOccurrences,
+                    structuredPairs = structuredPairs,
+                    appDisplayedRatePerKm = appDisplayedRatePerKm
+                )
+                if (strict99 == null) {
+                    ClickCertoDiagLog.logThrottled(
+                        key = "99_parse_unanchored_fare",
+                        tag = "99_PARSER",
+                        message = "Oferta 99 descartada: nenhum R$ principal ancorado ao cartão/R$/km (candidatos=${fareOccurrences.map { it.value }}, rateKm=$appDisplayedRatePerKm)",
+                        minIntervalMs = 3_000L
+                    )
+                    return null
+                }
+                strict99
+            }
+            isInDrive || structuredPairs.isEmpty() -> fareOccurrences.first()
+            else -> {
+                val firstPairIdx = structuredPairs[0].lineIndex
+                val fareBeforePair = fareOccurrences.filter { it.lineIndex in maxOf(0, firstPairIdx - 32) until firstPairIdx }
+                when {
+                    structuredPairs.size >= 4 -> fareOccurrences.first()
+                    fareBeforePair.isNotEmpty() -> fareBeforePair.last()
+                    else -> fareOccurrences.first()
+                }
             }
         }
         val fareBRL = chosenFare.value

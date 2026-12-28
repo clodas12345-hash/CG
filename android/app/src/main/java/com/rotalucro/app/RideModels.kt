@@ -143,15 +143,19 @@ data class DriverSettings(
     val radarBadgeYRatio: Float = 0.08f,
     val rodizioAlertEnabled: Boolean = false,
     val rodizioPlateLastDigit: Int = 1,
+    val rodizioVoiceIntervalMin: Int = 30, // 0=sempre, -1=1x/dia, 15/30/60/120 min
     val autoAcceptBlockStops: Boolean = false,
     val autoAcceptBlockCash: Boolean = false,
     val autoAcceptBlockOutOfSp: Boolean = false,
     val maxTripDistanceKm: Double = 0.0,
     val maxTripTimeMin: Int = 0,
-    val autoAcceptBlockLongTrip: Boolean = false
+    val autoAcceptBlockLongTrip: Boolean = false,
+    val speedometerEnabled: Boolean = false,
+    val speedometerXRatio: Float = 0.08f,
+    val speedometerYRatio: Float = 0.22f
 ) {
     fun hasAnyBackgroundAutomation(): Boolean =
-        clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled || radarAlertEnabled
+        clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled || radarAlertEnabled || speedometerEnabled
 
     companion object {
         const val VEHICLE_COMBUSTION = "combustion"
@@ -731,12 +735,18 @@ object RideStorage {
                 radarBadgeYRatio = json.optDouble("radarBadgeYRatio", 0.08).toFloat().coerceIn(0.02f, 0.90f),
                 rodizioAlertEnabled = json.optBoolean("rodizioAlertEnabled", false),
                 rodizioPlateLastDigit = json.optInt("rodizioPlateLastDigit", 1).coerceIn(0, 9),
+                rodizioVoiceIntervalMin = json.optInt("rodizioVoiceIntervalMin", 30).let { v ->
+                    if (v in setOf(-1, 0, 15, 30, 60, 120)) v else 30
+                },
                 autoAcceptBlockStops = json.optBoolean("autoAcceptBlockStops", false),
                 autoAcceptBlockCash = json.optBoolean("autoAcceptBlockCash", false),
                 autoAcceptBlockOutOfSp = json.optBoolean("autoAcceptBlockOutOfSp", false),
                 maxTripDistanceKm = json.optDouble("maxTripDistanceKm", 0.0).coerceIn(0.0, 200.0),
                 maxTripTimeMin = json.optInt("maxTripTimeMin", 0).coerceIn(0, 300),
-                autoAcceptBlockLongTrip = json.optBoolean("autoAcceptBlockLongTrip", false)
+                autoAcceptBlockLongTrip = json.optBoolean("autoAcceptBlockLongTrip", false),
+                speedometerEnabled = json.optBoolean("speedometerEnabled", false),
+                speedometerXRatio = json.optDouble("speedometerXRatio", 0.08).toFloat().coerceIn(0.01f, 0.98f),
+                speedometerYRatio = json.optDouble("speedometerYRatio", 0.22).toFloat().coerceIn(0.02f, 0.95f)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -854,12 +864,16 @@ object RideStorage {
             put("radarBadgeYRatio", settings.radarBadgeYRatio.coerceIn(0.02f, 0.90f).toDouble())
             put("rodizioAlertEnabled", settings.rodizioAlertEnabled)
             put("rodizioPlateLastDigit", settings.rodizioPlateLastDigit.coerceIn(0, 9))
+            put("rodizioVoiceIntervalMin", settings.rodizioVoiceIntervalMin)
             put("autoAcceptBlockStops", settings.autoAcceptBlockStops)
             put("autoAcceptBlockCash", settings.autoAcceptBlockCash)
             put("autoAcceptBlockOutOfSp", settings.autoAcceptBlockOutOfSp)
             put("maxTripDistanceKm", settings.maxTripDistanceKm.coerceIn(0.0, 200.0))
             put("maxTripTimeMin", settings.maxTripTimeMin.coerceIn(0, 300))
             put("autoAcceptBlockLongTrip", settings.autoAcceptBlockLongTrip)
+            put("speedometerEnabled", settings.speedometerEnabled)
+            put("speedometerXRatio", settings.speedometerXRatio.coerceIn(0.01f, 0.98f).toDouble())
+            put("speedometerYRatio", settings.speedometerYRatio.coerceIn(0.02f, 0.95f).toDouble())
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
                 hexArr.put(k)

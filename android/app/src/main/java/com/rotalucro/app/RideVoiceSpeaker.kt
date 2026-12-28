@@ -17,6 +17,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         const val SAME_RIDE_SPEECH_COOLDOWN_MS = 30_000L
         private const val SOFT_SPEECH_RATE = 1.06f
         private const val SOFT_SPEECH_PITCH = 0.96f
+        private const val RODIZIO_PREFS = "click_certo_rodizio_voice"
+        private const val KEY_LAST_RODIZIO_MS = "last_rodizio_spoken_ms"
+        private const val KEY_LAST_RODIZIO_DAY = "last_rodizio_spoken_day"
     }
 
     private val appContext = context.applicationContext
@@ -307,6 +310,28 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         return sb.toString()
     }
 
+    private fun canSpeakRodizioNow(intervalMin: Int, nowWallMs: Long): Boolean {
+        if (intervalMin == 0) return true
+        val prefs = appContext.getSharedPreferences(RODIZIO_PREFS, Context.MODE_PRIVATE)
+        if (intervalMin < 0) {
+            val todayKey = RideStorage.dayKeyFromTimestamp(nowWallMs)
+            return prefs.getString(KEY_LAST_RODIZIO_DAY, null) != todayKey
+        }
+        val lastMs = prefs.getLong(KEY_LAST_RODIZIO_MS, 0L)
+        if (lastMs <= 0L) return true
+        val cooldownMs = intervalMin.coerceAtLeast(1) * 60_000L
+        return (nowWallMs - lastMs) >= cooldownMs || nowWallMs < lastMs
+    }
+
+    private fun markRodizioSpoken(nowWallMs: Long) {
+        val todayKey = RideStorage.dayKeyFromTimestamp(nowWallMs)
+        appContext.getSharedPreferences(RODIZIO_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_RODIZIO_MS, nowWallMs)
+            .putString(KEY_LAST_RODIZIO_DAY, todayKey)
+            .apply()
+    }
+
     fun speakRideVerdict(
         fareBRL: Double,
         verdict: RideVerdict,
@@ -317,9 +342,15 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         isCashPayment: Boolean = false,
         hasToll: Boolean = false,
         rodizioWarning: String? = null,
+        rodizioVoiceIntervalMin: Int = 30,
         intermunicipalCity: String? = null,
         isLongTrip: Boolean = false
     ) {
+        val now = System.currentTimeMillis()
+        val shouldIncludeRodizio = !rodizioWarning.isNullOrBlank() &&
+            (bypassCooldown || canSpeakRodizioNow(rodizioVoiceIntervalMin, now))
+        val effectiveRodizioWarning = if (shouldIncludeRodizio) rodizioWarning else null
+
         val message = buildVerdictSpeechMessage(
             fareBRL = fareBRL,
             verdict = verdict,
@@ -327,11 +358,10 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             hasIntermediateStop = hasIntermediateStop,
             isCashPayment = isCashPayment,
             hasToll = hasToll,
-            rodizioWarning = rodizioWarning,
+            rodizioWarning = effectiveRodizioWarning,
             intermunicipalCity = intermunicipalCity,
             isLongTrip = isLongTrip
         )
-        val now = System.currentTimeMillis()
         val effectiveKey = if (rideKey.isNotBlank()) {
             rideKey
         } else {
@@ -355,6 +385,10 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
                 return
             }
             recentSpokenByKey[effectiveKey] = now
+        }
+
+        if (shouldIncludeRodizio && !bypassCooldown) {
+            markRodizioSpoken(now)
         }
 
         // Nova corrida interrompe imediatamente qualquer fala anterior para responder sem atraso.

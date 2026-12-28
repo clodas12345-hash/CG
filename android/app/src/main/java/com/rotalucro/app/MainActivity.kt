@@ -533,6 +533,25 @@ class MainActivity : AppCompatActivity() {
             updateRadarStatusLabel()
             updatePermissionStatus()
         }
+        binding.switchSpeedometerEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressRadarChange) return@setOnCheckedChangeListener
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            if (isChecked && !RadarMonitorController.hasLocationPermission(this)) {
+                Toast.makeText(this, "Libere a Localização (GPS) para ativar o velocímetro", Toast.LENGTH_LONG).show()
+                requestPermissionsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            } else {
+                RadarMonitorController.syncState(applicationContext)
+                TabletSplitAccessibilityService.syncRadarState()
+                KeepAliveAutomationService.sync(applicationContext)
+            }
+            updatePermissionStatus()
+        }
         val autoSaveRadarPref = android.widget.CompoundButton.OnCheckedChangeListener { _, _ ->
             if (!suppressRadarChange) {
                 RideStorage.saveSettings(this, collectSettingsFromUi())
@@ -595,6 +614,13 @@ class MainActivity : AppCompatActivity() {
                 val updated = collectSettingsFromUi()
                 RideStorage.saveSettings(this@MainActivity, updated)
                 updateRodizioStatusLabel(updated)
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        binding.spinnerRodizioVoiceInterval.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressRodizioChange) return
+                RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
@@ -1755,6 +1781,17 @@ class MainActivity : AppCompatActivity() {
         }
         binding.spinnerRodizioPlateDigit.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, plateDigits)
+
+        val rodizioIntervals = listOf(
+            "A cada 15 minutos",
+            "A cada 30 minutos (Rec.)",
+            "A cada 1 hora",
+            "A cada 2 horas",
+            "Apenas 1 vez por dia",
+            "Em toda corrida"
+        )
+        binding.spinnerRodizioVoiceInterval.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, rodizioIntervals)
     }
 
     private fun setupSpHexAndAutoAcceptControls() {
@@ -3640,6 +3677,7 @@ class MainActivity : AppCompatActivity() {
 
         suppressRadarChange = true
         binding.switchRadarAlertEnabled.isChecked = s.radarAlertEnabled
+        binding.switchSpeedometerEnabled.isChecked = s.speedometerEnabled
         binding.cbRadarPopupEnabled.isChecked = s.radarPopupEnabled
         binding.cbRadarVoiceEnabled.isChecked = s.radarVoiceEnabled
         binding.cbRadarOnlyAboveLimit.isChecked = s.radarOnlyAboveLimit
@@ -3659,6 +3697,15 @@ class MainActivity : AppCompatActivity() {
         suppressRodizioChange = true
         binding.switchRodizioAlertEnabled.isChecked = s.rodizioAlertEnabled
         binding.spinnerRodizioPlateDigit.setSelection(s.rodizioPlateLastDigit.coerceIn(0, 9), false)
+        val rodizioIntervalIdx = when (s.rodizioVoiceIntervalMin) {
+            15 -> 0
+            60 -> 2
+            120 -> 3
+            -1 -> 4
+            0 -> 5
+            else -> 1
+        }
+        binding.spinnerRodizioVoiceInterval.setSelection(rodizioIntervalIdx, false)
         suppressRodizioChange = false
         updateRodizioStatusLabel(s)
     }
@@ -3773,8 +3820,17 @@ class MainActivity : AppCompatActivity() {
             radarOnlyAboveLimit = binding.cbRadarOnlyAboveLimit.isChecked,
             radarUpdateReminderEnabled = binding.cbRadarUpdateReminder.isChecked,
             radarOverLimitBeepEnabled = binding.cbRadarOverLimitBeep.isChecked,
+            speedometerEnabled = binding.switchSpeedometerEnabled.isChecked,
             rodizioAlertEnabled = binding.switchRodizioAlertEnabled.isChecked,
-            rodizioPlateLastDigit = binding.spinnerRodizioPlateDigit.selectedItemPosition.coerceIn(0, 9)
+            rodizioPlateLastDigit = binding.spinnerRodizioPlateDigit.selectedItemPosition.coerceIn(0, 9),
+            rodizioVoiceIntervalMin = when (binding.spinnerRodizioVoiceInterval.selectedItemPosition) {
+                0 -> 15
+                2 -> 60
+                3 -> 120
+                4 -> -1
+                5 -> 0
+                else -> 30
+            }
         )
     }
 

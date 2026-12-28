@@ -58,6 +58,7 @@ object RadarMonitorController {
 
     private var appContext: Context? = null
     private var overlay: FloatingRadarOverlay? = null
+    private var speedometerOverlay: FloatingSpeedometerOverlay? = null
     private var voiceSpeakerRef: RideVoiceSpeaker? = null
     private var locationManager: LocationManager? = null
 
@@ -127,8 +128,17 @@ object RadarMonitorController {
                     overlay = FloatingRadarOverlay(targetUiCtx)
                 }
             }
+            if (overlayContext != null || speedometerOverlay == null) {
+                val targetUiCtx = overlayContext ?: ctx
+                if (speedometerOverlay != null && overlayContext != null) {
+                    speedometerOverlay?.hide()
+                    speedometerOverlay = FloatingSpeedometerOverlay(targetUiCtx)
+                } else if (speedometerOverlay == null) {
+                    speedometerOverlay = FloatingSpeedometerOverlay(targetUiCtx)
+                }
+            }
             val settings = RideStorage.loadSettings(ctx)
-            val shouldRun = settings.radarAlertEnabled &&
+            val shouldRun = (settings.radarAlertEnabled || settings.speedometerEnabled) &&
                 !sensitivePaused &&
                 !KeepAliveAutomationService.isPausedByBankMode(ctx) &&
                 hasLocationPermission(ctx)
@@ -137,7 +147,16 @@ object RadarMonitorController {
                 stopInternal(keepVoice = true)
                 return@Runnable
             }
-            FixedRadarManager.ensureLoaded(ctx)
+            if (settings.speedometerEnabled) {
+                speedometerOverlay?.show()
+            } else {
+                speedometerOverlay?.hide()
+            }
+            if (settings.radarAlertEnabled) {
+                FixedRadarManager.ensureLoaded(ctx)
+            } else {
+                clearActiveRadarAlert(clearTracking = true)
+            }
             startLocationUpdates(ctx)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -240,9 +259,11 @@ object RadarMonitorController {
         lastMovingMonoMs = 0L
         FixedRadarManager.clearApproachTracking()
         overlay?.hide()
+        speedometerOverlay?.hide()
         if (!keepVoice) {
             voiceSpeakerRef = null
             overlay = null
+            speedometerOverlay = null
         }
     }
 
@@ -254,10 +275,11 @@ object RadarMonitorController {
             pendingRadarId = null
             FixedRadarManager.clearApproachTracking()
             overlay?.hide()
+            speedometerOverlay?.hide()
             return
         }
         val settings = RideStorage.loadSettings(ctx)
-        if (!settings.radarAlertEnabled) {
+        if (!settings.radarAlertEnabled && !settings.speedometerEnabled) {
             stopInternal(keepVoice = true)
             return
         }
@@ -270,9 +292,11 @@ object RadarMonitorController {
             lastFixLocation = location
         }
         // Usa localização de rede apenas para sincronizar a base regional de 65 km
-        FixedRadarManager.syncFromOsmIfNeeded(ctx, location.latitude, location.longitude, force = false)
+        if (settings.radarAlertEnabled) {
+            FixedRadarManager.syncFromOsmIfNeeded(ctx, location.latitude, location.longitude, force = false)
+        }
 
-        // Nunca usa rede/Wi-Fi (sem precisão/direção confiáveis) para disparar alerta de radar
+        // Nunca usa rede/Wi-Fi (sem precisão/direção confiáveis) para velocímetro ou alerta de radar
         if (!isGps) {
             return
         }
@@ -288,11 +312,24 @@ object RadarMonitorController {
         }
 
         val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
+        if (!settings.speedometerEnabled) {
+            speedometerOverlay?.hide()
+        }
+        if (!settings.radarAlertEnabled) {
+            if (settings.speedometerEnabled) {
+                speedometerOverlay?.updateSpeed(speedKmh, overLimit = false)
+            }
+            clearActiveRadarAlert(clearTracking = true)
+            return
+        }
         if (speedKmh >= MOVING_SPEED_KMH) {
             lastMovingMonoMs = nowMono
         }
         val isStationaryTooLong = lastMovingMonoMs <= 0L || (nowMono - lastMovingMonoMs) >= STATIONARY_CLEAR_MS
         if (speedKmh < STOPPED_SPEED_KMH && isStationaryTooLong) {
+            if (settings.speedometerEnabled) {
+                speedometerOverlay?.updateSpeed(speedKmh, overLimit = false)
+            }
             clearActiveRadarAlert(clearTracking = true)
             maybeShowFloatingUpdateReminder(ctx, settings, location)
             return
@@ -306,6 +343,9 @@ object RadarMonitorController {
             activeRadarId = currentActive
         )
         if (match == null) {
+            if (settings.speedometerEnabled) {
+                speedometerOverlay?.updateSpeed(speedKmh, overLimit = false)
+            }
             clearActiveRadarAlert(clearTracking = false)
             maybeShowFloatingUpdateReminder(ctx, settings, location)
             return
@@ -316,12 +356,19 @@ object RadarMonitorController {
             // Exige 2 leituras GPS consecutivas (ou distância muito curta <= 120 m) para evitar falsos alarmes
             if (match.distanceMeters > 120 && pendingRadarId != match.radar.id) {
                 pendingRadarId = match.radar.id
+                if (settings.speedometerEnabled) {
+                    speedometerOverlay?.updateSpeed(speedKmh, overLimit = false)
+                }
                 return
             }
             pendingRadarId = null
         }
 
         val limit = match.radar.maxSpeedKmh
+        val isOverActiveRadarLimit = limit > 0 && match.currentSpeedKmh > limit
+        if (settings.speedometerEnabled) {
+            speedometerOverlay?.updateSpeed(speedKmh, overLimit = isOverActiveRadarLimit)
+        }
         val alreadyShowingThisRadar = (currentActive == match.radar.id)
         val shouldSuppressForLowSpeed = !alreadyShowingThisRadar &&
             settings.radarOnlyAboveLimit &&
@@ -367,7 +414,7 @@ object RadarMonitorController {
                 radarId = match.radar.id
             )
         }
-        if (settings.radarOverLimitBeepEnabled && isMovingEnoughForAudio && limit > 0 && match.currentSpeedKmh > limit) {
+        if (settings.radarOverLimitBeepEnabled && isMovingEnoughForAudio && isOverActiveRadarLimit) {
             if ((nowMono - lastOverLimitBeepMonoMs) >= OVER_LIMIT_BEEP_INTERVAL_MS) {
                 lastOverLimitBeepMonoMs = nowMono
                 OverLimitBeepPlayer.playDoublePip()

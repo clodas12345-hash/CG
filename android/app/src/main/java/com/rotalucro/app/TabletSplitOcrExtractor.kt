@@ -673,6 +673,19 @@ class TabletSplitOcrExtractor {
             "ultima viagem",
             "tarifa base",
             "taxa de parada",
+            "bônus",
+            "bonus",
+            "dinâmica",
+            "dinamica",
+            "gorjeta",
+            "pedágio",
+            "pedagio",
+            "desconto",
+            "cupom",
+            "reembolso",
+            "incentivo",
+            "valor extra",
+            "ganho extra",
             "tarifa dinâmica",
             "tarifa dinamica",
             "valor da última corrida",
@@ -1212,11 +1225,6 @@ class TabletSplitOcrExtractor {
             }
             val fareScope = if (cutIdx > 0) lines.subList(0, cutIdx) else lines
 
-            val fareBRL = extractMainFareBrl(fareScope)
-                ?: extractMainFareBrl(lines)
-                ?: return null
-            if (fareBRL !in 3.0..500.0) return null
-
             val ratePerKm = RATE_PER_KM_REGEX.find(joinedLower)
                 ?.groupValues?.getOrNull(1)
                 ?.let { parseDecimalNumber(it) }
@@ -1254,6 +1262,19 @@ class TabletSplitOcrExtractor {
             if (distanceHits.isEmpty() && durationHits.isEmpty()) return null
             if (distanceHits.isEmpty() && ratePerKm == null) return null
             if (durationHits.isEmpty() && ratePerKm == null) return null
+
+            val totalKmForCheck = if (distanceHits.size >= 2) distanceHits[0].km + distanceHits[1].km else null
+            val firstMetricLineIdx = listOfNotNull(
+                distanceHits.firstOrNull()?.lineIndex,
+                durationHits.firstOrNull()?.lineIndex
+            ).minOrNull()
+            val fareBRL = extractMainFareBrl(
+                lines = fareScope,
+                ratePerKm = ratePerKm,
+                totalKm = totalKmForCheck,
+                firstMetricLineIdx = firstMetricLineIdx
+            ) ?: return null
+            if (fareBRL !in 3.0..500.0) return null
 
             val pickupKm: Double
             val tripKm: Double
@@ -1346,13 +1367,46 @@ class TabletSplitOcrExtractor {
             )
         }
 
-        private fun extractMainFareBrl(lines: List<String>): Double? {
+        private fun extractMainFareBrl(
+            lines: List<String>,
+            ratePerKm: Double? = null,
+            totalKm: Double? = null,
+            firstMetricLineIdx: Int? = null
+        ): Double? {
+            data class OcrFareCandidate(val lineIndex: Int, val value: Double)
+            val candidates = mutableListOf<OcrFareCandidate>()
+            val rateLineIndices = mutableListOf<Int>()
+
             for (i in lines.indices) {
                 val line = lines[i]
+                if (RATE_PER_KM_REGEX.containsMatchIn(line)) {
+                    rateLineIndices.add(i)
+                }
                 if (EARNINGS_PILL_ARROW_REGEX.matches(line)) continue
                 val lower = line.lowercase(Locale.ROOT)
                 if (EARNINGS_SKIP_MARKERS.any { lower.contains(it) }) continue
-                if (lower.contains("/km") || lower.contains("/hr") || lower.contains("/h ") || lower.contains("/min")) continue
+                if (lower.trimStart().startsWith("+")) continue
+                if (lower.contains("/h") || lower.contains("/min")) continue
+
+                val hasPerKm = RATE_PER_KM_REGEX.containsMatchIn(line)
+                if (hasPerKm) {
+                    // Suporta "R$37,90 R$2,87/km" na mesma linha ignorando qualquer valor seguido de /km, /h ou /min
+                    for (match in FARE_BRL_REGEX.findAll(line)) {
+                        val tail = line.substring(match.range.last + 1).lowercase(Locale.ROOT).trimStart()
+                        if (tail.startsWith("/km") || tail.startsWith("/h") || tail.startsWith("/min") || Regex("^\\d").containsMatchIn(tail)) {
+                            continue
+                        }
+                        val before = line.substring(0, match.range.first).trimEnd()
+                        if (before.endsWith("+")) continue
+                        val value = parseDecimalNumber(match.groupValues[1])
+                        if (value != null && value in 3.0..500.0) {
+                            candidates.add(OcrFareCandidate(i, value))
+                            break
+                        }
+                    }
+                    continue
+                }
+                if (lower.contains("/km")) continue
 
                 val direct = FARE_BRL_REGEX.find(line)
                 if (direct != null) {
@@ -1360,9 +1414,10 @@ class TabletSplitOcrExtractor {
                     if (value != null && value in 3.0..500.0) {
                         val nextLower = lines.getOrNull(i + 1)?.lowercase(Locale.ROOT).orEmpty()
                         if (!nextLower.startsWith("/km") && !nextLower.startsWith("/h") && !nextLower.startsWith("/min")) {
-                            return value
+                            candidates.add(OcrFareCandidate(i, value))
                         }
                     }
+                    continue
                 }
 
                 // Caso OCR tenha quebrado "R$" e "24,50" em linhas consecutivas
@@ -1372,12 +1427,35 @@ class TabletSplitOcrExtractor {
                     if (m != null) {
                         val value = parseDecimalNumber(m.groupValues[1])
                         if (value != null && value in 3.0..500.0) {
-                            return value
+                            candidates.add(OcrFareCandidate(i, value))
                         }
                     }
                 }
             }
-            return null
+
+            if (candidates.isEmpty()) return null
+
+            if (rateLineIndices.isNotEmpty()) {
+                val anchored = candidates.filter { cand ->
+                    rateLineIndices.any { rIdx ->
+                        cand.lineIndex == rIdx || cand.lineIndex in (rIdx - 2) until rIdx
+                    }
+                }
+                if (anchored.isEmpty()) return null
+                if (ratePerKm != null && totalKm != null && totalKm > 0.1) {
+                    val expected = ratePerKm * totalKm
+                    val verified = anchored.filter { abs(it.value - expected) <= maxOf(4.5, expected * 0.35) }
+                    return verified.firstOrNull()?.value
+                }
+                return anchored.first().value
+            }
+
+            if (firstMetricLineIdx != null) {
+                return candidates.firstOrNull {
+                    it.lineIndex in maxOf(0, firstMetricLineIdx - 10) until firstMetricLineIdx
+                }?.value
+            }
+            return candidates.first().value
         }
 
         private fun extractAddresses(

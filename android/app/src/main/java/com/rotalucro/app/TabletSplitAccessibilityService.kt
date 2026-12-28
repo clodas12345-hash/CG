@@ -1963,6 +1963,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     isCashPayment = offer.isCashPayment,
                     hasToll = offer.hasToll,
                     rodizioWarning = rodizioVoiceWarning,
+                    rodizioVoiceIntervalMin = settings.rodizioVoiceIntervalMin,
                     intermunicipalCity = if (offer.isIntermunicipal) offer.intermunicipalCity.ifBlank { "fora de São Paulo" } else null,
                     isLongTrip = isLongTripNow
                 )

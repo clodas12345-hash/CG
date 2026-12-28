@@ -196,12 +196,39 @@ object App99OfferParser {
         )
     }
 
+    private val RATE_PER_KM_REGEX = Regex("R\\$\\s*\\d+(?:[.,]\\d+)?\\s*/\\s*km", RegexOption.IGNORE_CASE)
+    private val NON_FARE_MARKERS = listOf(
+        "ganhos", "saldo", "acumulado", "recebido", "faturamento", "meta",
+        "bônus", "bonus", "dinâmica", "dinamica", "extra", "gorjeta",
+        "pedágio", "pedagio", "desconto", "cupom", "reembolso", "incentivo",
+        "taxa de", "aceitar por", "ofereça", "ofereca", "abastece"
+    )
+
     private fun extractFare(lines: List<String>): Double? {
-        for (line in lines) {
-            val m = FARE_REGEX.find(line) ?: continue
-            val num = m.groupValues[1].replace(",", ".").toDoubleOrNull()
-            if (num != null && num > 0) return num
+        val rateLineIndices = lines.indices.filter { RATE_PER_KM_REGEX.containsMatchIn(lines[it]) }
+        val candidates = mutableListOf<Pair<Int, Double>>()
+        for (i in lines.indices) {
+            val line = lines[i]
+            val lower = line.lowercase(Locale.ROOT).trim()
+            if (lower.startsWith("+") || NON_FARE_MARKERS.any { lower.contains(it) }) continue
+            for (m in FARE_REGEX.findAll(line)) {
+                val tail = line.substring(m.range.last + 1).lowercase(Locale.ROOT).trimStart()
+                if (tail.startsWith("/km") || tail.startsWith("/h") || tail.startsWith("/min")) continue
+                val before = line.substring(0, m.range.first).trimEnd()
+                if (before.endsWith("+")) continue
+                val num = m.groupValues[1].replace(",", ".").toDoubleOrNull()
+                if (num != null && num in 3.0..500.0) {
+                    candidates.add(i to num)
+                }
+            }
         }
-        return null
+        if (candidates.isEmpty()) return null
+        if (rateLineIndices.isNotEmpty()) {
+            val anchored = candidates.filter { (idx, _) ->
+                rateLineIndices.any { rIdx -> idx == rIdx || idx in (rIdx - 2) until rIdx }
+            }
+            return anchored.firstOrNull()?.second
+        }
+        return candidates.first().second
     }
 }
