@@ -2957,11 +2957,16 @@ object RideParser {
         val region = RideCalculator.extractRegion(origin)
         val category = extractCategory(packageName, lines)
 
+        val joinedLowerAll = lines.joinToString(" | ").lowercase(java.util.Locale.ROOT)
+        val hasIntermediateStop = detectIntermediateStop(lines, joinedLowerAll)
+        val isCashPayment = detectCashPayment(joinedLowerAll)
+        val hasToll = detectTollIncluded(joinedLowerAll)
+
         if (is99) {
             ClickCertoDiagLog.logThrottled(
                 key = "99_parse_ok",
                 tag = "99_PARSER",
-                message = "Oferta 99 ACEITA: R$ ${String.format(java.util.Locale.US, "%.2f", fareBRL)} | busca=${String.format(java.util.Locale.US, "%.1f", pickupKm)}km/${pickupMin}m | viagem=${String.format(java.util.Locale.US, "%.1f", tripKm)}km/${tripMin}m | pares=${structuredPairs.size} | cat=$category | orig=${origin.take(26)} | dest=${dest.take(26)}",
+                message = "Oferta 99 ACEITA: R$ ${String.format(java.util.Locale.US, "%.2f", fareBRL)} | busca=${String.format(java.util.Locale.US, "%.1f", pickupKm)}km/${pickupMin}m | viagem=${String.format(java.util.Locale.US, "%.1f", tripKm)}km/${tripMin}m | pares=${structuredPairs.size} | cat=$category | stop=$hasIntermediateStop | cash=$isCashPayment | toll=$hasToll | orig=${origin.take(26)} | dest=${dest.take(26)}",
                 minIntervalMs = 2_000L
             )
         }
@@ -2981,8 +2986,52 @@ object RideParser {
             passengerRating = rating,
             timestamp = System.currentTimeMillis(),
             category = category,
-            metricsEstimated = metricsEstimated
+            metricsEstimated = metricsEstimated,
+            hasIntermediateStop = hasIntermediateStop,
+            isCashPayment = isCashPayment,
+            hasToll = hasToll
         )
+    }
+
+    private fun detectIntermediateStop(lines: List<String>, joinedLower: String): Boolean {
+        if (joinedLower.contains("sem parada") || joinedLower.contains("0 parada")) return false
+        if (joinedLower.contains("com parada") ||
+            joinedLower.contains("parada intermedi") ||
+            joinedLower.contains("parada(s)") ||
+            joinedLower.contains("taxa de parada") ||
+            joinedLower.contains("múltiplas paradas") ||
+            joinedLower.contains("multiplas paradas")
+        ) {
+            return true
+        }
+        val numStopRegex = Regex("\\b[1-9]\\s+paradas?\\b")
+        return lines.any { line ->
+            val l = line.lowercase(java.util.Locale.ROOT).trim()
+            if (l.contains("parada inglesa") || l.contains("parada de taipas") || l.contains("parada pinto")) {
+                false
+            } else {
+                numStopRegex.containsMatchIn(l) || l == "parada" || l == "paradas"
+            }
+        }
+    }
+
+    private fun detectCashPayment(joinedLower: String): Boolean {
+        if (joinedLower.contains("sem dinheiro") || joinedLower.contains("não aceita dinheiro") || joinedLower.contains("nao aceita dinheiro")) {
+            return false
+        }
+        return joinedLower.contains("pagamento em dinheiro") ||
+            joinedLower.contains("receber em dinheiro") ||
+            joinedLower.contains("pagar em dinheiro") ||
+            joinedLower.contains("em espécie") ||
+            joinedLower.contains("em especie") ||
+            joinedLower.contains("troco para") ||
+            Regex("\\bdinheiro\\b").containsMatchIn(joinedLower) ||
+            Regex("\\bcash\\b").containsMatchIn(joinedLower)
+    }
+
+    private fun detectTollIncluded(joinedLower: String): Boolean {
+        if (joinedLower.contains("sem pedágio") || joinedLower.contains("sem pedagio")) return false
+        return joinedLower.contains("pedágio") || joinedLower.contains("pedagio")
     }
 
     /**

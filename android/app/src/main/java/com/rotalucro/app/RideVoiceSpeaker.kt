@@ -275,7 +275,11 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     fun buildVerdictSpeechMessage(
         fareBRL: Double,
         verdict: RideVerdict,
-        appName: String = ""
+        appName: String = "",
+        hasIntermediateStop: Boolean = false,
+        isCashPayment: Boolean = false,
+        hasToll: Boolean = false,
+        rodizioWarning: String? = null
     ): String {
         val valueSpeech = formatFareForSpeech(fareBRL)
         val phrase = when (verdict) {
@@ -284,12 +288,19 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             RideVerdict.RED -> "Recusar corrida de $valueSpeech"
         }
         val trimmedApp = appName.trim()
-        return if (trimmedApp.isNotEmpty()) {
-            val prep = if (trimmedApp.lowercase(Locale.ROOT).contains("indrive")) "do" else "da"
-            "$phrase $prep $trimmedApp"
-        } else {
-            phrase
-        }
+        val sb = StringBuilder(
+            if (trimmedApp.isNotEmpty()) {
+                val prep = if (trimmedApp.lowercase(Locale.ROOT).contains("indrive")) "do" else "da"
+                "$phrase $prep $trimmedApp"
+            } else {
+                phrase
+            }
+        )
+        if (hasIntermediateStop) sb.append(", com parada")
+        if (isCashPayment) sb.append(", em dinheiro")
+        if (hasToll) sb.append(", com pedágio")
+        if (!rodizioWarning.isNullOrBlank()) sb.append(", $rodizioWarning")
+        return sb.toString()
     }
 
     fun speakRideVerdict(
@@ -297,9 +308,21 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         verdict: RideVerdict,
         appName: String = "",
         rideKey: String = "",
-        bypassCooldown: Boolean = false
+        bypassCooldown: Boolean = false,
+        hasIntermediateStop: Boolean = false,
+        isCashPayment: Boolean = false,
+        hasToll: Boolean = false,
+        rodizioWarning: String? = null
     ) {
-        val message = buildVerdictSpeechMessage(fareBRL, verdict, appName)
+        val message = buildVerdictSpeechMessage(
+            fareBRL = fareBRL,
+            verdict = verdict,
+            appName = appName,
+            hasIntermediateStop = hasIntermediateStop,
+            isCashPayment = isCashPayment,
+            hasToll = hasToll,
+            rodizioWarning = rodizioWarning
+        )
         val now = System.currentTimeMillis()
         val effectiveKey = if (rideKey.isNotBlank()) {
             rideKey

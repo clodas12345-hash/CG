@@ -1884,11 +1884,53 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                             }
                         }
                     }
+                },
+                onMarkRiskHere = { _, onResult ->
+                    ioExecutor.execute {
+                        val coords = getLastKnownLocationSafe()
+                        if (coords != null) {
+                            val isNew = RideStorage.addRiskAreaAtLatLng(applicationContext, coords.first, coords.second)
+                            onResult(true)
+                            handler.post {
+                                try {
+                                    android.widget.Toast.makeText(
+                                        applicationContext,
+                                        if (isNew) "Local salvo como Área de Risco no mapa!" else "Este ponto já estava marcado como Área de Risco.",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        } else {
+                            onResult(false)
+                            handler.post {
+                                try {
+                                    android.widget.Toast.makeText(
+                                        applicationContext,
+                                        "Sem sinal de GPS para marcar a área de risco.",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
+                    }
                 }
             )
             onShown?.invoke()
         } else {
             ClickCertoDiagLog.log("POPUP", "ERRO: overlayManager não inicializado para $appName")
+        }
+
+        val rodizioTimeStatus = SpRodizioHelper.getTimeStatus(settings)
+        val rodizioRouteHit = rodizioTimeStatus != RodizioStatus.NONE &&
+            (SpRodizioHelper.isAddressLikelyCentroExpandido(offer.originAddress) ||
+                SpRodizioHelper.isAddressLikelyCentroExpandido(offer.destinationAddress))
+        val rodizioVoiceWarning = when {
+            rodizioTimeStatus == RodizioStatus.ACTIVE && rodizioRouteHit -> "atenção rodízio no centro expandido"
+            rodizioTimeStatus == RodizioStatus.ACTIVE -> "atenção rodízio ativo agora"
+            rodizioTimeStatus == RodizioStatus.UPCOMING && rodizioRouteHit -> "rodízio começa em breve no trajeto"
+            else -> null
         }
 
         // 2) Dispara leitura em voz alta imediatamente após o pop-up (sem esperar logs/formatação)
@@ -1910,7 +1952,16 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 recentOfferSpokenMs[rideIdentityKey] = now
                 lastSpokenSignatureByPkg[appKey] = rideIdentityKey
                 lastSpokenSignatureAtMs[appKey] = now
-                voiceSpeaker.speakRideVerdict(offer.fareBRL, calc.verdict, offer.appName, rideKey = rideIdentityKey)
+                voiceSpeaker.speakRideVerdict(
+                    fareBRL = offer.fareBRL,
+                    verdict = calc.verdict,
+                    appName = offer.appName,
+                    rideKey = rideIdentityKey,
+                    hasIntermediateStop = offer.hasIntermediateStop,
+                    isCashPayment = offer.isCashPayment,
+                    hasToll = offer.hasToll,
+                    rodizioWarning = rodizioVoiceWarning
+                )
             }
         }
 
@@ -1967,14 +2018,19 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         settings: DriverSettings,
         rideIdentityKey: String
     ) {
-        if (!settings.riskAreaAlertEnabled) return
-        val riskKeysSnapshot = HashSet(settings.riskHexKeys.filter { !RideStorage.isSpHexExclusion(it) })
-        if (riskKeysSnapshot.isEmpty()) return
+        val riskKeysSnapshot = if (settings.riskAreaAlertEnabled) {
+            HashSet(settings.riskHexKeys.filter { !RideStorage.isSpHexExclusion(it) })
+        } else {
+            emptySet()
+        }
+        val rodizioStatus = SpRodizioHelper.getTimeStatus(settings)
+        val checkRodizioGeo = rodizioStatus != RodizioStatus.NONE
+        if (riskKeysSnapshot.isEmpty() && !checkRodizioGeo) return
 
         val alertMode = settings.riskAlertMode
         val offerId = offer.id
-        val checkOrigin = alertMode == "either" || alertMode == "origin"
-        val checkDest = alertMode == "either" || alertMode == "dest"
+        val checkOrigin = alertMode == "either" || alertMode == "origin" || checkRodizioGeo
+        val checkDest = alertMode == "either" || alertMode == "dest" || checkRodizioGeo
 
         ioExecutor.execute {
             val originPt = if (checkOrigin) {
@@ -1985,43 +2041,63 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 resolveAddressLatLng(offer.destinationAddress)
             } else null
 
-            val originInRisk = originPt != null &&
+            val originInRisk = riskKeysSnapshot.isNotEmpty() && originPt != null &&
                 RideStorage.isLatLngInPreferredHex(originPt.first, originPt.second, riskKeysSnapshot)
-            val destInRisk = destPt != null &&
+            val destInRisk = riskKeysSnapshot.isNotEmpty() && destPt != null &&
                 RideStorage.isLatLngInPreferredHex(destPt.first, destPt.second, riskKeysSnapshot)
 
-            val matched = when (alertMode) {
+            val riskMatched = riskKeysSnapshot.isNotEmpty() && when (alertMode) {
                 "origin" -> originInRisk
                 "dest" -> destInRisk
                 else -> originInRisk || destInRisk
             }
-            if (!matched) return@execute
+            if (riskMatched) {
+                val whereLabel = when {
+                    originInRisk && destInRisk -> "Embarque e Destino"
+                    originInRisk -> "Embarque"
+                    else -> "Destino"
+                }
+                val bannerText = "⚠ Área de risco ($whereLabel) · Analisar valor"
+                ClickCertoDiagLog.log("RISCO", "${offer.appName}: $bannerText [$rideIdentityKey]")
 
-            val whereLabel = when {
-                originInRisk && destInRisk -> "Embarque e Destino"
-                originInRisk -> "Embarque"
-                else -> "Destino"
-            }
-            val bannerText = "⚠ Área de risco ($whereLabel) · Analisar valor"
-            ClickCertoDiagLog.log("RISCO", "${offer.appName}: $bannerText [$rideIdentityKey]")
-
-            handler.post {
-                val activePending = pendingOffers[pkg]
-                if (activePending != null && activePending.id == offerId) {
-                    if (::overlayManager.isInitialized) {
-                        overlayManager.updateRiskWarning(pkg, bannerText)
+                handler.post {
+                    val activePending = pendingOffers[pkg]
+                    if (activePending != null && activePending.id == offerId) {
+                        if (::overlayManager.isInitialized) {
+                            overlayManager.updateRiskWarning(pkg, bannerText)
+                        }
+                    }
+                    if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized) {
+                        voiceSpeaker.speakRiskAlert(rideKey = rideIdentityKey)
+                    }
+                    try {
+                        android.widget.Toast.makeText(
+                            applicationContext,
+                            "Corrida em área de risco ($whereLabel) — Analisar valor",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    } catch (_: Throwable) {
                     }
                 }
-                if (settings.voiceReadEnabled && ::voiceSpeaker.isInitialized) {
-                    voiceSpeaker.speakRiskAlert(rideKey = rideIdentityKey)
-                }
-                try {
-                    android.widget.Toast.makeText(
-                        applicationContext,
-                        "Corrida em área de risco ($whereLabel) — Analisar valor",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                } catch (_: Throwable) {
+                return@execute
+            }
+
+            if (checkRodizioGeo) {
+                val inCentro = (originPt != null && SpRodizioHelper.isInCentroExpandido(originPt.first, originPt.second)) ||
+                    (destPt != null && SpRodizioHelper.isInCentroExpandido(destPt.first, destPt.second))
+                if (inCentro) {
+                    val label = if (rodizioStatus == RodizioStatus.ACTIVE) {
+                        "⚠ RODÍZIO ATIVO no Centro Expandido (final ${settings.rodizioPlateLastDigit})"
+                    } else {
+                        "⏰ Rodízio em breve no Centro Expandido (final ${settings.rodizioPlateLastDigit})"
+                    }
+                    ClickCertoDiagLog.log("RODIZIO", "${offer.appName}: $label [$rideIdentityKey]")
+                    handler.post {
+                        val activePending = pendingOffers[pkg]
+                        if (activePending != null && activePending.id == offerId && ::overlayManager.isInitialized) {
+                            overlayManager.updateRiskWarning(pkg, label)
+                        }
+                    }
                 }
             }
         }
@@ -2084,6 +2160,17 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
         if ((now - lastAutoAcceptMs) < 3_000L) return
+
+        if (settings.autoAcceptBlockStops && offer.hasIntermediateStop) {
+            lastScanStatus = "Aceite auto bloqueado: corrida com parada"
+            ClickCertoDiagLog.log("AUTO", "${offer.appName}: bloqueado por parada intermediária")
+            return
+        }
+        if (settings.autoAcceptBlockCash && offer.isCashPayment) {
+            lastScanStatus = "Aceite auto bloqueado: pagamento em dinheiro"
+            ClickCertoDiagLog.log("AUTO", "${offer.appName}: bloqueado por pagamento em dinheiro")
+            return
+        }
 
         val regionOnlyReturnHome = scheduleEnabled && inScheduleWindow && settings.autoAcceptScheduleRegionOnly
         if (!regionOnlyReturnHome) {

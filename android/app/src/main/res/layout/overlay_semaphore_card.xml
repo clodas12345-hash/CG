@@ -85,6 +85,84 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- Faixa compacta de avisos (PARADA / DINHEIRO / PEDÁGIO / RODÍZIO) -->
+    <LinearLayout
+        android:id="@+id/layoutOverlayFlags"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#B3000000"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvFlagStop"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:background="#D97706"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="PARADA"
+            android:textColor="#FFFFFF"
+            android:textSize="9.5dp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvFlagCash"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:background="#15803D"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="DINHEIRO"
+            android:textColor="#FFFFFF"
+            android:textSize="9.5dp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvFlagToll"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:background="#0284C7"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="PEDÁGIO"
+            android:textColor="#FFFFFF"
+            android:textSize="9.5dp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvFlagRodizio"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="#B91C1C"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="RODÍZIO"
+            android:textColor="#FFFFFF"
+            android:textSize="9.5dp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
+
     <!-- Corpo principal do card -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -336,6 +414,24 @@
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
+
+        <!-- Ação rápida: marcar local atual como área de risco sem sair do app -->
+        <TextView
+            android:id="@+id/btnOverlayMarkRiskHere"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:background="#33EF4444"
+            android:gravity="center"
+            android:includeFontPadding="true"
+            android:maxLines="1"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp"
+            android:singleLine="true"
+            android:text="⚠ Marcar área de risco aqui"
+            android:textColor="#FECACA"
+            android:textSize="10.5dp"
+            android:textStyle="bold" />
     </LinearLayout>
 
 </LinearLayout>

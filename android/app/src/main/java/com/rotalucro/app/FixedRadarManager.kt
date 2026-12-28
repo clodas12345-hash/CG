@@ -649,7 +649,7 @@ object FixedRadarManager {
             val tags = obj.optJSONObject("tags")
             val maxSpeed = extractMaxSpeedFromTags(tags)
             val radarId = "osm_$id"
-            if (radarId !in confirmedIds && radarId !in speedOverrides && !isLikelyRealSpeedRadar(tags, maxSpeed)) {
+            if (radarId !in confirmedIds && !speedOverrides.containsKey(radarId) && !isLikelyRealSpeedRadar(tags, maxSpeed)) {
                 continue
             }
             val bearing = parseDirectionDeg(tags?.optString("direction"))

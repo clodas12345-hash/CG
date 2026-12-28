@@ -99,6 +99,7 @@ class MainActivity : AppCompatActivity() {
     private var suppressAutoAcceptDialog: Boolean = false
     private var lastSavedPopupPosIdx: Int = -1
     private var suppressRadarChange: Boolean = false
+    private var suppressRodizioChange: Boolean = false
     private var lastSavedRadarDistIdx: Int = -1
     private var radarUpdateDialogShownThisSession: Boolean = false
     private var selectedSpZoneFilter: String = "Todas"
@@ -369,6 +370,22 @@ class MainActivity : AppCompatActivity() {
         }
         val latestSettings = RideStorage.loadSettings(this)
         selectedClickerEnabled = latestSettings.clickerEnabled
+        if (selectedRiskHexKeys != latestSettings.riskHexKeys ||
+            binding.switchRiskAlertEnabled.isChecked != latestSettings.riskAreaAlertEnabled
+        ) {
+            selectedRiskHexKeys = latestSettings.riskHexKeys
+            suppressRiskAreaChange = true
+            binding.switchRiskAlertEnabled.isChecked = latestSettings.riskAreaAlertEnabled
+            suppressRiskAreaChange = false
+            updateRiskHexToolbarUi()
+            binding.spRiskHexPickerMapView.setRiskTheme(true)
+            binding.spRiskHexPickerMapView.setState(
+                selectedRiskHexGridMode,
+                selectedRiskHexKeys,
+                selectedRiskHexBrush,
+                selectedRiskHexPaintAdd
+            )
+        }
         updateClickerToggleButton()
         updatePermissionStatus()
         attachOcrStateListener()
@@ -376,6 +393,7 @@ class MainActivity : AppCompatActivity() {
         updateFloatingBarButtonLabel()
         updateClickerStepsSummary(latestSettings.clickerSteps)
         updateRadarStatusLabel()
+        updateRodizioStatusLabel(latestSettings)
         KeepAliveAutomationService.sync(applicationContext)
         refreshHistoryAndHeatmap()
         maybeShowRadarUpdateReminderDialog()
@@ -562,6 +580,22 @@ class MainActivity : AppCompatActivity() {
             } else {
                 Toast.makeText(this, "Nenhum radar negado para restaurar.", Toast.LENGTH_SHORT).show()
             }
+        }
+        binding.switchRodizioAlertEnabled.setOnCheckedChangeListener { _, _ ->
+            if (!suppressRodizioChange) {
+                val updated = collectSettingsFromUi()
+                RideStorage.saveSettings(this, updated)
+                updateRodizioStatusLabel(updated)
+            }
+        }
+        binding.spinnerRodizioPlateDigit.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressRodizioChange) return
+                val updated = collectSettingsFromUi()
+                RideStorage.saveSettings(this@MainActivity, updated)
+                updateRodizioStatusLabel(updated)
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
 
         // Toggle Clicador Ativado/Desativado
@@ -1698,6 +1732,12 @@ class MainActivity : AppCompatActivity() {
         )
         binding.spinnerRadarDistance.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, radarDistances)
+
+        val plateDigits = (0..9).map { d ->
+            "$d (${SpRodizioHelper.dayNameForPlateDigit(d)})"
+        }
+        binding.spinnerRodizioPlateDigit.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, plateDigits)
     }
 
     private fun setupSpHexAndAutoAcceptControls() {
@@ -2077,6 +2117,14 @@ class MainActivity : AppCompatActivity() {
             if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
             RideStorage.saveSettings(this, collectSettingsFromUi())
         }
+        binding.cbAutoAcceptBlockStops.setOnCheckedChangeListener { _, _ ->
+            if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+        binding.cbAutoAcceptBlockCash.setOnCheckedChangeListener { _, _ ->
+            if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
 
         binding.btnClicadorOpenAutoAccept.setOnClickListener {
             calorSubTab = "auto"
@@ -2340,6 +2388,41 @@ class MainActivity : AppCompatActivity() {
                 RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        binding.btnMarkRiskAreaHere.setOnClickListener {
+            if (!RadarMonitorController.hasLocationPermission(this)) {
+                requestPermissionsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+                return@setOnClickListener
+            }
+            val loc = RadarMonitorController.getLastKnownLocation(this)
+            if (loc == null) {
+                Toast.makeText(this, "Aguardando sinal de GPS para marcar a área de risco...", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val isNew = RideStorage.addRiskAreaAtLatLng(this, loc.latitude, loc.longitude)
+            val updated = RideStorage.loadSettings(this)
+            selectedRiskHexKeys = updated.riskHexKeys
+            suppressRiskAreaChange = true
+            binding.switchRiskAlertEnabled.isChecked = updated.riskAreaAlertEnabled
+            suppressRiskAreaChange = false
+            updateRiskHexToolbarUi()
+            binding.spRiskHexPickerMapView.setRiskTheme(true)
+            binding.spRiskHexPickerMapView.setState(
+                selectedRiskHexGridMode,
+                selectedRiskHexKeys,
+                selectedRiskHexBrush,
+                selectedRiskHexPaintAdd
+            )
+            Toast.makeText(
+                this,
+                if (isNew) "Local atual salvo como Área de Risco!" else "Este ponto já estava marcado como Área de Risco.",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         fun syncRiskMap() {
@@ -3477,6 +3560,8 @@ class MainActivity : AppCompatActivity() {
         binding.etAutoAcceptMinFare.setText(formatCompactDecimal(s.autoAcceptMinFare))
         binding.etAutoAcceptMinRating.setText(formatCompactDecimal(s.autoAcceptMinRating))
         binding.cbAutoAcceptRequireRegion.isChecked = s.autoAcceptRequireRegion
+        binding.cbAutoAcceptBlockStops.isChecked = s.autoAcceptBlockStops
+        binding.cbAutoAcceptBlockCash.isChecked = s.autoAcceptBlockCash
         binding.cbAutoAcceptUber.isChecked = s.autoAcceptUber
         binding.cbAutoAccept99.isChecked = s.autoAccept99
         binding.cbAutoAcceptInDrive.isChecked = s.autoAcceptInDrive
@@ -3541,6 +3626,12 @@ class MainActivity : AppCompatActivity() {
         binding.spinnerRadarDistance.setSelection(radarDistIdx, false)
         suppressRadarChange = false
         updateRadarStatusLabel()
+
+        suppressRodizioChange = true
+        binding.switchRodizioAlertEnabled.isChecked = s.rodizioAlertEnabled
+        binding.spinnerRodizioPlateDigit.setSelection(s.rodizioPlateLastDigit.coerceIn(0, 9), false)
+        suppressRodizioChange = false
+        updateRodizioStatusLabel(s)
     }
 
     private fun collectSettingsFromUi(): DriverSettings {
@@ -3610,6 +3701,8 @@ class MainActivity : AppCompatActivity() {
             autoAcceptMinFare = parseBrazilianNumber(binding.etAutoAcceptMinFare.text.toString(), 15.0).coerceIn(3.0, 500.0),
             autoAcceptMinRating = parseBrazilianNumber(binding.etAutoAcceptMinRating.text.toString(), 4.70).coerceIn(3.0, 5.0),
             autoAcceptRequireRegion = binding.cbAutoAcceptRequireRegion.isChecked,
+            autoAcceptBlockStops = binding.cbAutoAcceptBlockStops.isChecked,
+            autoAcceptBlockCash = binding.cbAutoAcceptBlockCash.isChecked,
             autoAcceptRegionMode = when (binding.spinnerAutoAcceptRegionMode.selectedItemPosition) {
                 1 -> "origin"
                 2 -> "dest"
@@ -3646,7 +3739,26 @@ class MainActivity : AppCompatActivity() {
             radarVoiceEnabled = binding.cbRadarVoiceEnabled.isChecked,
             radarOnlyAboveLimit = binding.cbRadarOnlyAboveLimit.isChecked,
             radarUpdateReminderEnabled = binding.cbRadarUpdateReminder.isChecked,
-            radarOverLimitBeepEnabled = binding.cbRadarOverLimitBeep.isChecked
+            radarOverLimitBeepEnabled = binding.cbRadarOverLimitBeep.isChecked,
+            rodizioAlertEnabled = binding.switchRodizioAlertEnabled.isChecked,
+            rodizioPlateLastDigit = binding.spinnerRodizioPlateDigit.selectedItemPosition.coerceIn(0, 9)
+        )
+    }
+
+    private fun updateRodizioStatusLabel(settings: DriverSettings = RideStorage.loadSettings(this)) {
+        val statusText = SpRodizioHelper.buildStatusSummary(settings)
+        binding.tvRodizioStatus.text = statusText
+        val timeStatus = SpRodizioHelper.getTimeStatus(settings)
+        binding.tvRodizioStatus.setTextColor(
+            Color.parseColor(
+                when {
+                    !settings.rodizioAlertEnabled -> "#94A3B8"
+                    timeStatus == RodizioStatus.ACTIVE -> "#FCA5A5"
+                    timeStatus == RodizioStatus.UPCOMING -> "#FDE047"
+                    SpRodizioHelper.isPlateRestrictedToday(settings.rodizioPlateLastDigit) -> "#FBBF24"
+                    else -> "#6EE7B7"
+                }
+            )
         )
     }
 

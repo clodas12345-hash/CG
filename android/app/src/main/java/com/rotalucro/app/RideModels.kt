@@ -140,7 +140,11 @@ data class DriverSettings(
     val radarUpdateReminderEnabled: Boolean = true,
     val radarOverLimitBeepEnabled: Boolean = true,
     val radarBadgeXRatio: Float = 0.50f,
-    val radarBadgeYRatio: Float = 0.08f
+    val radarBadgeYRatio: Float = 0.08f,
+    val rodizioAlertEnabled: Boolean = false,
+    val rodizioPlateLastDigit: Int = 1,
+    val autoAcceptBlockStops: Boolean = false,
+    val autoAcceptBlockCash: Boolean = false
 ) {
     fun hasAnyBackgroundAutomation(): Boolean =
         clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled || radarAlertEnabled
@@ -343,7 +347,10 @@ data class RideOffer(
     val category: String = "Padrão",
     val originLat: Double? = null,
     val originLng: Double? = null,
-    val metricsEstimated: Boolean = false
+    val metricsEstimated: Boolean = false,
+    val hasIntermediateStop: Boolean = false,
+    val isCashPayment: Boolean = false,
+    val hasToll: Boolean = false
 )
 
 data class RideCalculation(
@@ -715,7 +722,11 @@ object RideStorage {
                 radarUpdateReminderEnabled = json.optBoolean("radarUpdateReminderEnabled", true),
                 radarOverLimitBeepEnabled = json.optBoolean("radarOverLimitBeepEnabled", true),
                 radarBadgeXRatio = json.optDouble("radarBadgeXRatio", 0.50).toFloat().coerceIn(0.02f, 0.95f),
-                radarBadgeYRatio = json.optDouble("radarBadgeYRatio", 0.08).toFloat().coerceIn(0.02f, 0.90f)
+                radarBadgeYRatio = json.optDouble("radarBadgeYRatio", 0.08).toFloat().coerceIn(0.02f, 0.90f),
+                rodizioAlertEnabled = json.optBoolean("rodizioAlertEnabled", false),
+                rodizioPlateLastDigit = json.optInt("rodizioPlateLastDigit", 1).coerceIn(0, 9),
+                autoAcceptBlockStops = json.optBoolean("autoAcceptBlockStops", false),
+                autoAcceptBlockCash = json.optBoolean("autoAcceptBlockCash", false)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -831,6 +842,10 @@ object RideStorage {
             put("radarOverLimitBeepEnabled", settings.radarOverLimitBeepEnabled)
             put("radarBadgeXRatio", settings.radarBadgeXRatio.coerceIn(0.02f, 0.95f).toDouble())
             put("radarBadgeYRatio", settings.radarBadgeYRatio.coerceIn(0.02f, 0.90f).toDouble())
+            put("rodizioAlertEnabled", settings.rodizioAlertEnabled)
+            put("rodizioPlateLastDigit", settings.rodizioPlateLastDigit.coerceIn(0, 9))
+            put("autoAcceptBlockStops", settings.autoAcceptBlockStops)
+            put("autoAcceptBlockCash", settings.autoAcceptBlockCash)
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
                 hexArr.put(k)
@@ -915,6 +930,9 @@ object RideStorage {
                     put("originLat", item.offer.originLat)
                     put("originLng", item.offer.originLng)
                 }
+                if (item.offer.hasIntermediateStop) put("hasIntermediateStop", true)
+                if (item.offer.isCashPayment) put("isCashPayment", true)
+                if (item.offer.hasToll) put("hasToll", true)
             }
             arr.put(obj)
         }
@@ -944,7 +962,10 @@ object RideStorage {
                     timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
                     category = obj.optString("category", "Padrão"),
                     originLat = if (obj.has("originLat") && !obj.isNull("originLat")) obj.optDouble("originLat") else null,
-                    originLng = if (obj.has("originLng") && !obj.isNull("originLng")) obj.optDouble("originLng") else null
+                    originLng = if (obj.has("originLng") && !obj.isNull("originLng")) obj.optDouble("originLng") else null,
+                    hasIntermediateStop = obj.optBoolean("hasIntermediateStop", false),
+                    isCashPayment = obj.optBoolean("isCashPayment", false),
+                    hasToll = obj.optBoolean("hasToll", false)
                 )
                 val calc = RideCalculator.calculate(offer, settings)
                 val decision = obj.optString("decision", "DETECTED")
@@ -1025,7 +1046,10 @@ object RideStorage {
             originLat = incoming.offer.originLat ?: existing.offer.originLat,
             originLng = incoming.offer.originLng ?: existing.offer.originLng,
             passengerRating = if (incoming.offer.passengerRating != "—") incoming.offer.passengerRating else existing.offer.passengerRating,
-            category = if (incoming.offer.category != "Padrão") incoming.offer.category else existing.offer.category
+            category = if (incoming.offer.category != "Padrão") incoming.offer.category else existing.offer.category,
+            hasIntermediateStop = existing.offer.hasIntermediateStop || incoming.offer.hasIntermediateStop,
+            isCashPayment = existing.offer.isCashPayment || incoming.offer.isCashPayment,
+            hasToll = existing.offer.hasToll || incoming.offer.hasToll
         )
         val bestCalc = if (incoming.calc.totalDistanceKm > existing.calc.totalDistanceKm) incoming.calc else existing.calc
         val bestAutoAccepted = bestDecision == "ACCEPTED" && (existing.autoAccepted || incoming.autoAccepted)
@@ -1671,6 +1695,26 @@ object RideStorage {
             if (base in preferredKeys || "!$base" in preferredKeys) return true
         }
         return false
+    }
+
+    fun addRiskAreaAtLatLng(context: Context, lat: Double, lng: Double): Boolean {
+        val current = loadSettings(context)
+        val (q, r) = latLngToHexAxial(lat, lng, SP_CENTER_LAT, SP_CENTER_LNG, spacingForHexMode("z"))
+        val newKey = makeSpHexKey("z", q, r)
+        val alreadyExists = newKey in current.riskHexKeys
+        val updatedKeys = LinkedHashSet(current.riskHexKeys).apply {
+            remove("!$newKey")
+            add(newKey)
+        }
+        saveSettings(
+            context,
+            current.copy(
+                riskAreaAlertEnabled = true,
+                riskHexKeys = updatedKeys
+            )
+        )
+        ClickCertoDiagLog.log("RISCO", "Área de risco salva no GPS ($newKey) — total=${updatedKeys.size}")
+        return !alreadyExists
     }
 
     private val HEX_AXIAL_DIRS = arrayOf(
@@ -2632,3 +2676,86 @@ data class SpRegionPreset(
     val tier: String,
     val defaultZoom: Double
 )
+
+enum class RodizioStatus {
+    NONE,
+    UPCOMING,
+    ACTIVE
+}
+
+object SpRodizioHelper {
+    private val CENTRO_EXPANDIDO_KEYWORDS = listOf(
+        "sé", "republica", "república", "centro", "consolação", "consolacao",
+        "paulista", "bela vista", "liberdade", "jardins", "jardim paulista",
+        "cerqueira césar", "cerqueira cesar", "pinheiros", "itaim bibi", "itaim",
+        "vila mariana", "moema", "mooca", "brás", "bras", "bom retiro",
+        "santa cecília", "santa cecilia", "higienópolis", "higienopolis",
+        "perdizes", "vila madalena", "barra funda", "aclimação", "aclimacao",
+        "cambuci", "ipiranga", "tatuapé", "tatuape", "campos elíseos",
+        "campos eliseos", "paraíso", "paraiso", "vila olímpia", "vila olimpia",
+        "brooklin", "pacaembu", "sumaré", "sumare", "pompéia", "pompeia",
+        "luz", "anhangabaú", "anhangabau", "25 de março", "25 de marco",
+        "augusta", "faria lima", "ibirapuera", "anália franco", "analia franco"
+    )
+
+    fun dayNameForPlateDigit(digit: Int): String = when (digit.coerceIn(0, 9)) {
+        1, 2 -> "Segunda-feira"
+        3, 4 -> "Terça-feira"
+        5, 6 -> "Quarta-feira"
+        7, 8 -> "Quinta-feira"
+        else -> "Sexta-feira"
+    }
+
+    fun isPlateRestrictedToday(digit: Int, cal: Calendar = Calendar.getInstance()): Boolean {
+        val d = digit.coerceIn(0, 9)
+        return when (cal.get(Calendar.DAY_OF_WEEK)) {
+            Calendar.MONDAY -> d == 1 || d == 2
+            Calendar.TUESDAY -> d == 3 || d == 4
+            Calendar.WEDNESDAY -> d == 5 || d == 6
+            Calendar.THURSDAY -> d == 7 || d == 8
+            Calendar.FRIDAY -> d == 9 || d == 0
+            else -> false
+        }
+    }
+
+    fun getTimeStatus(settings: DriverSettings, cal: Calendar = Calendar.getInstance()): RodizioStatus {
+        if (!settings.rodizioAlertEnabled) return RodizioStatus.NONE
+        if (!isPlateRestrictedToday(settings.rodizioPlateLastDigit, cal)) return RodizioStatus.NONE
+        val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return when {
+            minuteOfDay in 420..599 || minuteOfDay in 1020..1199 -> RodizioStatus.ACTIVE
+            minuteOfDay in 390..419 || minuteOfDay in 990..1019 -> RodizioStatus.UPCOMING
+            else -> RodizioStatus.NONE
+        }
+    }
+
+    fun isInCentroExpandido(lat: Double, lng: Double): Boolean {
+        // Polígono aproximado do Mini Anel Viário (Marginal Tietê / Pinheiros / Bandeirantes / Salim Farah Maluf)
+        return lat in -23.622..-23.516 && lng in -46.705..-46.578
+    }
+
+    fun isAddressLikelyCentroExpandido(address: String): Boolean {
+        val lower = address.lowercase(Locale.ROOT).trim()
+        if (lower.length < 4) return false
+        return CENTRO_EXPANDIDO_KEYWORDS.any { kw ->
+            if (kw.length <= 4) Regex("\\b${Regex.escape(kw)}\\b").containsMatchIn(lower)
+            else lower.contains(kw)
+        }
+    }
+
+    fun buildStatusSummary(settings: DriverSettings, cal: Calendar = Calendar.getInstance()): String {
+        val digit = settings.rodizioPlateLastDigit.coerceIn(0, 9)
+        val dayLabel = dayNameForPlateDigit(digit)
+        if (!settings.rodizioAlertEnabled) {
+            return "Final $digit ($dayLabel) · Alerta desativado"
+        }
+        if (!isPlateRestrictedToday(digit, cal)) {
+            return "Hoje NÃO é seu rodízio (final $digit: $dayLabel)"
+        }
+        return when (getTimeStatus(settings, cal)) {
+            RodizioStatus.ACTIVE -> "⚠ RODÍZIO ATIVO AGORA (final $digit · 07h–10h / 17h–20h)"
+            RodizioStatus.UPCOMING -> "⏰ Rodízio começa em breve (final $digit · 07h–10h / 17h–20h)"
+            RodizioStatus.NONE -> "Hoje é seu rodízio (final $digit): evite 07h–10h e 17h–20h no Centro Expandido"
+        }
+    }
+}

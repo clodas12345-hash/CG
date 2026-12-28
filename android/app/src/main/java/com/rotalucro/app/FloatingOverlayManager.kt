@@ -253,7 +253,8 @@ class FloatingOverlayManager(private val context: Context) {
         calc: RideCalculation,
         settings: DriverSettings = DriverSettings(),
         onUserDismissed: ((String) -> Unit)? = null,
-        onError: ((String) -> Unit)? = null
+        onError: ((String) -> Unit)? = null,
+        onMarkRiskHere: ((String, (Boolean) -> Unit) -> Unit)? = null
     ) {
         val isAccessibilityCtx = context is AccessibilityService
         val canDrawAppOverlay = Settings.canDrawOverlays(context)
@@ -292,6 +293,82 @@ class FloatingOverlayManager(private val context: Context) {
             val tvTotalDist = view.findViewById<TextView>(R.id.tvOverlayTotalDist)
             val tvTotalTime = view.findViewById<TextView>(R.id.tvOverlayTotalTime)
             val tvNet = view.findViewById<TextView>(R.id.tvOverlayNet)
+            val layoutFlags = view.findViewById<LinearLayout>(R.id.layoutOverlayFlags)
+            val tvFlagStop = view.findViewById<TextView>(R.id.tvFlagStop)
+            val tvFlagCash = view.findViewById<TextView>(R.id.tvFlagCash)
+            val tvFlagToll = view.findViewById<TextView>(R.id.tvFlagToll)
+            val tvFlagRodizio = view.findViewById<TextView>(R.id.tvFlagRodizio)
+            val btnMarkRisk = view.findViewById<TextView>(R.id.btnOverlayMarkRiskHere)
+
+            val rodizioStatus = SpRodizioHelper.getTimeStatus(settings)
+            val showRodizioChip = rodizioStatus != RodizioStatus.NONE
+            val hasAnyFlag = offer.hasIntermediateStop || offer.isCashPayment || offer.hasToll || showRodizioChip
+            if (hasAnyFlag) {
+                layoutFlags?.visibility = View.VISIBLE
+                fun styleChip(tv: TextView?, show: Boolean, bgHex: String) {
+                    if (tv == null) return
+                    tv.visibility = if (show) View.VISIBLE else View.GONE
+                    if (show) {
+                        tv.background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = 5f * density
+                            setColor(Color.parseColor(bgHex))
+                        }
+                    }
+                }
+                styleChip(tvFlagStop, offer.hasIntermediateStop, "#D97706")
+                styleChip(tvFlagCash, offer.isCashPayment, "#15803D")
+                styleChip(tvFlagToll, offer.hasToll, "#0284C7")
+                if (showRodizioChip && tvFlagRodizio != null) {
+                    tvFlagRodizio.text = if (rodizioStatus == RodizioStatus.ACTIVE) "RODÍZIO" else "RODÍZIO LOGO"
+                    styleChip(
+                        tvFlagRodizio,
+                        true,
+                        if (rodizioStatus == RodizioStatus.ACTIVE) "#B91C1C" else "#C2410C"
+                    )
+                } else {
+                    tvFlagRodizio?.visibility = View.GONE
+                }
+            } else {
+                layoutFlags?.visibility = View.GONE
+            }
+
+            if (btnMarkRisk != null) {
+                btnMarkRisk.visibility = if (onMarkRiskHere != null) View.VISIBLE else View.GONE
+                btnMarkRisk.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 7f * density
+                    setColor(Color.parseColor("#33EF4444"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#80EF4444"))
+                }
+                var saving = false
+                var saved = false
+                btnMarkRisk.setOnClickListener {
+                    TabletSplitAccessibilityService.notifyInternalOverlayTouch()
+                    if (saving || saved) return@setOnClickListener
+                    saving = true
+                    btnMarkRisk.text = "Salvando localização..."
+                    onMarkRiskHere?.invoke(packageName) { ok ->
+                        mainHandler.post {
+                            saving = false
+                            if (ok) {
+                                saved = true
+                                btnMarkRisk.text = "✓ Área de risco salva no mapa"
+                                btnMarkRisk.setTextColor(Color.parseColor("#86EFAC"))
+                                btnMarkRisk.background = GradientDrawable().apply {
+                                    shape = GradientDrawable.RECTANGLE
+                                    cornerRadius = 7f * density
+                                    setColor(Color.parseColor("#3322C55E"))
+                                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#22C55E"))
+                                }
+                            } else {
+                                btnMarkRisk.text = "⚠ Sem GPS — toque para tentar"
+                                btnMarkRisk.setTextColor(Color.parseColor("#FDE047"))
+                            }
+                        }
+                    }
+                }
+            }
 
             val strokePx = (1.5f * density).toInt().coerceAtLeast(2)
             root.visibility = View.VISIBLE
@@ -418,7 +495,10 @@ class FloatingOverlayManager(private val context: Context) {
                 .coerceIn(paneMinX, paneMaxX)
                 .coerceIn(0, maxX)
             val topOffset = if (isVerticalSplit) (14 * density).toInt() else (32 * density).toInt()
-            val estPopupHeight = (190 * density).toInt().coerceAtMost((safeHeight - vDividerPad * 2).coerceAtLeast((126 * density).toInt()))
+            val baseHeightDp = 190f +
+                (if (hasAnyFlag) 24f else 0f) +
+                (if (onMarkRiskHere != null) 30f else 0f)
+            val estPopupHeight = (baseHeightDp * density).toInt().coerceAtMost((safeHeight - vDividerPad * 2).coerceAtLeast((126 * density).toInt()))
             val paneMinY = (effTop + vDividerPad).coerceAtMost(effBottom)
             val paneMaxY = (effBottom - estPopupHeight - vDividerPad).coerceAtLeast(paneMinY)
             val globalMaxY = (screenH - estPopupHeight).coerceAtLeast(0)
