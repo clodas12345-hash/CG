@@ -120,14 +120,15 @@ class FloatingRadarOverlay(private val context: Context) {
 
             val settings = RideStorage.loadSettings(context)
             val (screenW, screenH) = getScreenSize()
-            val estW = (312 * density).toInt()
-            val estH = (76 * density).toInt()
+            val isWide = (screenW / density) >= 620f
+            val estW = (if (isWide) 600 * density else (screenW * 0.94f)).toInt().coerceAtMost(screenW)
+            val estH = (if (isWide) 178 * density else 164 * density).toInt()
             val startX = (settings.radarBadgeXRatio.coerceIn(0.02f, 0.95f) * screenW - estW / 2f)
                 .toInt()
-                .coerceIn((8 * density).toInt(), (screenW - estW - (8 * density).toInt()).coerceAtLeast(0))
+                .coerceIn((4 * density).toInt(), (screenW - estW - (4 * density).toInt()).coerceAtLeast(0))
             val startY = (settings.radarBadgeYRatio.coerceIn(0.02f, 0.90f) * screenH)
                 .toInt()
-                .coerceIn((16 * density).toInt(), (screenH - estH - (16 * density).toInt()).coerceAtLeast(0))
+                .coerceIn((12 * density).toInt(), (screenH - estH - (12 * density).toInt()).coerceAtLeast(0))
 
             val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -196,28 +197,39 @@ class FloatingRadarOverlay(private val context: Context) {
             mainHandler.removeCallbacks(autoHideRunnable)
             isShowingReminder = true
 
+            val (screenW, screenH) = getScreenSize()
+            val screenDp = screenW / density
+            val isWide = screenDp >= 640f
+
             val container = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((14 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
-                elevation = 14f * density
+                val hPad = ((if (isWide) 24 else 16) * density).toInt()
+                val vPad = ((if (isWide) 18 else 14) * density).toInt()
+                setPadding(hPad, vPad, ((if (isWide) 20 else 14) * density).toInt(), vPad)
+                elevation = 16f * density
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 18f * density
+                    cornerRadius = (if (isWide) 28f else 22f) * density
                     setColor(Color.parseColor("#F50F172A"))
-                    setStroke((2f * density).toInt().coerceAtLeast(2), Color.parseColor("#38BDF8"))
+                    setStroke(((if (isWide) 3.2f else 2.6f) * density).toInt().coerceAtLeast(3), Color.parseColor("#38BDF8"))
                 }
             }
 
             val textCol = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, 0, (10 * density).toInt(), 0)
+                setPadding(0, 0, ((if (isWide) 18 else 10) * density).toInt(), 0)
+            }
+            val maxSubW = if (isWide) {
+                (390 * density).toInt()
+            } else {
+                ((screenDp - 168f).coerceAtLeast(140f) * density).toInt()
             }
             textCol.addView(
                 TextView(context).apply {
                     text = "Atualizar base de radares"
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isWide) 24f else 18.5f)
                     setTextColor(Color.parseColor("#38BDF8"))
                 }
             )
@@ -225,9 +237,9 @@ class FloatingRadarOverlay(private val context: Context) {
                 TextView(context).apply {
                     text = subtitle
                     maxLines = 2
-                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isWide) 20f else 15.5f)
                     setTextColor(Color.parseColor("#E2E8F0"))
-                    maxWidth = (225 * density).toInt()
+                    maxWidth = maxSubW
                 }
             )
             container.addView(textCol)
@@ -236,12 +248,14 @@ class FloatingRadarOverlay(private val context: Context) {
                 text = "Atualizar"
                 gravity = Gravity.CENTER
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isWide) 21f else 16.5f)
                 setTextColor(Color.parseColor("#FFFFFF"))
-                setPadding((13 * density).toInt(), (8 * density).toInt(), (13 * density).toInt(), (8 * density).toInt())
+                val btnHPad = ((if (isWide) 22 else 15) * density).toInt()
+                val btnVPad = ((if (isWide) 14 else 11) * density).toInt()
+                setPadding(btnHPad, btnVPad, btnHPad, btnVPad)
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 10f * density
+                    cornerRadius = (if (isWide) 16f else 13f) * density
                     setColor(Color.parseColor("#0284C7"))
                 }
                 setOnClickListener {
@@ -256,11 +270,11 @@ class FloatingRadarOverlay(private val context: Context) {
                 text = "✕"
                 gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#94A3B8"))
-                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isWide) 24f else 19f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                val sz = (34 * density).toInt()
+                val sz = ((if (isWide) 54 else 44) * density).toInt()
                 layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
-                    marginStart = (6 * density).toInt()
+                    marginStart = ((if (isWide) 10 else 6) * density).toInt()
                 }
                 setOnClickListener {
                     TabletSplitAccessibilityService.notifyInternalOverlayTouch()
@@ -271,15 +285,14 @@ class FloatingRadarOverlay(private val context: Context) {
             container.addView(closeBtn)
 
             val settings = RideStorage.loadSettings(context)
-            val (screenW, screenH) = getScreenSize()
-            val estW = (360 * density).toInt()
-            val estH = (78 * density).toInt()
+            val estW = (if (isWide) 620 * density else (screenW * 0.94f)).toInt().coerceAtMost(screenW)
+            val estH = (if (isWide) 140 * density else 120 * density).toInt()
             val startX = (settings.radarBadgeXRatio.coerceIn(0.02f, 0.95f) * screenW - estW / 2f)
                 .toInt()
-                .coerceIn((8 * density).toInt(), (screenW - estW - (8 * density).toInt()).coerceAtLeast(0))
+                .coerceIn((4 * density).toInt(), (screenW - estW - (4 * density).toInt()).coerceAtLeast(0))
             val startY = (settings.radarBadgeYRatio.coerceIn(0.02f, 0.90f) * screenH)
                 .toInt()
-                .coerceIn((16 * density).toInt(), (screenH - estH - (16 * density).toInt()).coerceAtLeast(0))
+                .coerceIn((12 * density).toInt(), (screenH - estH - (12 * density).toInt()).coerceAtLeast(0))
 
             val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -417,12 +430,59 @@ class FloatingRadarOverlay(private val context: Context) {
         }
     }
 
+    private fun fitBadgeLineDp(tv: TextView, maxWidthPx: Float, maxSizeDp: Float, minSizeDp: Float) {
+        val textStr = tv.text?.toString().orEmpty()
+        if (maxWidthPx <= 0f || textStr.isEmpty()) {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, maxSizeDp)
+            return
+        }
+        val paint = tv.paint
+        val targetW = maxWidthPx * 0.96f
+        var chosen = minSizeDp
+        var size = maxSizeDp
+        while (size >= minSizeDp) {
+            paint.textSize = size * density
+            if (paint.measureText(textStr) <= targetW) {
+                chosen = size
+                break
+            }
+            size -= 0.5f
+        }
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, chosen)
+    }
+
     private fun bindValues(distanceMeters: Int, maxSpeedKmh: Int, currentSpeedKmh: Int) {
         val isOverLimit = maxSpeedKmh > 0 && currentSpeedKmh > maxSpeedKmh
+        val screenDp = getScreenSize().first / density
+        val isWide = screenDp >= 620f
         tvLimitSign?.apply {
             text = if (maxSpeedKmh > 0) maxSpeedKmh.toString() else "RAD"
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (maxSpeedKmh >= 100) 19f else 22f)
+            val signTextDp = when {
+                isWide && maxSpeedKmh >= 100 -> 36f
+                isWide -> 42f
+                screenDp >= 440f && maxSpeedKmh >= 100 -> 31f
+                screenDp >= 440f -> 36f
+                maxSpeedKmh >= 100 -> 26f
+                else -> 31f
+            }
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, signTextDp)
         }
+        val outerPad = ((if (isWide) 18 else 14) * density).toInt()
+        val cardPadH = ((if (isWide) 44 else 28) * density).toInt()
+        val signSizePx = ((when {
+            isWide -> 108
+            screenDp >= 440f -> 96
+            else -> 80
+        }) * density).toInt()
+        val textColPadH = ((if (isWide) 38 else 22) * density).toInt()
+        val btnAreaPx = if (isWide) {
+            (68 * 2 + 12) * density
+        } else {
+            (if (screenDp >= 440f) 58 else 52) * density
+        }
+        val maxTextW = (getScreenSize().first - outerPad * 2 - cardPadH - signSizePx - textColPadH - btnAreaPx - (10 * density))
+            .coerceAtLeast(100f * density)
+
         tvDistance?.apply {
             text = if (distanceMeters < 1000) {
                 "Radar · ${distanceMeters} m"
@@ -430,6 +490,8 @@ class FloatingRadarOverlay(private val context: Context) {
                 String.format(Locale("pt", "BR"), "Radar · %.1f km", distanceMeters / 1000f)
             }
             setTextColor(Color.parseColor(if (isOverLimit) "#FECACA" else "#FBBF24"))
+            val idealDp = if (isWide) 30f else if (screenDp >= 440f) 25f else 20f
+            fitBadgeLineDp(this, maxTextW, idealDp, 13f)
         }
         val showConfirmFeedback = confirmFeedbackUntilMono > SystemClock.elapsedRealtime()
         tvCurrentSpeed?.apply {
@@ -448,11 +510,13 @@ class FloatingRadarOverlay(private val context: Context) {
                     }
                 )
             )
+            val idealDp = if (isWide) 24f else if (screenDp >= 440f) 20f else 16.5f
+            fitBadgeLineDp(this, maxTextW, idealDp, 11f)
         }
         (btnConfirmView?.background as? GradientDrawable)?.apply {
             setColor(Color.parseColor(if (currentConfirmed) "#16A34A" else "#2622C55E"))
             setStroke(
-                (1.5f * density).toInt().coerceAtLeast(1),
+                (2.5f * density).toInt().coerceAtLeast(2),
                 Color.parseColor(if (currentConfirmed) "#86EFAC" else "#22C55E")
             )
         }
@@ -460,7 +524,7 @@ class FloatingRadarOverlay(private val context: Context) {
         (card?.background as? GradientDrawable)?.apply {
             setColor(Color.parseColor(if (isOverLimit) "#F57F1D1D" else "#F50F172A"))
             setStroke(
-                ((if (isOverLimit) 2.8f else 2f) * density).toInt().coerceAtLeast(2),
+                ((if (isOverLimit) 4.2f else 3f) * density).toInt().coerceAtLeast(3),
                 Color.parseColor(if (isOverLimit) "#FF3B30" else "#F59E0B")
             )
         }
@@ -475,7 +539,11 @@ class FloatingRadarOverlay(private val context: Context) {
         onConfirm: () -> Unit,
         onReject: () -> Unit
     ): FrameLayout {
-        val outerPadding = (10 * density).toInt()
+        val screenDp = getScreenSize().first / density
+        val isWide = screenDp >= 620f
+        val isMedium = screenDp >= 440f
+
+        val outerPadding = ((if (isWide) 18 else 14) * density).toInt()
         val wrapper = FrameLayout(context).apply {
             clipChildren = false
             clipToPadding = false
@@ -485,27 +553,35 @@ class FloatingRadarOverlay(private val context: Context) {
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding((12 * density).toInt(), (9 * density).toInt(), (10 * density).toInt(), (9 * density).toInt())
-            elevation = 14f * density
+            val padHStart = ((if (isWide) 24 else 15) * density).toInt()
+            val padHEnd = ((if (isWide) 20 else 13) * density).toInt()
+            val padV = ((if (isWide) 18 else 13) * density).toInt()
+            setPadding(padHStart, padV, padHEnd, padV)
+            elevation = 16f * density
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 36f * density
+                cornerRadius = (if (isWide) 64f else 42f) * density
                 setColor(Color.parseColor("#F50F172A"))
-                setStroke((2f * density).toInt().coerceAtLeast(2), Color.parseColor("#F59E0B"))
+                setStroke((3f * density).toInt().coerceAtLeast(3), Color.parseColor("#F59E0B"))
             }
         }
         badgeCardView = container
 
-        val signSize = (56 * density).toInt()
+        val signDp = when {
+            isWide -> 108
+            isMedium -> 96
+            else -> 80
+        }
+        val signSize = (signDp * density).toInt()
         val signView = TextView(context).apply {
             gravity = Gravity.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(Color.parseColor("#111827"))
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isWide) 42f else if (isMedium) 36f else 31f)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.WHITE)
-                setStroke((5f * density).toInt().coerceAtLeast(3), Color.parseColor("#DC2626"))
+                setStroke(((if (isWide) 9f else 7f) * density).toInt().coerceAtLeast(4), Color.parseColor("#DC2626"))
             }
         }
         tvLimitSign = signView
@@ -513,18 +589,22 @@ class FloatingRadarOverlay(private val context: Context) {
 
         val textCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((12 * density).toInt(), 0, (10 * density).toInt(), 0)
+            val padStart = ((if (isWide) 20 else 12) * density).toInt()
+            val padEnd = ((if (isWide) 18 else 10) * density).toInt()
+            setPadding(padStart, 0, padEnd, 0)
         }
         val distView = TextView(context).apply {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f)
+            maxLines = 1
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isWide) 30f else if (isMedium) 25f else 20f)
             setTextColor(Color.parseColor("#FBBF24"))
         }
         tvDistance = distView
         textCol.addView(distView)
 
         val speedView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f)
+            maxLines = 1
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isWide) 24f else if (isMedium) 20f else 16.5f)
             setTextColor(Color.parseColor("#E2E8F0"))
         }
         tvCurrentSpeed = speedView
@@ -538,18 +618,24 @@ class FloatingRadarOverlay(private val context: Context) {
             )
         )
 
-        val btnSize = (36 * density).toInt()
+        val btnDp = if (isWide) 68 else if (isMedium) 58 else 52
+        val btnSize = (btnDp * density).toInt()
+        val emojiDp = if (isWide) 30f else if (isMedium) 26f else 23f
         val confirmBtn = TextView(context).apply {
             text = "👍"
             gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, emojiDp)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#2622C55E"))
-                setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#22C55E"))
+                setStroke((2.5f * density).toInt().coerceAtLeast(2), Color.parseColor("#22C55E"))
             }
             layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply {
-                marginEnd = (6 * density).toInt()
+                if (isWide) {
+                    marginEnd = (12 * density).toInt()
+                } else {
+                    bottomMargin = (8 * density).toInt()
+                }
             }
             setOnClickListener {
                 TabletSplitAccessibilityService.notifyInternalOverlayTouch()
@@ -557,16 +643,15 @@ class FloatingRadarOverlay(private val context: Context) {
             }
         }
         btnConfirmView = confirmBtn
-        container.addView(confirmBtn)
 
         val rejectBtn = TextView(context).apply {
             text = "👎"
             gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, emojiDp)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#26EF4444"))
-                setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#EF4444"))
+                setStroke((2.5f * density).toInt().coerceAtLeast(2), Color.parseColor("#EF4444"))
             }
             layoutParams = LinearLayout.LayoutParams(btnSize, btnSize)
             setOnClickListener {
@@ -574,7 +659,19 @@ class FloatingRadarOverlay(private val context: Context) {
                 onReject()
             }
         }
-        container.addView(rejectBtn)
+
+        if (isWide) {
+            container.addView(confirmBtn)
+            container.addView(rejectBtn)
+        } else {
+            val btnCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            btnCol.addView(confirmBtn)
+            btnCol.addView(rejectBtn)
+            container.addView(btnCol)
+        }
 
         wrapper.addView(
             container,
