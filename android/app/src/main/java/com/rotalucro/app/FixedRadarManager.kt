@@ -28,9 +28,12 @@ object FixedRadarManager {
     private const val KEY_LAST_SYNC_LON = "last_sync_lon"
     private const val KEY_CUSTOM_RADARS = "custom_radars_json"
     private const val KEY_IGNORED_IDS = "ignored_radar_ids"
+    private const val KEY_CONFIRMED_IDS = "confirmed_radar_ids"
+    private const val KEY_FILTER_VERSION = "radar_filter_version"
     private const val KEY_LAST_REMINDER_SHOWN_MS = "last_reminder_shown_ms"
     private const val KEY_REMINDER_SNOOZED_UNTIL_MS = "reminder_snoozed_until_ms"
     private const val CACHE_FILE_NAME = "fixed_radars_cache.json"
+    private const val CURRENT_FILTER_VERSION = 2
 
     private const val SYNC_RADIUS_METERS = 65_000
     private const val RESYNC_DISTANCE_METERS = 35_000f
@@ -57,6 +60,12 @@ object FixedRadarManager {
 
     @Volatile
     private var ignoredIds: Set<String> = emptySet()
+
+    @Volatile
+    private var confirmedIds: Set<String> = emptySet()
+
+    @Volatile
+    private var activeFilterVersion: Int = 1
 
     @Volatile
     private var gridIndex: Map<Long, List<SpeedRadar>> = emptyMap()
@@ -93,6 +102,9 @@ object FixedRadarManager {
             osmRadars = loadOsmCache(appCtx)
             customRadars = loadCustomRadars(appCtx)
             ignoredIds = loadIgnoredIds(appCtx)
+            confirmedIds = loadConfirmedIds(appCtx)
+            activeFilterVersion = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_FILTER_VERSION, 1)
             rebuildSpatialIndexLocked()
             loaded.set(true)
         }
@@ -113,7 +125,8 @@ object FixedRadarManager {
         val nowWall = System.currentTimeMillis()
         val nowMono = SystemClock.elapsedRealtime()
 
-        if (!force && hasCenter && osmRadars.isNotEmpty()) {
+        val filterOk = prefs.getInt(KEY_FILTER_VERSION, 1) >= CURRENT_FILTER_VERSION
+        if (!force && filterOk && hasCenter && osmRadars.isNotEmpty()) {
             val prevLat = prefs.getFloat(KEY_LAST_SYNC_LAT, 0f).toDouble()
             val prevLon = prefs.getFloat(KEY_LAST_SYNC_LON, 0f).toDouble()
             val distRes = FloatArray(1)
@@ -140,12 +153,14 @@ object FixedRadarManager {
                 val downloaded = fetchRadarsFromOverpass(lat, lon)
                 synchronized(indexLock) {
                     osmRadars = downloaded
+                    activeFilterVersion = CURRENT_FILTER_VERSION
                     saveOsmCache(appCtx, downloaded)
                     prefs.edit()
                         .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
                         .putFloat(KEY_LAST_SYNC_LAT, lat.toFloat())
                         .putFloat(KEY_LAST_SYNC_LON, lon.toFloat())
                         .putLong(KEY_REMINDER_SNOOZED_UNTIL_MS, 0L)
+                        .putInt(KEY_FILTER_VERSION, CURRENT_FILTER_VERSION)
                         .apply()
                     rebuildSpatialIndexLocked()
                     loaded.set(true)
@@ -197,27 +212,58 @@ object FixedRadarManager {
         return item
     }
 
+    fun isRadarConfirmed(radarId: String): Boolean {
+        if (radarId.isBlank() || radarId == "sample") return false
+        return radarId in confirmedIds
+    }
+
+    fun confirmRadar(context: Context, radarId: String) {
+        if (radarId.isBlank() || radarId == "sample") return
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        synchronized(indexLock) {
+            val nextConfirmed = (confirmedIds + radarId).toSet()
+            confirmedIds = nextConfirmed
+            val editor = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_CONFIRMED_IDS, nextConfirmed)
+            if (radarId in ignoredIds) {
+                val nextIgnored = (ignoredIds - radarId).toSet()
+                ignoredIds = nextIgnored
+                editor.putStringSet(KEY_IGNORED_IDS, nextIgnored)
+                rebuildSpatialIndexLocked()
+            }
+            editor.apply()
+        }
+        ClickCertoDiagLog.log("RADAR", "Radar confirmado (existe): $radarId")
+        notifyListener()
+    }
+
     fun ignoreRadar(context: Context, radarId: String) {
         if (radarId.isBlank() || radarId == "sample") return
         val appCtx = context.applicationContext
         ensureLoaded(appCtx)
         synchronized(indexLock) {
+            val editor = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            if (radarId in confirmedIds) {
+                val nextConfirmed = (confirmedIds - radarId).toSet()
+                confirmedIds = nextConfirmed
+                editor.putStringSet(KEY_CONFIRMED_IDS, nextConfirmed)
+            }
             if (radarId.startsWith("custom_")) {
                 val nextCustom = customRadars.filterNot { it.id == radarId }
                 customRadars = nextCustom
                 saveCustomRadars(appCtx, nextCustom)
             } else {
-                val nextIgnored = (ignoredIds + radarId).toMutableSet()
+                val nextIgnored = (ignoredIds + radarId).toSet()
                 ignoredIds = nextIgnored
-                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putStringSet(KEY_IGNORED_IDS, nextIgnored)
-                    .apply()
+                editor.putStringSet(KEY_IGNORED_IDS, nextIgnored)
             }
+            editor.apply()
             approachByRadarId.remove(radarId)
             rebuildSpatialIndexLocked()
         }
-        ClickCertoDiagLog.log("RADAR", "Radar ignorado/removido: $radarId")
+        ClickCertoDiagLog.log("RADAR", "Radar marcado como inexistente (ocultado): $radarId")
         notifyListener()
     }
 
@@ -426,7 +472,10 @@ object FixedRadarManager {
     private fun fetchRadarsFromOverpass(lat: Double, lon: Double): List<SpeedRadar> {
         val query = String.format(
             Locale.US,
-            "[out:json][timeout:18];node[\"highway\"=\"speed_camera\"](around:%d,%.5f,%.5f);out body;",
+            "[out:json][timeout:20];(node[\"highway\"=\"speed_camera\"](around:%d,%.5f,%.5f);node[\"enforcement\"~\"maxspeed|average_speed\"](around:%d,%.5f,%.5f););out body;",
+            SYNC_RADIUS_METERS,
+            lat,
+            lon,
             SYNC_RADIUS_METERS,
             lat,
             lon
@@ -471,19 +520,24 @@ object FixedRadarManager {
         val root = JSONObject(raw)
         val elements = root.optJSONArray("elements") ?: return emptyList()
         val list = ArrayList<SpeedRadar>(elements.length())
+        val seenIds = HashSet<Long>(elements.length())
         for (i in 0 until elements.length()) {
             val obj = elements.optJSONObject(i) ?: continue
             val id = obj.optLong("id", 0L)
-            if (id <= 0L) continue
+            if (id <= 0L || !seenIds.add(id)) continue
             val lat = obj.optDouble("lat", Double.NaN)
             val lon = obj.optDouble("lon", Double.NaN)
             if (lat.isNaN() || lon.isNaN()) continue
             val tags = obj.optJSONObject("tags")
-            val maxSpeed = parseMaxSpeedKmh(tags?.optString("maxspeed"))
+            val maxSpeed = extractMaxSpeedFromTags(tags)
+            val radarId = "osm_$id"
+            if (radarId !in confirmedIds && !isLikelyRealSpeedRadar(tags, maxSpeed)) {
+                continue
+            }
             val bearing = parseDirectionDeg(tags?.optString("direction"))
             list.add(
                 SpeedRadar(
-                    id = "osm_$id",
+                    id = radarId,
                     lat = lat,
                     lon = lon,
                     maxSpeedKmh = maxSpeed,
@@ -493,6 +547,96 @@ object FixedRadarManager {
             )
         }
         return list
+    }
+
+    private fun extractMaxSpeedFromTags(tags: JSONObject?): Int {
+        if (tags == null) return 0
+        val candidates = listOf(
+            tags.optString("maxspeed"),
+            tags.optString("maxspeed:forward"),
+            tags.optString("maxspeed:backward"),
+            tags.optString("radar:maxspeed"),
+            tags.optString("enforcement:maxspeed")
+        )
+        for (raw in candidates) {
+            val parsed = parseMaxSpeedKmh(raw)
+            if (parsed > 0) return parsed
+        }
+        return 0
+    }
+
+    private fun isLikelyRealSpeedRadar(tags: JSONObject?, maxSpeed: Int): Boolean {
+        if (tags == null) return false
+
+        // Descarta radares desativados/removidos
+        val opStatus = tags.optString("operational_status", "").trim().lowercase(Locale.ROOT)
+        if (tags.optString("disused").equals("yes", true) ||
+            tags.optString("abandoned").equals("yes", true) ||
+            tags.optString("removed").equals("yes", true) ||
+            tags.optString("speed_camera").equals("no", true) ||
+            opStatus in setOf("out_of_order", "broken", "closed", "inactive")
+        ) {
+            return false
+        }
+
+        val enforcement = tags.optString("enforcement", "").trim().lowercase(Locale.ROOT)
+        val hasSpeedEnforcement = enforcement.contains("maxspeed") ||
+            enforcement.contains("average_speed") ||
+            enforcement.contains("speed")
+
+        // Se está marcado explicitamente como fiscalização de outra coisa (semáforo, faixa de ônibus, rodízio, pedágio...)
+        if (enforcement.isNotEmpty() && !hasSpeedEnforcement) {
+            return false
+        }
+
+        // Câmeras de vigilância / monitoramento (Smart Sampa, Detecta, CFTV, ALPR) marcadas erroneamente sem enforcement de velocidade
+        val manMade = tags.optString("man_made", "").trim().lowercase(Locale.ROOT)
+        val surveillance = tags.optString("surveillance", "").trim().lowercase(Locale.ROOT)
+        val surveillanceType = tags.optString("surveillance:type", "").trim().lowercase(Locale.ROOT)
+        val cameraType = tags.optString("camera:type", "").trim().lowercase(Locale.ROOT)
+        val isSurveillanceTag = manMade == "surveillance" ||
+            surveillance.isNotEmpty() ||
+            surveillanceType.isNotEmpty() ||
+            cameraType.isNotEmpty()
+        if (isSurveillanceTag && !hasSpeedEnforcement) {
+            return false
+        }
+
+        val textMeta = listOf(
+            tags.optString("name", ""),
+            tags.optString("description", ""),
+            tags.optString("note", ""),
+            tags.optString("fixme", ""),
+            tags.optString("alt_name", "")
+        ).joinToString(" ").trim().lowercase(Locale.ROOT)
+
+        val negativeCameraMarkers = listOf(
+            "smart sampa", "smartsampa", "detecta", "olho vivo", "muralha",
+            "vigilância", "vigilancia", "segurança", "seguranca", "cftv", "cctv",
+            "monitoramento", "sem radar", "não é radar", "nao e radar",
+            "apenas semáforo", "apenas semaforo", "só semáforo", "so semaforo",
+            "avanço de sinal", "avanco de sinal"
+        )
+        if (negativeCameraMarkers.any { textMeta.contains(it) }) {
+            return false
+        }
+
+        if (maxSpeed <= 0 && !hasSpeedEnforcement) {
+            val nonSpeedOnlyMarkers = listOf(
+                "rodízio", "rodizio", "faixa exclusiva", "faixa de ônibus",
+                "faixa de onibus", "corredor", "pedágio", "pedagio", "câmera", "camera"
+            )
+            if (nonSpeedOnlyMarkers.any { textMeta.contains(it) }) {
+                return false
+            }
+        }
+
+        val positiveRadarText = textMeta.contains("radar") ||
+            textMeta.contains("lombada") ||
+            textMeta.contains("velocidade")
+
+        // Exige sinal positivo real de radar de velocidade (evita nós genéricos de câmera sem limite cadastrado)
+        return maxSpeed in 20..140 || hasSpeedEnforcement || positiveRadarText
     }
 
     private fun parseMaxSpeedKmh(raw: String?): Int {
@@ -531,10 +675,16 @@ object FixedRadarManager {
 
     private fun rebuildSpatialIndexLocked() {
         val ignored = ignoredIds
+        val confirmed = confirmedIds
+        val strictLegacyStrip = activeFilterVersion < CURRENT_FILTER_VERSION
         val map = HashMap<Long, MutableList<SpeedRadar>>()
         fun insertAll(list: List<SpeedRadar>) {
             for (r in list) {
                 if (r.id in ignored) continue
+                // Cache antigo (antes do filtro v2): oculta câmeras genéricas sem limite de velocidade cadastrado
+                if (strictLegacyStrip && r.source == "osm" && r.maxSpeedKmh <= 0 && r.id !in confirmed) {
+                    continue
+                }
                 val key = cellKey(floor(r.lat * 100.0).toInt(), floor(r.lon * 100.0).toInt())
                 map.getOrPut(key) { mutableListOf() }.add(r)
             }
@@ -601,6 +751,17 @@ object FixedRadarManager {
         return try {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getStringSet(KEY_IGNORED_IDS, emptySet())
+                ?.toSet()
+                ?: emptySet()
+        } catch (_: Throwable) {
+            emptySet()
+        }
+    }
+
+    private fun loadConfirmedIds(context: Context): Set<String> {
+        return try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getStringSet(KEY_CONFIRMED_IDS, emptySet())
                 ?.toSet()
                 ?: emptySet()
         } catch (_: Throwable) {

@@ -254,6 +254,10 @@ object RadarMonitorController {
                 distanceMeters = match.distanceMeters,
                 maxSpeedKmh = limit,
                 currentSpeedKmh = match.currentSpeedKmh,
+                isConfirmed = FixedRadarManager.isRadarConfirmed(match.radar.id),
+                onConfirmRadar = { confirmedId ->
+                    FixedRadarManager.confirmRadar(ctx, confirmedId)
+                },
                 onIgnoreRadar = { ignoredId ->
                     if (activeRadarId == ignoredId) activeRadarId = null
                     FixedRadarManager.ignoreRadar(ctx, ignoredId)

@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -39,8 +40,11 @@ class FloatingRadarOverlay(private val context: Context) {
     private var tvLimitSign: TextView? = null
     private var tvDistance: TextView? = null
     private var tvCurrentSpeed: TextView? = null
+    private var btnConfirmView: TextView? = null
     private var overLimitAnimator: AnimatorSet? = null
     private var currentRadarId: String = ""
+    private var currentConfirmed: Boolean = false
+    private var confirmFeedbackUntilMono: Long = 0L
     private var isShowingReminder: Boolean = false
 
     private val autoHideRunnable = Runnable { hideImmediate() }
@@ -63,6 +67,8 @@ class FloatingRadarOverlay(private val context: Context) {
         distanceMeters: Int,
         maxSpeedKmh: Int,
         currentSpeedKmh: Int,
+        isConfirmed: Boolean = false,
+        onConfirmRadar: ((String) -> Unit)? = null,
         onIgnoreRadar: ((String) -> Unit)? = null
     ) {
         val runTask = Runnable {
@@ -71,6 +77,12 @@ class FloatingRadarOverlay(private val context: Context) {
                 return@Runnable
             }
             mainHandler.removeCallbacks(autoHideRunnable)
+            if (currentRadarId != radarId) {
+                confirmFeedbackUntilMono = 0L
+                currentConfirmed = isConfirmed
+            } else {
+                currentConfirmed = currentConfirmed || isConfirmed
+            }
             currentRadarId = radarId
 
             if (rootView != null && isShowingReminder) {
@@ -86,19 +98,30 @@ class FloatingRadarOverlay(private val context: Context) {
             }
             isShowingReminder = false
 
-            val container = buildBadgeView {
-                val idToIgnore = currentRadarId
-                hideImmediate()
-                if (idToIgnore.isNotBlank() && idToIgnore != "sample") {
-                    onIgnoreRadar?.invoke(idToIgnore)
+            val container = buildBadgeView(
+                onConfirm = {
+                    val idToConfirm = currentRadarId
+                    currentConfirmed = true
+                    confirmFeedbackUntilMono = SystemClock.elapsedRealtime() + 1_800L
+                    bindValues(distanceMeters, maxSpeedKmh, currentSpeedKmh)
+                    if (idToConfirm.isNotBlank() && idToConfirm != "sample") {
+                        onConfirmRadar?.invoke(idToConfirm)
+                    }
+                },
+                onReject = {
+                    val idToIgnore = currentRadarId
+                    hideImmediate()
+                    if (idToIgnore.isNotBlank() && idToIgnore != "sample") {
+                        onIgnoreRadar?.invoke(idToIgnore)
+                    }
                 }
-            }
+            )
             bindValues(distanceMeters, maxSpeedKmh, currentSpeedKmh)
 
             val settings = RideStorage.loadSettings(context)
             val (screenW, screenH) = getScreenSize()
-            val estW = (268 * density).toInt()
-            val estH = (74 * density).toInt()
+            val estW = (312 * density).toInt()
+            val estH = (76 * density).toInt()
             val startX = (settings.radarBadgeXRatio.coerceIn(0.02f, 0.95f) * screenW - estW / 2f)
                 .toInt()
                 .coerceIn((8 * density).toInt(), (screenW - estW - (8 * density).toInt()).coerceAtLeast(0))
@@ -340,7 +363,10 @@ class FloatingRadarOverlay(private val context: Context) {
         tvLimitSign = null
         tvDistance = null
         tvCurrentSpeed = null
+        btnConfirmView = null
         currentRadarId = ""
+        currentConfirmed = false
+        confirmFeedbackUntilMono = 0L
         isShowingReminder = false
         try {
             wm.removeViewImmediate(v)
@@ -405,13 +431,30 @@ class FloatingRadarOverlay(private val context: Context) {
             }
             setTextColor(Color.parseColor(if (isOverLimit) "#FECACA" else "#FBBF24"))
         }
+        val showConfirmFeedback = confirmFeedbackUntilMono > SystemClock.elapsedRealtime()
         tvCurrentSpeed?.apply {
             text = when {
+                showConfirmFeedback -> "Radar confirmado ✓"
                 isOverLimit -> "ACIMA · $currentSpeedKmh km/h"
                 currentSpeedKmh > 0 -> "Você: $currentSpeedKmh km/h"
                 else -> "Radar fixo à frente"
             }
-            setTextColor(Color.parseColor(if (isOverLimit) "#FFFFFF" else "#E2E8F0"))
+            setTextColor(
+                Color.parseColor(
+                    when {
+                        showConfirmFeedback -> "#4ADE80"
+                        isOverLimit -> "#FFFFFF"
+                        else -> "#E2E8F0"
+                    }
+                )
+            )
+        }
+        (btnConfirmView?.background as? GradientDrawable)?.apply {
+            setColor(Color.parseColor(if (currentConfirmed) "#16A34A" else "#2622C55E"))
+            setStroke(
+                (1.5f * density).toInt().coerceAtLeast(1),
+                Color.parseColor(if (currentConfirmed) "#86EFAC" else "#22C55E")
+            )
         }
         val card = badgeCardView
         (card?.background as? GradientDrawable)?.apply {
@@ -428,7 +471,10 @@ class FloatingRadarOverlay(private val context: Context) {
         }
     }
 
-    private fun buildBadgeView(onClose: () -> Unit): FrameLayout {
+    private fun buildBadgeView(
+        onConfirm: () -> Unit,
+        onReject: () -> Unit
+    ): FrameLayout {
         val outerPadding = (10 * density).toInt()
         val wrapper = FrameLayout(context).apply {
             clipChildren = false
@@ -439,7 +485,7 @@ class FloatingRadarOverlay(private val context: Context) {
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding((12 * density).toInt(), (9 * density).toInt(), (12 * density).toInt(), (9 * density).toInt())
+            setPadding((12 * density).toInt(), (9 * density).toInt(), (10 * density).toInt(), (9 * density).toInt())
             elevation = 14f * density
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -492,20 +538,43 @@ class FloatingRadarOverlay(private val context: Context) {
             )
         )
 
-        val closeBtn = TextView(context).apply {
-            text = "✕"
+        val btnSize = (36 * density).toInt()
+        val confirmBtn = TextView(context).apply {
+            text = "👍"
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            val sz = (34 * density).toInt()
-            layoutParams = LinearLayout.LayoutParams(sz, sz)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#2622C55E"))
+                setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#22C55E"))
+            }
+            layoutParams = LinearLayout.LayoutParams(btnSize, btnSize).apply {
+                marginEnd = (6 * density).toInt()
+            }
             setOnClickListener {
                 TabletSplitAccessibilityService.notifyInternalOverlayTouch()
-                onClose()
+                onConfirm()
             }
         }
-        container.addView(closeBtn)
+        btnConfirmView = confirmBtn
+        container.addView(confirmBtn)
+
+        val rejectBtn = TextView(context).apply {
+            text = "👎"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#26EF4444"))
+                setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#EF4444"))
+            }
+            layoutParams = LinearLayout.LayoutParams(btnSize, btnSize)
+            setOnClickListener {
+                TabletSplitAccessibilityService.notifyInternalOverlayTouch()
+                onReject()
+            }
+        }
+        container.addView(rejectBtn)
 
         wrapper.addView(
             container,
