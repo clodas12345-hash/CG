@@ -2961,12 +2961,14 @@ object RideParser {
         val hasIntermediateStop = detectIntermediateStop(lines, joinedLowerAll)
         val isCashPayment = detectCashPayment(joinedLowerAll)
         val hasToll = detectTollIncluded(joinedLowerAll)
+        val intermunicipalCity = SpIntermunicipalHelper.detectCityOutsideSaoPaulo(dest).orEmpty()
+        val isIntermunicipal = intermunicipalCity.isNotBlank()
 
         if (is99) {
             ClickCertoDiagLog.logThrottled(
                 key = "99_parse_ok",
                 tag = "99_PARSER",
-                message = "Oferta 99 ACEITA: R$ ${String.format(java.util.Locale.US, "%.2f", fareBRL)} | busca=${String.format(java.util.Locale.US, "%.1f", pickupKm)}km/${pickupMin}m | viagem=${String.format(java.util.Locale.US, "%.1f", tripKm)}km/${tripMin}m | pares=${structuredPairs.size} | cat=$category | stop=$hasIntermediateStop | cash=$isCashPayment | toll=$hasToll | orig=${origin.take(26)} | dest=${dest.take(26)}",
+                message = "Oferta 99 ACEITA: R$ ${String.format(java.util.Locale.US, "%.2f", fareBRL)} | busca=${String.format(java.util.Locale.US, "%.1f", pickupKm)}km/${pickupMin}m | viagem=${String.format(java.util.Locale.US, "%.1f", tripKm)}km/${tripMin}m | pares=${structuredPairs.size} | cat=$category | stop=$hasIntermediateStop | cash=$isCashPayment | toll=$hasToll | outSp=$isIntermunicipal | orig=${origin.take(26)} | dest=${dest.take(26)}",
                 minIntervalMs = 2_000L
             )
         }
@@ -2989,7 +2991,9 @@ object RideParser {
             metricsEstimated = metricsEstimated,
             hasIntermediateStop = hasIntermediateStop,
             isCashPayment = isCashPayment,
-            hasToll = hasToll
+            hasToll = hasToll,
+            isIntermunicipal = isIntermunicipal,
+            intermunicipalCity = intermunicipalCity
         )
     }
 

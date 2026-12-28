@@ -24,6 +24,11 @@ import kotlin.math.sin
 object RadarMonitorController {
 
     private const val OVER_LIMIT_BEEP_INTERVAL_MS = 1_600L
+    private const val MAX_FIX_AGE_NANOS = 8_000_000_000L
+    private const val STATIONARY_CLEAR_MS = 12_000L
+    private const val STALE_ALERT_WATCHDOG_MS = 14_000L
+    private const val MOVING_SPEED_KMH = 10
+    private const val STOPPED_SPEED_KMH = 6
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -40,7 +45,13 @@ object RadarMonitorController {
     private var lastGpsFixMonoMs: Long = 0L
 
     @Volatile
+    private var lastMovingMonoMs: Long = 0L
+
+    @Volatile
     private var activeRadarId: String? = null
+
+    @Volatile
+    private var pendingRadarId: String? = null
 
     @Volatile
     private var lastOverLimitBeepMonoMs: Long = 0L
@@ -49,6 +60,13 @@ object RadarMonitorController {
     private var overlay: FloatingRadarOverlay? = null
     private var voiceSpeakerRef: RideVoiceSpeaker? = null
     private var locationManager: LocationManager? = null
+
+    private val staleAlertWatchdog = Runnable {
+        activeRadarId = null
+        pendingRadarId = null
+        FixedRadarManager.clearApproachTracking()
+        overlay?.hideRadarAlertOnly()
+    }
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -198,7 +216,18 @@ object RadarMonitorController {
         }
     }
 
+    private fun clearActiveRadarAlert(clearTracking: Boolean = false) {
+        mainHandler.removeCallbacks(staleAlertWatchdog)
+        activeRadarId = null
+        pendingRadarId = null
+        if (clearTracking) {
+            FixedRadarManager.clearApproachTracking()
+        }
+        overlay?.hideRadarAlertOnly()
+    }
+
     private fun stopInternal(keepVoice: Boolean) {
+        mainHandler.removeCallbacks(staleAlertWatchdog)
         if (isMonitoring) {
             try {
                 locationManager?.removeUpdates(locationListener)
@@ -207,6 +236,9 @@ object RadarMonitorController {
             isMonitoring = false
         }
         activeRadarId = null
+        pendingRadarId = null
+        lastMovingMonoMs = 0L
+        FixedRadarManager.clearApproachTracking()
         overlay?.hide()
         if (!keepVoice) {
             voiceSpeakerRef = null
@@ -217,7 +249,10 @@ object RadarMonitorController {
     private fun handleLocationUpdate(location: Location) {
         val ctx = appContext ?: return
         if (sensitivePaused || KeepAliveAutomationService.isPausedByBankMode(ctx)) {
+            mainHandler.removeCallbacks(staleAlertWatchdog)
             activeRadarId = null
+            pendingRadarId = null
+            FixedRadarManager.clearApproachTracking()
             overlay?.hide()
             return
         }
@@ -227,14 +262,41 @@ object RadarMonitorController {
             return
         }
         val nowMono = SystemClock.elapsedRealtime()
-        if (location.provider == LocationManager.GPS_PROVIDER) {
+        val isGps = location.provider == LocationManager.GPS_PROVIDER
+        if (isGps) {
             lastGpsFixMonoMs = nowMono
-        } else if (lastGpsFixMonoMs > 0L && (nowMono - lastGpsFixMonoMs) < 10_000L) {
-            // Ignora saltos imprecisos de rede/Wi-Fi enquanto o GPS estiver ativo
+            lastFixLocation = location
+        } else if (lastGpsFixMonoMs <= 0L || (nowMono - lastGpsFixMonoMs) >= 10_000L) {
+            lastFixLocation = location
+        }
+        // Usa localização de rede apenas para sincronizar a base regional de 65 km
+        FixedRadarManager.syncFromOsmIfNeeded(ctx, location.latitude, location.longitude, force = false)
+
+        // Nunca usa rede/Wi-Fi (sem precisão/direção confiáveis) para disparar alerta de radar
+        if (!isGps) {
             return
         }
-        lastFixLocation = location
-        FixedRadarManager.syncFromOsmIfNeeded(ctx, location.latitude, location.longitude, force = false)
+        // Descarta leituras GPS antigas ou com baixa precisão
+        if (location.elapsedRealtimeNanos > 0L) {
+            val fixAgeNanos = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
+            if (fixAgeNanos > MAX_FIX_AGE_NANOS) {
+                return
+            }
+        }
+        if (location.hasAccuracy() && location.accuracy > 45f) {
+            return
+        }
+
+        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
+        if (speedKmh >= MOVING_SPEED_KMH) {
+            lastMovingMonoMs = nowMono
+        }
+        val isStationaryTooLong = lastMovingMonoMs <= 0L || (nowMono - lastMovingMonoMs) >= STATIONARY_CLEAR_MS
+        if (speedKmh < STOPPED_SPEED_KMH && isStationaryTooLong) {
+            clearActiveRadarAlert(clearTracking = true)
+            maybeShowFloatingUpdateReminder(ctx, settings, location)
+            return
+        }
 
         val currentActive = activeRadarId
         val match = FixedRadarManager.findNearestApproachingRadar(
@@ -244,10 +306,19 @@ object RadarMonitorController {
             activeRadarId = currentActive
         )
         if (match == null) {
-            activeRadarId = null
-            overlay?.hideRadarAlertOnly()
+            clearActiveRadarAlert(clearTracking = false)
             maybeShowFloatingUpdateReminder(ctx, settings, location)
             return
+        }
+
+        val isNewRadar = (currentActive != match.radar.id)
+        if (isNewRadar) {
+            // Exige 2 leituras GPS consecutivas (ou distância muito curta <= 120 m) para evitar falsos alarmes
+            if (match.distanceMeters > 120 && pendingRadarId != match.radar.id) {
+                pendingRadarId = match.radar.id
+                return
+            }
+            pendingRadarId = null
         }
 
         val limit = match.radar.maxSpeedKmh
@@ -258,12 +329,14 @@ object RadarMonitorController {
             match.currentSpeedKmh < (limit - 5)
 
         if (shouldSuppressForLowSpeed) {
-            activeRadarId = null
-            overlay?.hideRadarAlertOnly()
+            clearActiveRadarAlert(clearTracking = false)
             return
         }
 
         activeRadarId = match.radar.id
+        mainHandler.removeCallbacks(staleAlertWatchdog)
+        mainHandler.postDelayed(staleAlertWatchdog, STALE_ALERT_WATCHDOG_MS)
+
         if (settings.radarPopupEnabled) {
             overlay?.showOrUpdate(
                 radarId = match.radar.id,
@@ -276,22 +349,25 @@ object RadarMonitorController {
                     FixedRadarManager.confirmRadar(ctx, confirmedId)
                 },
                 onIgnoreRadar = { ignoredId ->
-                    if (activeRadarId == ignoredId) activeRadarId = null
+                    if (activeRadarId == ignoredId) {
+                        clearActiveRadarAlert(clearTracking = false)
+                    }
                     FixedRadarManager.ignoreRadar(ctx, ignoredId)
                 },
-                onSetRadarSpeed = { radarId, speedKmh ->
-                    FixedRadarManager.updateRadarSpeedLimit(ctx, radarId, speedKmh)
+                onSetRadarSpeed = { radarId, speedKmhSet ->
+                    FixedRadarManager.updateRadarSpeedLimit(ctx, radarId, speedKmhSet)
                 }
             )
         }
-        if (settings.radarVoiceEnabled) {
+        val isMovingEnoughForAudio = speedKmh >= STOPPED_SPEED_KMH
+        if (settings.radarVoiceEnabled && isMovingEnoughForAudio) {
             voiceSpeakerRef?.speakRadarAlert(
                 distanceMeters = match.distanceMeters,
                 maxSpeedKmh = limit,
                 radarId = match.radar.id
             )
         }
-        if (settings.radarOverLimitBeepEnabled && limit > 0 && match.currentSpeedKmh > limit) {
+        if (settings.radarOverLimitBeepEnabled && isMovingEnoughForAudio && limit > 0 && match.currentSpeedKmh > limit) {
             if ((nowMono - lastOverLimitBeepMonoMs) >= OVER_LIMIT_BEEP_INTERVAL_MS) {
                 lastOverLimitBeepMonoMs = nowMono
                 OverLimitBeepPlayer.playDoublePip()

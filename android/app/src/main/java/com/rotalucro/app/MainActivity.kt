@@ -109,6 +109,7 @@ class MainActivity : AppCompatActivity() {
     // History filters matching preview
     private var historyAppFilter: String = "ALL" // ALL | Uber | 99 | InDrive
     private var historyDecisionFilter: String = "ALL" // ALL | ACCEPTED | REJECTED
+    private var historyTagFilter: String = "ALL" // ALL | CASH | STOP | OUT_SP
     private var historyPeriodFilter: String = "ALL" // ALL | TODAY | YESTERDAY | WEEK | MONTH | CUSTOM_DAY
     private var historyCustomDayKey: String? = null // yyyy-MM-dd
 
@@ -674,6 +675,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnFilterDecAccepted.setOnClickListener { setHistoryDecisionFilter("ACCEPTED") }
         binding.btnFilterDecRejected.setOnClickListener { setHistoryDecisionFilter("REJECTED") }
 
+        binding.btnFilterTagAll.setOnClickListener { setHistoryTagFilter("ALL") }
+        binding.btnFilterTagCash.setOnClickListener { setHistoryTagFilter("CASH") }
+        binding.btnFilterTagStop.setOnClickListener { setHistoryTagFilter("STOP") }
+        binding.btnFilterTagOutSp.setOnClickListener { setHistoryTagFilter("OUT_SP") }
+
         binding.btnFilterPeriodAll.setOnClickListener { setHistoryPeriodFilter("ALL") }
         binding.btnFilterPeriodToday.setOnClickListener { setHistoryPeriodFilter("TODAY") }
         binding.btnFilterPeriodYesterday.setOnClickListener { setHistoryPeriodFilter("YESTERDAY") }
@@ -813,6 +819,12 @@ class MainActivity : AppCompatActivity() {
         renderHistoryCards(cachedCards)
     }
 
+    private fun setHistoryTagFilter(tag: String) {
+        historyTagFilter = tag
+        updateHistoryFilterButtons()
+        renderHistoryCards(cachedCards)
+    }
+
     private fun setHistoryPeriodFilter(period: String) {
         historyPeriodFilter = period
         if (period != "CUSTOM_DAY") {
@@ -935,6 +947,11 @@ class MainActivity : AppCompatActivity() {
         styleSegmented(binding.btnFilterDecAll, historyDecisionFilter == "ALL")
         styleSegmented(binding.btnFilterDecAccepted, historyDecisionFilter == "ACCEPTED")
         styleSegmented(binding.btnFilterDecRejected, historyDecisionFilter == "REJECTED")
+
+        styleSegmented(binding.btnFilterTagAll, historyTagFilter == "ALL")
+        styleSegmented(binding.btnFilterTagCash, historyTagFilter == "CASH")
+        styleSegmented(binding.btnFilterTagStop, historyTagFilter == "STOP")
+        styleSegmented(binding.btnFilterTagOutSp, historyTagFilter == "OUT_SP")
 
         val customKey = historyCustomDayKey
         val isCustomDay = historyPeriodFilter == "CUSTOM_DAY" && !customKey.isNullOrBlank()
@@ -2122,6 +2139,14 @@ class MainActivity : AppCompatActivity() {
             RideStorage.saveSettings(this, collectSettingsFromUi())
         }
         binding.cbAutoAcceptBlockCash.setOnCheckedChangeListener { _, _ ->
+            if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+        binding.cbAutoAcceptBlockOutOfSp.setOnCheckedChangeListener { _, _ ->
+            if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+        binding.cbAutoAcceptBlockLongTrip.setOnCheckedChangeListener { _, _ ->
             if (suppressAutoAcceptDialog) return@setOnCheckedChangeListener
             RideStorage.saveSettings(this, collectSettingsFromUi())
         }
@@ -3562,6 +3587,10 @@ class MainActivity : AppCompatActivity() {
         binding.cbAutoAcceptRequireRegion.isChecked = s.autoAcceptRequireRegion
         binding.cbAutoAcceptBlockStops.isChecked = s.autoAcceptBlockStops
         binding.cbAutoAcceptBlockCash.isChecked = s.autoAcceptBlockCash
+        binding.cbAutoAcceptBlockOutOfSp.isChecked = s.autoAcceptBlockOutOfSp
+        binding.cbAutoAcceptBlockLongTrip.isChecked = s.autoAcceptBlockLongTrip
+        binding.etMaxTripDistanceKm.setText(if (s.maxTripDistanceKm > 0.0) formatCompactDecimal(s.maxTripDistanceKm) else "0")
+        binding.etMaxTripTimeMin.setText(s.maxTripTimeMin.coerceAtLeast(0).toString())
         binding.cbAutoAcceptUber.isChecked = s.autoAcceptUber
         binding.cbAutoAccept99.isChecked = s.autoAccept99
         binding.cbAutoAcceptInDrive.isChecked = s.autoAcceptInDrive
@@ -3703,6 +3732,10 @@ class MainActivity : AppCompatActivity() {
             autoAcceptRequireRegion = binding.cbAutoAcceptRequireRegion.isChecked,
             autoAcceptBlockStops = binding.cbAutoAcceptBlockStops.isChecked,
             autoAcceptBlockCash = binding.cbAutoAcceptBlockCash.isChecked,
+            autoAcceptBlockOutOfSp = binding.cbAutoAcceptBlockOutOfSp.isChecked,
+            autoAcceptBlockLongTrip = binding.cbAutoAcceptBlockLongTrip.isChecked,
+            maxTripDistanceKm = parseBrazilianNumber(binding.etMaxTripDistanceKm.text.toString(), 0.0).coerceIn(0.0, 500.0),
+            maxTripTimeMin = binding.etMaxTripTimeMin.text.toString().trim().toIntOrNull()?.coerceIn(0, 600) ?: 0,
             autoAcceptRegionMode = when (binding.spinnerAutoAcceptRegionMode.selectedItemPosition) {
                 1 -> "origin"
                 2 -> "dest"
@@ -4080,13 +4113,19 @@ class MainActivity : AppCompatActivity() {
         val filtered = cards.filter { c ->
             val appMatch = historyAppFilter == "ALL" || c.offer.appName.equals(historyAppFilter, ignoreCase = true)
             val decMatch = historyDecisionFilter == "ALL" || c.decision == historyDecisionFilter
+            val tagMatch = when (historyTagFilter) {
+                "CASH" -> c.offer.isCashPayment
+                "STOP" -> c.offer.hasIntermediateStop
+                "OUT_SP" -> c.offer.isIntermunicipal
+                else -> true
+            }
             val periodMatch = RideStorage.matchesHistoryPeriod(
                 c.offer.timestamp,
                 historyPeriodFilter,
                 historyCustomDayKey,
                 nowMs
             )
-            appMatch && decMatch && periodMatch
+            appMatch && decMatch && tagMatch && periodMatch
         }.sortedByDescending { it.offer.timestamp }
 
         val countWord = if (filtered.size == 1) "cartão registrado" else "cartões registrados"
@@ -4124,6 +4163,11 @@ class MainActivity : AppCompatActivity() {
             val tvHeader = itemView.findViewById<TextView>(R.id.tvCardHeader)
             val tvRating = itemView.findViewById<TextView>(R.id.tvCardRating)
             val tvStatus = itemView.findViewById<TextView>(R.id.tvCardStatus)
+            val layoutCardFlags = itemView.findViewById<View>(R.id.layoutCardFlags)
+            val tvCardFlagStop = itemView.findViewById<TextView>(R.id.tvCardFlagStop)
+            val tvCardFlagCash = itemView.findViewById<TextView>(R.id.tvCardFlagCash)
+            val tvCardFlagToll = itemView.findViewById<TextView>(R.id.tvCardFlagToll)
+            val tvCardFlagOutSp = itemView.findViewById<TextView>(R.id.tvCardFlagOutSp)
             val tvFare = itemView.findViewById<TextView>(R.id.tvCardFare)
             val tvPerKm = itemView.findViewById<TextView>(R.id.tvCardPerKm)
             val tvPerHour = itemView.findViewById<TextView>(R.id.tvCardPerHour)
@@ -4173,6 +4217,34 @@ class MainActivity : AppCompatActivity() {
                 else -> "Salva pelo leitor"
             }
             tvStatus.text = "${c.calc.verdictLabel} · $decisionLabel"
+
+            val badgeRadiusPx = 6f * resources.displayMetrics.density
+            fun bindBadge(badge: TextView, visible: Boolean, hexColor: String, label: String? = null) {
+                if (visible) {
+                    badge.visibility = View.VISIBLE
+                    if (label != null) badge.text = label
+                    badge.background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = badgeRadiusPx
+                        setColor(Color.parseColor(hexColor))
+                    }
+                } else {
+                    badge.visibility = View.GONE
+                }
+            }
+            val hasStop = c.offer.hasIntermediateStop
+            val hasCash = c.offer.isCashPayment
+            val hasToll = c.offer.hasToll
+            val hasOutSp = c.offer.isIntermunicipal
+            val outSpLabel = if (c.offer.intermunicipalCity.isNotBlank()) {
+                c.offer.intermunicipalCity.uppercase(Locale("pt", "BR")).take(14)
+            } else {
+                "FORA SP"
+            }
+            bindBadge(tvCardFlagStop, hasStop, "#D97706")
+            bindBadge(tvCardFlagCash, hasCash, "#15803D")
+            bindBadge(tvCardFlagToll, hasToll, "#0284C7")
+            bindBadge(tvCardFlagOutSp, hasOutSp, "#7E22CE", outSpLabel)
+            layoutCardFlags.visibility = if (hasStop || hasCash || hasToll || hasOutSp) View.VISIBLE else View.GONE
 
             tvFare.text = RideCalculator.formatBRL(c.offer.fareBRL)
             tvPerKm.text = "${RideCalculator.formatBRL(c.calc.grossPerKm)}/km"

@@ -44,6 +44,16 @@ object FixedRadarManager {
     private const val RETRY_COOLDOWN_MS = 5L * 60L * 1000L
     private const val REMINDER_MIN_REPEAT_MS = 12L * 60L * 60L * 1000L
     private const val REJECT_ONCE_COOLDOWN_MS = 180_000L
+    private const val MIN_TRIGGER_SPEED_MPS = 2.78f // ~10 km/h
+    private const val MIN_ACTIVE_BEARING_SPEED_MPS = 2.0f // ~7 km/h
+    private const val MAX_GPS_ACCURACY_NEW_M = 35f
+    private const val MAX_GPS_ACCURACY_ACTIVE_M = 45f
+    private const val MAX_AHEAD_ANGLE_NEW_DEG = 42f
+    private const val MAX_AHEAD_ANGLE_ACTIVE_DEG = 68f
+    private const val MAX_CROSS_TRACK_NEW_M = 35.0
+    private const val MAX_CROSS_TRACK_ACTIVE_M = 58.0
+    private const val MAX_ROAD_BEARING_NEW_DEG = 55f
+    private const val MAX_ROAD_BEARING_ACTIVE_DEG = 75f
 
     private val syncExecutor = Executors.newSingleThreadExecutor()
     private val syncInProgress = AtomicBoolean(false)
@@ -378,6 +388,10 @@ object FixedRadarManager {
         return restored
     }
 
+    fun clearApproachTracking() {
+        approachByRadarId.clear()
+    }
+
     fun findNearestApproachingRadar(
         context: Context,
         location: Location,
@@ -388,22 +402,37 @@ object FixedRadarManager {
         val index = gridIndex
         if (index.isEmpty()) return null
 
+        val hasActive = !activeRadarId.isNullOrBlank()
+        val maxAccuracy = if (hasActive) MAX_GPS_ACCURACY_ACTIVE_M else MAX_GPS_ACCURACY_NEW_M
+        if (location.hasAccuracy() && location.accuracy > maxAccuracy) {
+            return null
+        }
+
+        val hasSpeed = location.hasSpeed()
+        val speedMps = if (hasSpeed) location.speed.coerceAtLeast(0f) else 0f
+        val speedKmh = (speedMps * 3.6f).roundToInt().coerceAtLeast(0)
+        val isMovingForNewAlert = hasSpeed && speedMps >= MIN_TRIGGER_SPEED_MPS && location.hasBearing()
+        val hasReliableBearing = location.hasBearing() && (!hasSpeed || speedMps >= MIN_ACTIVE_BEARING_SPEED_MPS)
+        val driverBearing = if (hasReliableBearing) normalizeDeg(location.bearing) else 0f
+
+        // Se o carro está parado ou sem direção confiável e não há alerta ativo, não dispara radar
+        if (!hasActive && !isMovingForNewAlert) {
+            return null
+        }
+
         val lat = location.latitude
         val lon = location.longitude
         val baseLatCell = floor(lat * 100.0).toInt()
         val baseLonCell = floor(lon * 100.0).toInt()
 
-        val hasReliableBearing = location.hasBearing() && (!location.hasSpeed() || location.speed >= 2.6f)
-        val driverBearing = if (hasReliableBearing) normalizeDeg(location.bearing) else 0f
-        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
         val currentSpeedMaxDist = computeEffectiveAlertDistance(alertDistanceMeters, speedKmh).toFloat()
         val nowMono = SystemClock.elapsedRealtime()
 
         // Limpa rastros antigos para manter memória mínima
-        if (approachByRadarId.size > 60) {
+        if (approachByRadarId.size > 20) {
             val it = approachByRadarId.entries.iterator()
             while (it.hasNext()) {
-                if ((nowMono - it.next().value.updatedMonoMs) >= 90_000L) {
+                if ((nowMono - it.next().value.updatedMonoMs) >= 45_000L) {
                     it.remove()
                 }
             }
@@ -417,6 +446,12 @@ object FixedRadarManager {
             for (dLon in -2..2) {
                 val cell = index[cellKey(baseLatCell + dLat, baseLonCell + dLon)] ?: continue
                 for (radar in cell) {
+                    val isAlreadyActive = hasActive && radar.id == activeRadarId
+                    // Para iniciar um novo alerta (ou trocar de radar), exige movimento real com direção confiável
+                    if (!isAlreadyActive && !isMovingForNewAlert) {
+                        continue
+                    }
+
                     val skipUntil = temporarySkipUntilMono[radar.id] ?: 0L
                     if (skipUntil > 0L) {
                         if (nowMono < skipUntil) continue
@@ -425,7 +460,6 @@ object FixedRadarManager {
                     Location.distanceBetween(lat, lon, radar.lat, radar.lon, results)
                     val dist = results[0]
                     val prev = approachByRadarId[radar.id]
-                    val isAlreadyActive = !activeRadarId.isNullOrBlank() && radar.id == activeRadarId
                     val effectiveMaxDist = if (prev != null && isAlreadyActive) {
                         maxOf(currentSpeedMaxDist, prev.peakMaxDistMeters)
                     } else {
@@ -433,7 +467,7 @@ object FixedRadarManager {
                     }
 
                     if (dist > effectiveMaxDist) {
-                        if (prev != null && dist > effectiveMaxDist + 140f) {
+                        if (prev != null && dist > effectiveMaxDist + 100f) {
                             approachByRadarId.remove(radar.id)
                         }
                         continue
@@ -442,22 +476,22 @@ object FixedRadarManager {
                     val bearingToRadar = normalizeDeg(results[1])
                     if (hasReliableBearing) {
                         val aheadDiff = angleDiffDeg(driverBearing, bearingToRadar)
-                        val maxAheadAngle = if (isAlreadyActive) 76f else 52f
+                        val maxAheadAngle = if (isAlreadyActive) MAX_AHEAD_ANGLE_ACTIVE_DEG else MAX_AHEAD_ANGLE_NEW_DEG
                         // Ignora radares atrás do carro ou após desviar da rota
-                        if (dist > 28f && aheadDiff > maxAheadAngle) {
+                        if (dist > 25f && aheadDiff > maxAheadAngle) {
                             if (isAlreadyActive) approachByRadarId.remove(radar.id)
                             continue
                         }
-                        // Filtro lateral: rigoroso ao iniciar o aviso, mais tolerante em curvas após já detectado
-                        val maxCrossTrack = if (isAlreadyActive) 75.0 else 45.0
+                        // Filtro lateral: evita disparar em ruas paralelas ou transversais
+                        val maxCrossTrack = if (isAlreadyActive) MAX_CROSS_TRACK_ACTIVE_M else MAX_CROSS_TRACK_NEW_M
                         val crossTrack = dist * sin(Math.toRadians(aheadDiff.toDouble()))
-                        if (dist > 45f && abs(crossTrack) > maxCrossTrack) {
+                        if (dist > 35f && abs(crossTrack) > maxCrossTrack) {
                             if (isAlreadyActive) approachByRadarId.remove(radar.id)
                             continue
                         }
                         // Se o radar tem direção cadastrada no OSM, valida o sentido da via
                         val rBearing = radar.bearingDeg
-                        val maxRoadBearingDiff = if (isAlreadyActive) 84f else 68f
+                        val maxRoadBearingDiff = if (isAlreadyActive) MAX_ROAD_BEARING_ACTIVE_DEG else MAX_ROAD_BEARING_NEW_DEG
                         if (rBearing != null && angleDiffDeg(driverBearing, rBearing) > maxRoadBearingDiff) {
                             if (isAlreadyActive) approachByRadarId.remove(radar.id)
                             continue
@@ -465,10 +499,10 @@ object FixedRadarManager {
                     }
 
                     val nextMin = if (prev == null) dist else minOf(prev.minDistMeters, dist)
-                    // Só encerra depois que passar do ponto mais próximo e começar a se afastar
+                    // Encerra assim que passar do ponto mais próximo e começar a se afastar
                     val movingAwayAfterPass = prev != null &&
-                        dist > (prev.minDistMeters + 22f) &&
-                        dist > (prev.lastDistMeters + 2f)
+                        dist > (prev.minDistMeters + 18f) &&
+                        dist > (prev.lastDistMeters + 1.5f)
                     if (movingAwayAfterPass) {
                         continue
                     }

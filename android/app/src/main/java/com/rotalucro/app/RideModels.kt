@@ -144,7 +144,11 @@ data class DriverSettings(
     val rodizioAlertEnabled: Boolean = false,
     val rodizioPlateLastDigit: Int = 1,
     val autoAcceptBlockStops: Boolean = false,
-    val autoAcceptBlockCash: Boolean = false
+    val autoAcceptBlockCash: Boolean = false,
+    val autoAcceptBlockOutOfSp: Boolean = false,
+    val maxTripDistanceKm: Double = 0.0,
+    val maxTripTimeMin: Int = 0,
+    val autoAcceptBlockLongTrip: Boolean = false
 ) {
     fun hasAnyBackgroundAutomation(): Boolean =
         clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled || radarAlertEnabled
@@ -350,7 +354,9 @@ data class RideOffer(
     val metricsEstimated: Boolean = false,
     val hasIntermediateStop: Boolean = false,
     val isCashPayment: Boolean = false,
-    val hasToll: Boolean = false
+    val hasToll: Boolean = false,
+    val isIntermunicipal: Boolean = false,
+    val intermunicipalCity: String = ""
 )
 
 data class RideCalculation(
@@ -726,7 +732,11 @@ object RideStorage {
                 rodizioAlertEnabled = json.optBoolean("rodizioAlertEnabled", false),
                 rodizioPlateLastDigit = json.optInt("rodizioPlateLastDigit", 1).coerceIn(0, 9),
                 autoAcceptBlockStops = json.optBoolean("autoAcceptBlockStops", false),
-                autoAcceptBlockCash = json.optBoolean("autoAcceptBlockCash", false)
+                autoAcceptBlockCash = json.optBoolean("autoAcceptBlockCash", false),
+                autoAcceptBlockOutOfSp = json.optBoolean("autoAcceptBlockOutOfSp", false),
+                maxTripDistanceKm = json.optDouble("maxTripDistanceKm", 0.0).coerceIn(0.0, 200.0),
+                maxTripTimeMin = json.optInt("maxTripTimeMin", 0).coerceIn(0, 300),
+                autoAcceptBlockLongTrip = json.optBoolean("autoAcceptBlockLongTrip", false)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -846,6 +856,10 @@ object RideStorage {
             put("rodizioPlateLastDigit", settings.rodizioPlateLastDigit.coerceIn(0, 9))
             put("autoAcceptBlockStops", settings.autoAcceptBlockStops)
             put("autoAcceptBlockCash", settings.autoAcceptBlockCash)
+            put("autoAcceptBlockOutOfSp", settings.autoAcceptBlockOutOfSp)
+            put("maxTripDistanceKm", settings.maxTripDistanceKm.coerceIn(0.0, 200.0))
+            put("maxTripTimeMin", settings.maxTripTimeMin.coerceIn(0, 300))
+            put("autoAcceptBlockLongTrip", settings.autoAcceptBlockLongTrip)
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
                 hexArr.put(k)
@@ -933,6 +947,12 @@ object RideStorage {
                 if (item.offer.hasIntermediateStop) put("hasIntermediateStop", true)
                 if (item.offer.isCashPayment) put("isCashPayment", true)
                 if (item.offer.hasToll) put("hasToll", true)
+                if (item.offer.isIntermunicipal) {
+                    put("isIntermunicipal", true)
+                    if (item.offer.intermunicipalCity.isNotBlank()) {
+                        put("intermunicipalCity", item.offer.intermunicipalCity)
+                    }
+                }
             }
             arr.put(obj)
         }
@@ -965,7 +985,9 @@ object RideStorage {
                     originLng = if (obj.has("originLng") && !obj.isNull("originLng")) obj.optDouble("originLng") else null,
                     hasIntermediateStop = obj.optBoolean("hasIntermediateStop", false),
                     isCashPayment = obj.optBoolean("isCashPayment", false),
-                    hasToll = obj.optBoolean("hasToll", false)
+                    hasToll = obj.optBoolean("hasToll", false),
+                    isIntermunicipal = obj.optBoolean("isIntermunicipal", false),
+                    intermunicipalCity = obj.optString("intermunicipalCity", "")
                 )
                 val calc = RideCalculator.calculate(offer, settings)
                 val decision = obj.optString("decision", "DETECTED")
@@ -1049,7 +1071,9 @@ object RideStorage {
             category = if (incoming.offer.category != "Padrão") incoming.offer.category else existing.offer.category,
             hasIntermediateStop = existing.offer.hasIntermediateStop || incoming.offer.hasIntermediateStop,
             isCashPayment = existing.offer.isCashPayment || incoming.offer.isCashPayment,
-            hasToll = existing.offer.hasToll || incoming.offer.hasToll
+            hasToll = existing.offer.hasToll || incoming.offer.hasToll,
+            isIntermunicipal = existing.offer.isIntermunicipal || incoming.offer.isIntermunicipal,
+            intermunicipalCity = incoming.offer.intermunicipalCity.ifBlank { existing.offer.intermunicipalCity }
         )
         val bestCalc = if (incoming.calc.totalDistanceKm > existing.calc.totalDistanceKm) incoming.calc else existing.calc
         val bestAutoAccepted = bestDecision == "ACCEPTED" && (existing.autoAccepted || incoming.autoAccepted)
@@ -2757,5 +2781,81 @@ object SpRodizioHelper {
             RodizioStatus.UPCOMING -> "⏰ Rodízio começa em breve (final $digit · 07h–10h / 17h–20h)"
             RodizioStatus.NONE -> "Hoje é seu rodízio (final $digit): evite 07h–10h e 17h–20h no Centro Expandido"
         }
+    }
+}
+
+object SpIntermunicipalHelper {
+    private val CITIES: List<Pair<String, List<String>>> = listOf(
+        "Guarulhos" to listOf("guarulhos", "cumbica", "aeroporto de guarulhos", "aeroporto gru"),
+        "Osasco" to listOf("osasco"),
+        "Barueri" to listOf("barueri", "alphaville", "tamboré", "tambore"),
+        "Santana de Parnaíba" to listOf("santana de parnaíba", "santana de parnaiba"),
+        "Carapicuíba" to listOf("carapicuíba", "carapicuiba"),
+        "Cotia" to listOf("cotia", "granja viana"),
+        "Taboão da Serra" to listOf("taboão da serra", "taboao da serra"),
+        "Embu das Artes" to listOf("embu das artes", "embu guaçu", "embu guacu"),
+        "Itapecerica da Serra" to listOf("itapecerica da serra"),
+        "Santo André" to listOf("santo andré", "santo andre"),
+        "São Bernardo" to listOf("são bernardo do campo", "sao bernardo do campo", "são bernardo", "sao bernardo"),
+        "São Caetano" to listOf("são caetano do sul", "sao caetano do sul", "são caetano", "sao caetano"),
+        "Diadema" to listOf("diadema"),
+        "Mauá" to listOf("mauá", "maua"),
+        "Ribeirão Pires" to listOf("ribeirão pires", "ribeirao pires"),
+        "Suzano" to listOf("suzano"),
+        "Mogi das Cruzes" to listOf("mogi das cruzes"),
+        "Itaquaquecetuba" to listOf("itaquaquecetuba"),
+        "Poá" to listOf("poá", "poa"),
+        "Ferraz de Vasconcelos" to listOf("ferraz de vasconcelos"),
+        "Arujá" to listOf("arujá", "aruja"),
+        "Caieiras" to listOf("caieiras"),
+        "Franco da Rocha" to listOf("franco da rocha"),
+        "Francisco Morato" to listOf("francisco morato"),
+        "Mairiporã" to listOf("mairiporã", "mairipora"),
+        "Cajamar" to listOf("cajamar"),
+        "Jundiaí" to listOf("jundiaí", "jundiai"),
+        "Campinas" to listOf("campinas", "viracopos"),
+        "Sorocaba" to listOf("sorocaba"),
+        "Atibaia" to listOf("atibaia"),
+        "São José dos Campos" to listOf("são josé dos campos", "sao jose dos campos"),
+        "Santos" to listOf("santos"),
+        "São Vicente" to listOf("são vicente", "sao vicente"),
+        "Praia Grande" to listOf("praia grande"),
+        "Guarujá" to listOf("guarujá", "guaruja"),
+        "Cubatão" to listOf("cubatão", "cubatao")
+    )
+
+    private val SP_CAPITAL_STREET_PREFIX = Regex("^(?:r\\.|rua|av\\.|avenida|al\\.|alameda|trav\\.|travessa|estr\\.|estrada|pça\\.|praça|praca)\\s+")
+
+    fun detectCityOutsideSaoPaulo(destinationAddress: String): String? {
+        val raw = destinationAddress.trim()
+        if (raw.length < 4) return null
+        val lower = raw.lowercase(Locale.ROOT)
+        // Se contiver explícito "- são paulo" ou ", são paulo" no final, respeita capital salvo se aeroporto GRU/Cumbica
+        val mentionsSpCapitalAsCity = lower.contains(", são paulo") ||
+            lower.contains(", sao paulo") ||
+            lower.contains("- são paulo") ||
+            lower.contains("- sao paulo")
+
+        for ((displayName, aliases) in CITIES) {
+            for (alias in aliases) {
+                val isSpecialPlace = alias.contains("aeroporto") || alias == "cumbica" || alias == "alphaville" || alias == "viracopos"
+                if (mentionsSpCapitalAsCity && !isSpecialPlace) continue
+                val esc = Regex.escape(alias)
+                // Aceita cidade após vírgula/hífen/barra, como local especial (GRU/Alphaville), ou quando o endereço inteiro é a cidade
+                val citySuffixMatch = Regex("(?:[,\\-–—/]|\\bem\\b|\\bpara\\b|\\baté\\b|\\bate\\b)\\s*$esc(?:\\s*[,\\-–—/]|\\s+sp\\b|\\s*$)").containsMatchIn(lower)
+                val exactWholeMatch = lower == alias || lower == "$alias - sp" || lower == "$alias, sp" || lower == "$alias sp"
+                val specialMatch = isSpecialPlace && lower.contains(alias)
+                if (citySuffixMatch || exactWholeMatch || specialMatch) {
+                    return displayName
+                }
+                // Evita falso positivo em nomes de rua da capital (ex: "Rua Osasco, Vila Anastácio")
+                if (!SP_CAPITAL_STREET_PREFIX.containsMatchIn(lower) && Regex("\\b$esc\\b").containsMatchIn(lower) && !mentionsSpCapitalAsCity) {
+                    if (lower.contains(" - sp") || lower.contains(", sp")) {
+                        return displayName
+                    }
+                }
+            }
+        }
+        return null
     }
 }

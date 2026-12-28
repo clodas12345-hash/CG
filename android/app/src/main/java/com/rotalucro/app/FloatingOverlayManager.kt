@@ -297,12 +297,18 @@ class FloatingOverlayManager(private val context: Context) {
             val tvFlagStop = view.findViewById<TextView>(R.id.tvFlagStop)
             val tvFlagCash = view.findViewById<TextView>(R.id.tvFlagCash)
             val tvFlagToll = view.findViewById<TextView>(R.id.tvFlagToll)
+            val tvFlagOutSp = view.findViewById<TextView>(R.id.tvFlagOutSp)
+            val tvFlagLongTrip = view.findViewById<TextView>(R.id.tvFlagLongTrip)
             val tvFlagRodizio = view.findViewById<TextView>(R.id.tvFlagRodizio)
             val btnMarkRisk = view.findViewById<TextView>(R.id.btnOverlayMarkRiskHere)
 
+            val isLongByDist = settings.maxTripDistanceKm > 0.0 && calc.totalDistanceKm > settings.maxTripDistanceKm
+            val isLongByTime = settings.maxTripTimeMin > 0 && calc.totalTimeMin > settings.maxTripTimeMin
+            val isLongTrip = isLongByDist || isLongByTime
             val rodizioStatus = SpRodizioHelper.getTimeStatus(settings)
             val showRodizioChip = rodizioStatus != RodizioStatus.NONE
-            val hasAnyFlag = offer.hasIntermediateStop || offer.isCashPayment || offer.hasToll || showRodizioChip
+            val hasAnyFlag = offer.hasIntermediateStop || offer.isCashPayment || offer.hasToll ||
+                offer.isIntermunicipal || isLongTrip || showRodizioChip
             if (hasAnyFlag) {
                 layoutFlags?.visibility = View.VISIBLE
                 fun styleChip(tv: TextView?, show: Boolean, bgHex: String) {
@@ -319,6 +325,26 @@ class FloatingOverlayManager(private val context: Context) {
                 styleChip(tvFlagStop, offer.hasIntermediateStop, "#D97706")
                 styleChip(tvFlagCash, offer.isCashPayment, "#15803D")
                 styleChip(tvFlagToll, offer.hasToll, "#0284C7")
+                if (offer.isIntermunicipal && tvFlagOutSp != null) {
+                    tvFlagOutSp.text = if (offer.intermunicipalCity.isNotBlank()) {
+                        offer.intermunicipalCity.uppercase(Locale.ROOT).take(14)
+                    } else {
+                        "FORA SP"
+                    }
+                    styleChip(tvFlagOutSp, true, "#7E22CE")
+                } else {
+                    tvFlagOutSp?.visibility = View.GONE
+                }
+                if (isLongTrip && tvFlagLongTrip != null) {
+                    tvFlagLongTrip.text = when {
+                        isLongByDist && isLongByTime -> "LONGA"
+                        isLongByDist -> ">${settings.maxTripDistanceKm.toInt()} KM"
+                        else -> ">${settings.maxTripTimeMin} MIN"
+                    }
+                    styleChip(tvFlagLongTrip, true, "#C2410C")
+                } else {
+                    tvFlagLongTrip?.visibility = View.GONE
+                }
                 if (showRodizioChip && tvFlagRodizio != null) {
                     tvFlagRodizio.text = if (rodizioStatus == RodizioStatus.ACTIVE) "RODÍZIO" else "RODÍZIO LOGO"
                     styleChip(

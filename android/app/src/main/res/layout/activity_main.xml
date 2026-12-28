@@ -2565,6 +2565,69 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- Tag Filter Segmented Bar -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_segmented_container"
+                        android:orientation="horizontal"
+                        android:padding="3dp">
+
+                        <TextView
+                            android:id="@+id/btnFilterTagAll"
+                            android:layout_width="0dp"
+                            android:layout_height="30dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_segmented_active"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Todas"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFilterTagCash"
+                            android:layout_width="0dp"
+                            android:layout_height="30dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Dinheiro"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFilterTagStop"
+                            android:layout_width="0dp"
+                            android:layout_height="30dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Parada"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFilterTagOutSp"
+                            android:layout_width="0dp"
+                            android:layout_height="30dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="Fora SP"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
                     <!-- Period / Day Filter Segmented Bar -->
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -3287,6 +3350,88 @@
                             android:text="Não aceitar automaticamente pagamento em dinheiro"
                             android:textColor="#E2E8F0"
                             android:textSize="12sp" />
+
+                        <CheckBox
+                            android:id="@+id/cbAutoAcceptBlockOutOfSp"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:buttonTint="#A855F7"
+                            android:checked="false"
+                            android:text="Não aceitar automaticamente destino fora de SP"
+                            android:textColor="#E2E8F0"
+                            android:textSize="12sp" />
+
+                        <CheckBox
+                            android:id="@+id/cbAutoAcceptBlockLongTrip"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:buttonTint="#F97316"
+                            android:checked="false"
+                            android:text="Não aceitar automaticamente corrida acima do limite abaixo"
+                            android:textColor="#E2E8F0"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="4dp"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Dist. máx. (km, 0=livre)"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11sp" />
+
+                                <EditText
+                                    android:id="@+id/etMaxTripDistanceKm"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="40dp"
+                                    android:layout_marginTop="4dp"
+                                    android:background="@drawable/bg_dark_input"
+                                    android:inputType="numberDecimal"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="0"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Tempo máx. (min, 0=livre)"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11sp" />
+
+                                <EditText
+                                    android:id="@+id/etMaxTripTimeMin"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="40dp"
+                                    android:layout_marginTop="4dp"
+                                    android:background="@drawable/bg_dark_input"
+                                    android:inputType="number"
+                                    android:paddingHorizontal="10dp"
+                                    android:text="0"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="13sp" />
+                            </LinearLayout>
+                        </LinearLayout>
 
                         <TextView
                             android:layout_width="match_parent"

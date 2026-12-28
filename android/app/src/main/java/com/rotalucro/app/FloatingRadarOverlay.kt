@@ -122,7 +122,7 @@ class FloatingRadarOverlay(private val context: Context) {
                 }
                 btnRowView?.visibility = if (currentShowVoteButtons) View.VISIBLE else View.GONE
                 bindValues(lastDistanceMeters, lastMaxSpeedKmh, lastCurrentSpeedKmh)
-                val timeoutMs = if (radarId == "sample") 7_000L else 120_000L
+                val timeoutMs = if (radarId == "sample") 7_000L else 25_000L
                 mainHandler.postDelayed(autoHideRunnable, timeoutMs)
                 return@Runnable
             }
@@ -213,7 +213,7 @@ class FloatingRadarOverlay(private val context: Context) {
                     wm.addView(container, params)
                     rootView = container
                     rootParams = params
-                    val timeoutMs = if (radarId == "sample") 7_000L else 120_000L
+                    val timeoutMs = if (radarId == "sample") 7_000L else 25_000L
                     mainHandler.postDelayed(autoHideRunnable, timeoutMs)
                     return@Runnable
                 } catch (_: Throwable) {

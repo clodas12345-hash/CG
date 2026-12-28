@@ -279,7 +279,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         hasIntermediateStop: Boolean = false,
         isCashPayment: Boolean = false,
         hasToll: Boolean = false,
-        rodizioWarning: String? = null
+        rodizioWarning: String? = null,
+        intermunicipalCity: String? = null,
+        isLongTrip: Boolean = false
     ): String {
         val valueSpeech = formatFareForSpeech(fareBRL)
         val phrase = when (verdict) {
@@ -299,6 +301,8 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         if (hasIntermediateStop) sb.append(", com parada")
         if (isCashPayment) sb.append(", em dinheiro")
         if (hasToll) sb.append(", com pedágio")
+        if (!intermunicipalCity.isNullOrBlank()) sb.append(", para $intermunicipalCity")
+        if (isLongTrip) sb.append(", corrida longa")
         if (!rodizioWarning.isNullOrBlank()) sb.append(", $rodizioWarning")
         return sb.toString()
     }
@@ -312,7 +316,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         hasIntermediateStop: Boolean = false,
         isCashPayment: Boolean = false,
         hasToll: Boolean = false,
-        rodizioWarning: String? = null
+        rodizioWarning: String? = null,
+        intermunicipalCity: String? = null,
+        isLongTrip: Boolean = false
     ) {
         val message = buildVerdictSpeechMessage(
             fareBRL = fareBRL,
@@ -321,7 +327,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             hasIntermediateStop = hasIntermediateStop,
             isCashPayment = isCashPayment,
             hasToll = hasToll,
-            rodizioWarning = rodizioWarning
+            rodizioWarning = rodizioWarning,
+            intermunicipalCity = intermunicipalCity,
+            isLongTrip = isLongTrip
         )
         val now = System.currentTimeMillis()
         val effectiveKey = if (rideKey.isNotBlank()) {

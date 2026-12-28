@@ -1952,6 +1952,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 recentOfferSpokenMs[rideIdentityKey] = now
                 lastSpokenSignatureByPkg[appKey] = rideIdentityKey
                 lastSpokenSignatureAtMs[appKey] = now
+                val isLongTripNow = (settings.maxTripDistanceKm > 0.0 && calc.totalDistanceKm > settings.maxTripDistanceKm) ||
+                    (settings.maxTripTimeMin > 0 && calc.totalTimeMin > settings.maxTripTimeMin)
                 voiceSpeaker.speakRideVerdict(
                     fareBRL = offer.fareBRL,
                     verdict = calc.verdict,
@@ -1960,7 +1962,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     hasIntermediateStop = offer.hasIntermediateStop,
                     isCashPayment = offer.isCashPayment,
                     hasToll = offer.hasToll,
-                    rodizioWarning = rodizioVoiceWarning
+                    rodizioWarning = rodizioVoiceWarning,
+                    intermunicipalCity = if (offer.isIntermunicipal) offer.intermunicipalCity.ifBlank { "fora de São Paulo" } else null,
+                    isLongTrip = isLongTripNow
                 )
             }
         }
@@ -2169,6 +2173,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (settings.autoAcceptBlockCash && offer.isCashPayment) {
             lastScanStatus = "Aceite auto bloqueado: pagamento em dinheiro"
             ClickCertoDiagLog.log("AUTO", "${offer.appName}: bloqueado por pagamento em dinheiro")
+            return
+        }
+        if (settings.autoAcceptBlockOutOfSp && offer.isIntermunicipal) {
+            lastScanStatus = "Aceite auto bloqueado: destino fora de SP"
+            ClickCertoDiagLog.log("AUTO", "${offer.appName}: bloqueado por destino intermunicipal (${offer.intermunicipalCity})")
+            return
+        }
+        val isLongTripBlock = (settings.maxTripDistanceKm > 0.0 && calc.totalDistanceKm > settings.maxTripDistanceKm) ||
+            (settings.maxTripTimeMin > 0 && calc.totalTimeMin > settings.maxTripTimeMin)
+        if (settings.autoAcceptBlockLongTrip && isLongTripBlock) {
+            lastScanStatus = "Aceite auto bloqueado: corrida acima do limite"
+            ClickCertoDiagLog.log("AUTO", "${offer.appName}: bloqueado por distância/tempo máximo")
             return
         }
 
