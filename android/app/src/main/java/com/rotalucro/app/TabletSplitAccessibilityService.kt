@@ -195,6 +195,14 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         fun notifyInternalOverlayTouch() {
             currentService?.markInternalOverlayTouch()
         }
+
+        fun syncRadarState() {
+            val svc = currentService
+            if (svc != null) {
+                val speaker = if (svc.isVoiceReady()) svc.voiceSpeaker else null
+                RadarMonitorController.syncState(svc.applicationContext, svc, speaker)
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -222,6 +230,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val appPaneBoundsByKey = ConcurrentHashMap<String, Rect>()
 
     private fun isOverlayReady(): Boolean = ::overlayManager.isInitialized
+
+    private fun isVoiceReady(): Boolean = ::voiceSpeaker.isInitialized
 
     @Volatile
     private var cachedSettings: DriverSettings = DriverSettings()
@@ -754,6 +764,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         handler.removeCallbacks(burstScanFollow)
         cancelClickerLoop()
         floatingClicker?.suspendForSensitiveApp()
+        RadarMonitorController.setSensitivePaused(true)
         if (::overlayManager.isInitialized) {
             overlayManager.dismissAll()
         }
@@ -1083,6 +1094,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         KeepAliveAutomationService.setPausedByBankMode(applicationContext, false)
         KeepAliveAutomationService.sync(applicationContext)
+        RadarMonitorController.syncState(applicationContext, this, voiceSpeaker)
     }
 
     private fun processRootNode(
@@ -2999,6 +3011,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (isSensitiveAppActive) {
             isSensitiveAppActive = false
             ScreenCaptureOcrService.setSensitivePaused(false)
+            RadarMonitorController.setSensitivePaused(false)
             ClickCertoDiagLog.log("BANCO", "Saiu do app financeiro -> proteção restaurada")
             if (anyMonitoredVisible) {
                 floatingClicker?.restoreAfterSensitiveAppIfVisible()
@@ -3483,6 +3496,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (KeepAliveAutomationService.shouldKeepAlive(applicationContext)) {
             KeepAliveAutomationService.sync(applicationContext)
             KeepAliveAutomationService.scheduleRestartIfNeeded(applicationContext, delayMs = 2_000L)
+            RadarMonitorController.syncState(applicationContext, applicationContext)
+        } else {
+            RadarMonitorController.stop()
         }
         return super.onUnbind(intent)
     }
@@ -3515,6 +3531,11 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         if (::voiceSpeaker.isInitialized) {
             voiceSpeaker.shutdown()
+        }
+        if (KeepAliveAutomationService.shouldKeepAlive(applicationContext)) {
+            RadarMonitorController.syncState(applicationContext, applicationContext)
+        } else {
+            RadarMonitorController.stop()
         }
     }
 
@@ -3552,6 +3573,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         if (KeepAliveAutomationService.shouldKeepAlive(applicationContext)) {
             KeepAliveAutomationService.sync(applicationContext)
             KeepAliveAutomationService.scheduleRestartIfNeeded(applicationContext, delayMs = 2_000L)
+            RadarMonitorController.syncState(applicationContext, applicationContext)
+        } else {
+            RadarMonitorController.stop()
         }
     }
 }

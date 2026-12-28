@@ -98,6 +98,9 @@ class MainActivity : AppCompatActivity() {
     private var selectedAutoAcceptEndMinute: Int = 0
     private var suppressAutoAcceptDialog: Boolean = false
     private var lastSavedPopupPosIdx: Int = -1
+    private var suppressRadarChange: Boolean = false
+    private var lastSavedRadarDistIdx: Int = -1
+    private var radarUpdateDialogShownThisSession: Boolean = false
     private var selectedSpZoneFilter: String = "Todas"
     private var spRegionSearchQuery: String = ""
     private var isSpRegionsExpanded: Boolean = false
@@ -129,6 +132,14 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
         updatePermissionStatus()
+        updateRadarStatusLabel()
+        val s = RideStorage.loadSettings(this)
+        if (s.radarAlertEnabled && RadarMonitorController.hasLocationPermission(this)) {
+            RadarMonitorController.syncState(applicationContext)
+            TabletSplitAccessibilityService.syncRadarState()
+            KeepAliveAutomationService.sync(applicationContext)
+            triggerRegionalRadarSync(force = false)
+        }
         Toast.makeText(this, "Status das permissões atualizado", Toast.LENGTH_SHORT).show()
     }
 
@@ -302,6 +313,8 @@ class MainActivity : AppCompatActivity() {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
             KeepAliveAutomationService.sync(applicationContext)
+            RadarMonitorController.syncState(applicationContext)
+            TabletSplitAccessibilityService.syncRadarState()
             refreshHistoryAndHeatmap()
             val activeApps = listOfNotNull(
                 if (updated.readUberEnabled) "Uber" else null,
@@ -362,8 +375,10 @@ class MainActivity : AppCompatActivity() {
         updateOcrToggleButtonLabel()
         updateFloatingBarButtonLabel()
         updateClickerStepsSummary(latestSettings.clickerSteps)
+        updateRadarStatusLabel()
         KeepAliveAutomationService.sync(applicationContext)
         refreshHistoryAndHeatmap()
+        maybeShowRadarUpdateReminderDialog()
     }
 
     override fun onPause() {
@@ -470,6 +485,72 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this@MainActivity, "Posição do pop-up: $posLabel", Toast.LENGTH_SHORT).show()
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+
+        // Controles do Alerta Extra de Radares Fixos (GPS)
+        FixedRadarManager.setStatusListener {
+            runOnUiThread { updateRadarStatusLabel() }
+        }
+        binding.switchRadarAlertEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressRadarChange) return@setOnCheckedChangeListener
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            if (isChecked && !RadarMonitorController.hasLocationPermission(this)) {
+                Toast.makeText(this, "Libere a Localização (GPS) para ativar o alerta de radares", Toast.LENGTH_LONG).show()
+                requestPermissionsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            } else {
+                RadarMonitorController.syncState(applicationContext)
+                TabletSplitAccessibilityService.syncRadarState()
+                KeepAliveAutomationService.sync(applicationContext)
+                if (isChecked) {
+                    triggerRegionalRadarSync(force = false)
+                }
+            }
+            updateRadarStatusLabel()
+            updatePermissionStatus()
+        }
+        val autoSaveRadarPref = android.widget.CompoundButton.OnCheckedChangeListener { _, _ ->
+            if (suppressRadarChange) return@setOnCheckedChangeListener
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+            RadarMonitorController.syncState(applicationContext)
+            TabletSplitAccessibilityService.syncRadarState()
+        }
+        binding.cbRadarPopupEnabled.setOnCheckedChangeListener(autoSaveRadarPref)
+        binding.cbRadarVoiceEnabled.setOnCheckedChangeListener(autoSaveRadarPref)
+        binding.cbRadarOnlyAboveLimit.setOnCheckedChangeListener(autoSaveRadarPref)
+        binding.cbRadarUpdateReminder.setOnCheckedChangeListener(autoSaveRadarPref)
+        binding.spinnerRadarDistance.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressRadarChange || position == lastSavedRadarDistIdx) return
+                lastSavedRadarDistIdx = position
+                RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        binding.btnRadarSyncNow.setOnClickListener {
+            if (!RadarMonitorController.hasLocationPermission(this)) {
+                requestPermissionsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+                return@setOnClickListener
+            }
+            triggerRegionalRadarSync(force = true)
+        }
+        binding.btnRadarMarkHere.setOnClickListener {
+            promptAddManualRadarHere()
+        }
+        binding.btnRadarTestBadge.setOnClickListener {
+            val s = collectSettingsFromUi()
+            RideStorage.saveSettings(this, s)
+            RadarMonitorController.triggerSampleAlert(this, voiceSpeaker)
         }
 
         // Toggle Clicador Ativado/Desativado
@@ -1597,6 +1678,15 @@ class MainActivity : AppCompatActivity() {
         )
         binding.spinnerRiskAlertMode.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, riskModes)
+
+        val radarDistances = listOf(
+            "300 metros",
+            "400 metros (Rec.)",
+            "500 metros",
+            "600 metros"
+        )
+        binding.spinnerRadarDistance.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, radarDistances)
     }
 
     private fun setupSpHexAndAutoAcceptControls() {
@@ -3422,6 +3512,23 @@ class MainActivity : AppCompatActivity() {
         }
         selectedRiskHexKeys = s.riskHexKeys
         updateRiskHexToolbarUi()
+
+        suppressRadarChange = true
+        binding.switchRadarAlertEnabled.isChecked = s.radarAlertEnabled
+        binding.cbRadarPopupEnabled.isChecked = s.radarPopupEnabled
+        binding.cbRadarVoiceEnabled.isChecked = s.radarVoiceEnabled
+        binding.cbRadarOnlyAboveLimit.isChecked = s.radarOnlyAboveLimit
+        binding.cbRadarUpdateReminder.isChecked = s.radarUpdateReminderEnabled
+        val radarDistIdx = when (s.radarAlertDistanceMeters) {
+            300 -> 0
+            500 -> 2
+            600 -> 3
+            else -> 1
+        }
+        lastSavedRadarDistIdx = radarDistIdx
+        binding.spinnerRadarDistance.setSelection(radarDistIdx, false)
+        suppressRadarChange = false
+        updateRadarStatusLabel()
     }
 
     private fun collectSettingsFromUi(): DriverSettings {
@@ -3515,11 +3622,121 @@ class MainActivity : AppCompatActivity() {
                 else -> "either"
             },
             riskHexGridMode = selectedRiskHexGridMode,
-            riskHexKeys = selectedRiskHexKeys
+            riskHexKeys = selectedRiskHexKeys,
+            radarAlertEnabled = binding.switchRadarAlertEnabled.isChecked,
+            radarAlertDistanceMeters = when (binding.spinnerRadarDistance.selectedItemPosition) {
+                0 -> 300
+                2 -> 500
+                3 -> 600
+                else -> 400
+            },
+            radarPopupEnabled = binding.cbRadarPopupEnabled.isChecked,
+            radarVoiceEnabled = binding.cbRadarVoiceEnabled.isChecked,
+            radarOnlyAboveLimit = binding.cbRadarOnlyAboveLimit.isChecked,
+            radarUpdateReminderEnabled = binding.cbRadarUpdateReminder.isChecked
         )
     }
 
+    private fun updateRadarStatusLabel() {
+        val locOk = RadarMonitorController.hasLocationPermission(this)
+        val summary = FixedRadarManager.buildStatusSummary(this)
+        binding.tvRadarCacheStatus.text = if (!locOk) {
+            "GPS não liberado — toque no botão acima para permitir"
+        } else {
+            summary
+        }
+    }
+
+    private fun triggerRegionalRadarSync(force: Boolean) {
+        val loc = RadarMonitorController.getLastKnownLocation(this)
+        if (loc == null) {
+            Toast.makeText(this, "Aguardando sinal de GPS para buscar radares da sua região...", Toast.LENGTH_SHORT).show()
+            updateRadarStatusLabel()
+            return
+        }
+        binding.tvRadarCacheStatus.text = "Baixando radares fixos da sua região..."
+        FixedRadarManager.syncFromOsmIfNeeded(this, loc.latitude, loc.longitude, force = force) { ok, msg ->
+            runOnUiThread {
+                updateRadarStatusLabel()
+                if (force) {
+                    Toast.makeText(
+                        this,
+                        if (ok) "Radares atualizados: $msg" else msg,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun maybeShowRadarUpdateReminderDialog() {
+        if (radarUpdateDialogShownThisSession || isFinishing || isDestroyed) return
+        val s = RideStorage.loadSettings(this)
+        if (!s.radarAlertEnabled || !s.radarUpdateReminderEnabled || FixedRadarManager.isSyncing()) return
+        val msg = FixedRadarManager.getUpdateReminderMessage(this) ?: return
+        radarUpdateDialogShownThisSession = true
+        FixedRadarManager.markReminderShown(this)
+        binding.root.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            AlertDialog.Builder(this)
+                .setTitle("Atualizar base de radares")
+                .setMessage(
+                    "$msg\n\nDica: o app também atualiza sozinho a cada 7 dias ou quando você muda de região (> 35 km) com GPS e internet ligados."
+                )
+                .setPositiveButton("Atualizar agora") { _, _ ->
+                    if (!RadarMonitorController.hasLocationPermission(this)) {
+                        requestPermissionsLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    } else {
+                        triggerRegionalRadarSync(force = true)
+                    }
+                }
+                .setNeutralButton("Lembrar amanhã") { _, _ ->
+                    FixedRadarManager.snoozeReminder(this, hours = 24)
+                }
+                .setNegativeButton("Em 7 dias") { _, _ ->
+                    FixedRadarManager.snoozeReminder(this, hours = 168)
+                }
+                .show()
+        }, 650L)
+    }
+
+    private fun promptAddManualRadarHere() {
+        if (!RadarMonitorController.hasLocationPermission(this)) {
+            requestPermissionsLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+            return
+        }
+        val loc = RadarMonitorController.getLastKnownLocation(this)
+        if (loc == null) {
+            Toast.makeText(this, "Sem posição GPS atual. Ligue o GPS do tablet e tente novamente.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val speeds = arrayOf("40 km/h", "50 km/h", "60 km/h", "70 km/h", "80 km/h", "90 km/h", "100 km/h", "110 km/h")
+        val speedVals = intArrayOf(40, 50, 60, 70, 80, 90, 100, 110)
+        AlertDialog.Builder(this)
+            .setTitle("Marcar radar fixo neste local")
+            .setItems(speeds) { _, idx ->
+                val chosenLimit = speedVals[idx]
+                val bearing = if (loc.hasBearing()) loc.bearing else null
+                FixedRadarManager.addCustomRadar(this, loc.latitude, loc.longitude, chosenLimit, bearing)
+                updateRadarStatusLabel()
+                Toast.makeText(this, "Radar de ${chosenLimit} km/h salvo na sua posição atual", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     override fun onDestroy() {
+        FixedRadarManager.setStatusListener(null)
         ScreenCaptureOcrService.setStateListener(null)
         KeepAliveAutomationService.sync(applicationContext)
         voiceSpeaker?.shutdown()
@@ -3567,6 +3784,7 @@ class MainActivity : AppCompatActivity() {
             appendLine("Segundo Plano (Sem Restrição Bateria): ${tag(batteryOk)}")
             appendLine("Proteção 2º plano (Acessibilidade 100%): ${if (KeepAliveAutomationService.isForegroundRunning) "Ativa" else "Inativa"}")
             appendLine("Localização (GPS): ${tag(locOk)}")
+            appendLine("Radares Fixos: ${if (s.radarAlertEnabled) "Ativo (${s.radarAlertDistanceMeters}m) · ${FixedRadarManager.buildStatusSummary(this@MainActivity)}" else "Desativado"}")
             appendLine("Leitor conectado agora: ${if (svcRunning) "Sim" else "Não"}")
             val ocrState = when {
                 ScreenCaptureOcrService.isCaptureActive ->

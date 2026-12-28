@@ -269,6 +269,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     @Volatile
     private var lastSpokenTimeMs: Long = 0L
 
+    @Volatile
+    private var lastRideSpeechMs: Long = 0L
+
     fun buildVerdictSpeechMessage(
         fareBRL: Double,
         verdict: RideVerdict,
@@ -327,6 +330,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         val queueMode = TextToSpeech.QUEUE_FLUSH
         lastSpokenMessage = message
         lastSpokenTimeMs = now
+        lastRideSpeechMs = now
         speakRaw(message, queueMode)
     }
 
@@ -345,6 +349,57 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
 
         val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 4_500L) {
+            TextToSpeech.QUEUE_ADD
+        } else {
+            TextToSpeech.QUEUE_FLUSH
+        }
+        lastSpokenMessage = message
+        lastSpokenTimeMs = now
+        lastRideSpeechMs = now
+        speakRaw(message, queueMode)
+    }
+
+    fun speakRadarAlert(
+        distanceMeters: Int,
+        maxSpeedKmh: Int,
+        radarId: String = "",
+        bypassCooldown: Boolean = false
+    ) {
+        val now = System.currentTimeMillis()
+        // Nunca atrapalha nem interrompe leitura de corrida recente
+        if (!bypassCooldown && (now - lastRideSpeechMs) < 3_500L) {
+            return
+        }
+        val stage = if (distanceMeters > 680) "far" else "near"
+        val effectiveKey = if (radarId.isNotBlank()) "radar|$radarId|$stage" else "radar|sample"
+        if (!bypassCooldown) {
+            val lastForRadar = recentSpokenByKey[effectiveKey] ?: 0L
+            if (lastForRadar > 0L && (now - lastForRadar) < 60_000L) {
+                return
+            }
+            recentSpokenByKey[effectiveKey] = now
+        }
+        val roundedDist = (((distanceMeters.coerceAtLeast(50)) + 25) / 50) * 50
+        val distPhrase = when {
+            roundedDist >= 1000 -> {
+                val km = roundedDist / 1000
+                val remM = roundedDist % 1000
+                if (remM == 0) {
+                    "a $km quilômetro"
+                } else {
+                    "a $km quilômetro e $remM metros"
+                }
+            }
+            roundedDist < 220 -> "à frente"
+            else -> "a $roundedDist metros"
+        }
+        val prefix = if (stage == "far") "Atenção, radar fixo" else "Radar fixo"
+        val message = if (maxSpeedKmh > 0) {
+            "$prefix $distPhrase, limite $maxSpeedKmh"
+        } else {
+            "$prefix $distPhrase"
+        }
+        val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 4_000L) {
             TextToSpeech.QUEUE_ADD
         } else {
             TextToSpeech.QUEUE_FLUSH

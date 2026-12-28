@@ -179,6 +179,7 @@ class KeepAliveAutomationService : Service() {
         }
 
         explicitStop = false
+        RadarMonitorController.syncState(applicationContext)
         return START_STICKY
     }
 
@@ -209,11 +210,27 @@ class KeepAliveAutomationService : Service() {
     private fun promoteToForeground(notification: Notification) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    RideNotificationHelper.KEEP_ALIVE_NOTIFICATION_ID,
-                    notification,
+                val settings = RideStorage.loadSettings(applicationContext)
+                val useLocationFgs = settings.radarAlertEnabled &&
+                    RadarMonitorController.hasLocationPermission(applicationContext)
+                val fgsTypes = if (useLocationFgs) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                } else {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
+                }
+                try {
+                    startForeground(
+                        RideNotificationHelper.KEEP_ALIVE_NOTIFICATION_ID,
+                        notification,
+                        fgsTypes
+                    )
+                } catch (_: SecurityException) {
+                    startForeground(
+                        RideNotificationHelper.KEEP_ALIVE_NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    )
+                }
             } else {
                 startForeground(RideNotificationHelper.KEEP_ALIVE_NOTIFICATION_ID, notification)
             }
@@ -231,6 +248,9 @@ class KeepAliveAutomationService : Service() {
 
     private fun stopForegroundAndSelf() {
         isForegroundRunning = false
+        if (!TabletSplitAccessibilityService.isServiceRunning) {
+            RadarMonitorController.stop()
+        }
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {
@@ -258,6 +278,7 @@ class KeepAliveAutomationService : Service() {
             if (autoAcceptActive) {
                 add(if (settings.autoAcceptScheduleEnabled) "Aceite por horário" else "Aceite auto")
             }
+            if (settings.radarAlertEnabled) add("Radares")
         }
         val title = if (activeFeatures.isEmpty()) {
             "CLICK CERTO · Segundo plano"
@@ -274,6 +295,8 @@ class KeepAliveAutomationService : Service() {
                 "Acessibilidade e aceite automático ativos em 2º plano."
             accessActive ->
                 "Leitor protegido em 2º plano (Uber, 99 e InDrive). Não fecha ao sair do app."
+            settings.radarAlertEnabled ->
+                "Monitoramento de radares fixos ativo em 2º plano via GPS."
             else ->
                 "Aguardando monitoramento."
         }

@@ -59,6 +59,15 @@ enum class PopupPosition {
     RIGHT
 }
 
+data class SpeedRadar(
+    val id: String,
+    val lat: Double,
+    val lon: Double,
+    val maxSpeedKmh: Int = 0,
+    val bearingDeg: Float? = null,
+    val source: String = "osm"
+)
+
 data class DriverSettings(
     val minPerKmGreen: Double = 2.0,
     val minPerKmYellow: Double = 1.5,
@@ -122,10 +131,18 @@ data class DriverSettings(
     val floatingBarKeepOpen: Boolean = false,
     val floatingBarKeepPlaying: Boolean = false,
     val voiceGender: String = "female", // "female" | "male"
-    val voiceVolumeBoost: Float = 1.5f   // 1.5f = +50% volume
+    val voiceVolumeBoost: Float = 1.5f,  // 1.5f = +50% volume
+    val radarAlertEnabled: Boolean = false,
+    val radarAlertDistanceMeters: Int = 400,
+    val radarPopupEnabled: Boolean = true,
+    val radarVoiceEnabled: Boolean = true,
+    val radarOnlyAboveLimit: Boolean = false,
+    val radarUpdateReminderEnabled: Boolean = true,
+    val radarBadgeXRatio: Float = 0.50f,
+    val radarBadgeYRatio: Float = 0.08f
 ) {
     fun hasAnyBackgroundAutomation(): Boolean =
-        clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled
+        clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled || radarAlertEnabled
 
     companion object {
         const val VEHICLE_COMBUSTION = "combustion"
@@ -688,7 +705,15 @@ object RideStorage {
                 floatingBarKeepOpen = json.optBoolean("floatingBarKeepOpen", false),
                 floatingBarKeepPlaying = json.optBoolean("floatingBarKeepPlaying", false),
                 voiceGender = json.optString("voiceGender", "female").let { if (it == "male") "male" else "female" },
-                voiceVolumeBoost = json.optDouble("voiceVolumeBoost", 1.5).toFloat().coerceIn(0.5f, 3.0f)
+                voiceVolumeBoost = json.optDouble("voiceVolumeBoost", 1.5).toFloat().coerceIn(0.5f, 3.0f),
+                radarAlertEnabled = json.optBoolean("radarAlertEnabled", false),
+                radarAlertDistanceMeters = json.optInt("radarAlertDistanceMeters", 400).coerceIn(200, 1000),
+                radarPopupEnabled = json.optBoolean("radarPopupEnabled", true),
+                radarVoiceEnabled = json.optBoolean("radarVoiceEnabled", true),
+                radarOnlyAboveLimit = json.optBoolean("radarOnlyAboveLimit", false),
+                radarUpdateReminderEnabled = json.optBoolean("radarUpdateReminderEnabled", true),
+                radarBadgeXRatio = json.optDouble("radarBadgeXRatio", 0.50).toFloat().coerceIn(0.02f, 0.95f),
+                radarBadgeYRatio = json.optDouble("radarBadgeYRatio", 0.08).toFloat().coerceIn(0.02f, 0.90f)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -795,6 +820,14 @@ object RideStorage {
             put("floatingBarKeepPlaying", settings.floatingBarKeepPlaying)
             put("voiceGender", if (settings.voiceGender == "male") "male" else "female")
             put("voiceVolumeBoost", settings.voiceVolumeBoost.toDouble())
+            put("radarAlertEnabled", settings.radarAlertEnabled)
+            put("radarAlertDistanceMeters", settings.radarAlertDistanceMeters.coerceIn(200, 1000))
+            put("radarPopupEnabled", settings.radarPopupEnabled)
+            put("radarVoiceEnabled", settings.radarVoiceEnabled)
+            put("radarOnlyAboveLimit", settings.radarOnlyAboveLimit)
+            put("radarUpdateReminderEnabled", settings.radarUpdateReminderEnabled)
+            put("radarBadgeXRatio", settings.radarBadgeXRatio.coerceIn(0.02f, 0.95f).toDouble())
+            put("radarBadgeYRatio", settings.radarBadgeYRatio.coerceIn(0.02f, 0.90f).toDouble())
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
                 hexArr.put(k)

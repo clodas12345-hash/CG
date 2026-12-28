@@ -1,0 +1,634 @@
+package com.rotalucro.app
+
+import android.content.Context
+import android.location.Location
+import android.os.SystemClock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+object FixedRadarManager {
+
+    private const val PREFS_NAME = "click_certo_radars"
+    private const val KEY_LAST_SYNC_MS = "last_sync_ms"
+    private const val KEY_LAST_SYNC_LAT = "last_sync_lat"
+    private const val KEY_LAST_SYNC_LON = "last_sync_lon"
+    private const val KEY_CUSTOM_RADARS = "custom_radars_json"
+    private const val KEY_IGNORED_IDS = "ignored_radar_ids"
+    private const val KEY_LAST_REMINDER_SHOWN_MS = "last_reminder_shown_ms"
+    private const val KEY_REMINDER_SNOOZED_UNTIL_MS = "reminder_snoozed_until_ms"
+    private const val CACHE_FILE_NAME = "fixed_radars_cache.json"
+
+    private const val SYNC_RADIUS_METERS = 65_000
+    private const val RESYNC_DISTANCE_METERS = 35_000f
+    private const val RESYNC_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val RETRY_COOLDOWN_MS = 5L * 60L * 1000L
+    private const val REMINDER_MIN_REPEAT_MS = 12L * 60L * 60L * 1000L
+
+    private val syncExecutor = Executors.newSingleThreadExecutor()
+    private val syncInProgress = AtomicBoolean(false)
+    private val loaded = AtomicBoolean(false)
+    private val indexLock = Any()
+
+    @Volatile
+    private var lastAttemptMonoMs: Long = 0L
+
+    @Volatile
+    private var lastSyncError: String? = null
+
+    @Volatile
+    private var osmRadars: List<SpeedRadar> = emptyList()
+
+    @Volatile
+    private var customRadars: List<SpeedRadar> = emptyList()
+
+    @Volatile
+    private var ignoredIds: Set<String> = emptySet()
+
+    @Volatile
+    private var gridIndex: Map<Long, List<SpeedRadar>> = emptyMap()
+
+    @Volatile
+    private var statusListener: (() -> Unit)? = null
+
+    private data class TrackedApproach(
+        val minDistMeters: Float,
+        val lastDistMeters: Float,
+        val updatedMonoMs: Long
+    )
+
+    private val approachByRadarId = ConcurrentHashMap<String, TrackedApproach>()
+
+    data class RadarMatch(
+        val radar: SpeedRadar,
+        val distanceMeters: Int,
+        val currentSpeedKmh: Int
+    )
+
+    fun setStatusListener(listener: (() -> Unit)?) {
+        statusListener = listener
+    }
+
+    fun isSyncing(): Boolean = syncInProgress.get()
+
+    fun ensureLoaded(context: Context) {
+        if (loaded.get()) return
+        synchronized(indexLock) {
+            if (loaded.get()) return
+            val appCtx = context.applicationContext
+            osmRadars = loadOsmCache(appCtx)
+            customRadars = loadCustomRadars(appCtx)
+            ignoredIds = loadIgnoredIds(appCtx)
+            rebuildSpatialIndexLocked()
+            loaded.set(true)
+        }
+    }
+
+    fun syncFromOsmIfNeeded(
+        context: Context,
+        lat: Double,
+        lon: Double,
+        force: Boolean = false,
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastSyncMs = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+        val hasCenter = prefs.contains(KEY_LAST_SYNC_LAT) && prefs.contains(KEY_LAST_SYNC_LON)
+        val nowWall = System.currentTimeMillis()
+        val nowMono = SystemClock.elapsedRealtime()
+
+        if (!force && hasCenter && osmRadars.isNotEmpty()) {
+            val prevLat = prefs.getFloat(KEY_LAST_SYNC_LAT, 0f).toDouble()
+            val prevLon = prefs.getFloat(KEY_LAST_SYNC_LON, 0f).toDouble()
+            val distRes = FloatArray(1)
+            Location.distanceBetween(prevLat, prevLon, lat, lon, distRes)
+            val ageMs = nowWall - lastSyncMs
+            if (ageMs in 0L until RESYNC_MAX_AGE_MS && distRes[0] < RESYNC_DISTANCE_METERS) {
+                onComplete?.invoke(true, buildStatusSummary(appCtx))
+                return
+            }
+        }
+        if (!force && lastAttemptMonoMs > 0L && (nowMono - lastAttemptMonoMs) < RETRY_COOLDOWN_MS) {
+            onComplete?.invoke(false, buildStatusSummary(appCtx))
+            return
+        }
+        if (!syncInProgress.compareAndSet(false, true)) {
+            onComplete?.invoke(false, "Atualização de radares em andamento...")
+            return
+        }
+        lastAttemptMonoMs = nowMono
+        notifyListener()
+
+        syncExecutor.execute {
+            try {
+                val downloaded = fetchRadarsFromOverpass(lat, lon)
+                synchronized(indexLock) {
+                    osmRadars = downloaded
+                    saveOsmCache(appCtx, downloaded)
+                    prefs.edit()
+                        .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+                        .putFloat(KEY_LAST_SYNC_LAT, lat.toFloat())
+                        .putFloat(KEY_LAST_SYNC_LON, lon.toFloat())
+                        .putLong(KEY_REMINDER_SNOOZED_UNTIL_MS, 0L)
+                        .apply()
+                    rebuildSpatialIndexLocked()
+                    loaded.set(true)
+                }
+                lastSyncError = null
+                ClickCertoDiagLog.log("RADAR", "Base regional atualizada: ${downloaded.size} radares fixos em 65 km")
+                onComplete?.invoke(true, "${downloaded.size} radares fixos carregados")
+            } catch (t: Throwable) {
+                lastSyncError = t.javaClass.simpleName
+                ClickCertoDiagLog.logThrottled(
+                    key = "radar_sync_err",
+                    tag = "RADAR",
+                    message = "Falha ao atualizar radares OSM: ${t.javaClass.simpleName}: ${t.message?.take(60).orEmpty()}",
+                    minIntervalMs = 8_000L
+                )
+                onComplete?.invoke(false, "Falha ao baixar radares (${t.javaClass.simpleName})")
+            } finally {
+                syncInProgress.set(false)
+                notifyListener()
+            }
+        }
+    }
+
+    fun addCustomRadar(
+        context: Context,
+        lat: Double,
+        lon: Double,
+        maxSpeedKmh: Int,
+        bearingDeg: Float? = null
+    ): SpeedRadar {
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        val item = SpeedRadar(
+            id = "custom_${System.currentTimeMillis()}",
+            lat = lat,
+            lon = lon,
+            maxSpeedKmh = maxSpeedKmh.coerceIn(0, 140),
+            bearingDeg = bearingDeg?.let { normalizeDeg(it) },
+            source = "custom"
+        )
+        synchronized(indexLock) {
+            val next = (customRadars + item).takeLast(500)
+            customRadars = next
+            saveCustomRadars(appCtx, next)
+            rebuildSpatialIndexLocked()
+        }
+        ClickCertoDiagLog.log("RADAR", "Radar manual adicionado (limite=${item.maxSpeedKmh} km/h)")
+        notifyListener()
+        return item
+    }
+
+    fun ignoreRadar(context: Context, radarId: String) {
+        if (radarId.isBlank() || radarId == "sample") return
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        synchronized(indexLock) {
+            if (radarId.startsWith("custom_")) {
+                val nextCustom = customRadars.filterNot { it.id == radarId }
+                customRadars = nextCustom
+                saveCustomRadars(appCtx, nextCustom)
+            } else {
+                val nextIgnored = (ignoredIds + radarId).toMutableSet()
+                ignoredIds = nextIgnored
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putStringSet(KEY_IGNORED_IDS, nextIgnored)
+                    .apply()
+            }
+            approachByRadarId.remove(radarId)
+            rebuildSpatialIndexLocked()
+        }
+        ClickCertoDiagLog.log("RADAR", "Radar ignorado/removido: $radarId")
+        notifyListener()
+    }
+
+    fun findNearestApproachingRadar(
+        context: Context,
+        location: Location,
+        alertDistanceMeters: Int
+    ): RadarMatch? {
+        ensureLoaded(context.applicationContext)
+        val index = gridIndex
+        if (index.isEmpty()) return null
+
+        val lat = location.latitude
+        val lon = location.longitude
+        val baseLatCell = floor(lat * 100.0).toInt()
+        val baseLonCell = floor(lon * 100.0).toInt()
+
+        val hasReliableBearing = location.hasBearing() && (!location.hasSpeed() || location.speed >= 2.6f)
+        val driverBearing = if (hasReliableBearing) normalizeDeg(location.bearing) else 0f
+        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt().coerceAtLeast(0) else 0
+        val maxDist = computeEffectiveAlertDistance(alertDistanceMeters, speedKmh).toFloat()
+        val nowMono = SystemClock.elapsedRealtime()
+
+        // Limpa rastros antigos para manter memória mínima
+        if (approachByRadarId.size > 60) {
+            val it = approachByRadarId.entries.iterator()
+            while (it.hasNext()) {
+                if ((nowMono - it.next().value.updatedMonoMs) >= 45_000L) {
+                    it.remove()
+                }
+            }
+        }
+
+        val results = FloatArray(2)
+        var bestMatch: RadarMatch? = null
+        var bestDist = Float.MAX_VALUE
+
+        for (dLat in -2..2) {
+            for (dLon in -2..2) {
+                val cell = index[cellKey(baseLatCell + dLat, baseLonCell + dLon)] ?: continue
+                for (radar in cell) {
+                    Location.distanceBetween(lat, lon, radar.lat, radar.lon, results)
+                    val dist = results[0]
+                    if (dist > maxDist) {
+                        val old = approachByRadarId[radar.id]
+                        if (old != null && dist > maxDist + 140f) {
+                            approachByRadarId.remove(radar.id)
+                        }
+                        continue
+                    }
+
+                    val bearingToRadar = normalizeDeg(results[1])
+                    if (hasReliableBearing) {
+                        val aheadDiff = angleDiffDeg(driverBearing, bearingToRadar)
+                        // Ignora radares atrás do carro ou fora do cone frontal (±52°)
+                        if (dist > 28f && aheadDiff > 52f) {
+                            continue
+                        }
+                        // Filtro lateral: evita apitar para radar de via paralela distante > 45m do eixo
+                        val crossTrack = dist * sin(Math.toRadians(aheadDiff.toDouble()))
+                        if (dist > 45f && abs(crossTrack) > 45.0) {
+                            continue
+                        }
+                        // Se o radar tem direção cadastrada no OSM, valida o sentido da via
+                        val rBearing = radar.bearingDeg
+                        if (rBearing != null && angleDiffDeg(driverBearing, rBearing) > 68f) {
+                            continue
+                        }
+                    }
+
+                    val prev = approachByRadarId[radar.id]
+                    val nextMin = if (prev == null) dist else minOf(prev.minDistMeters, dist)
+                    // Se já passou do radar e está se afastando (> 22m além do ponto mais próximo), encerra o alerta
+                    val movingAwayAfterPass = prev != null &&
+                        dist > (prev.minDistMeters + 22f) &&
+                        dist > (prev.lastDistMeters + 8f)
+                    if (movingAwayAfterPass) {
+                        continue
+                    }
+                    approachByRadarId[radar.id] = TrackedApproach(
+                        minDistMeters = nextMin,
+                        lastDistMeters = dist,
+                        updatedMonoMs = nowMono
+                    )
+
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        bestMatch = RadarMatch(
+                            radar = radar,
+                            distanceMeters = dist.roundToInt().coerceAtLeast(10),
+                            currentSpeedKmh = speedKmh
+                        )
+                    }
+                }
+            }
+        }
+        return bestMatch
+    }
+
+    fun computeEffectiveAlertDistance(baseDistanceMeters: Int, speedKmh: Int): Int {
+        val base = baseDistanceMeters.coerceIn(200, 1000)
+        val dynamicForSpeed = when {
+            speedKmh >= 115 -> 1400
+            speedKmh >= 100 -> 1150
+            speedKmh >= 85 -> 900
+            speedKmh >= 70 -> 700
+            speedKmh >= 55 -> 550
+            else -> base
+        }
+        return maxOf(base, dynamicForSpeed).coerceAtMost(1500)
+    }
+
+    fun getUpdateReminderMessage(context: Context, ignoreCooldown: Boolean = false): String? {
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val nowWall = System.currentTimeMillis()
+        val snoozedUntil = prefs.getLong(KEY_REMINDER_SNOOZED_UNTIL_MS, 0L)
+        if (!ignoreCooldown && snoozedUntil > nowWall) {
+            return null
+        }
+        val lastShown = prefs.getLong(KEY_LAST_REMINDER_SHOWN_MS, 0L)
+        if (!ignoreCooldown && lastShown > 0L && (nowWall - lastShown) < REMINDER_MIN_REPEAT_MS) {
+            return null
+        }
+        val lastSyncMs = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+        if (osmRadars.isEmpty()) {
+            return "Sua base local de radares fixos está vazia. Atualize agora com GPS e internet para receber os avisos na pista."
+        }
+        if (lastSyncMs <= 0L) {
+            return "Atualize a base de radares fixos da sua região para garantir novos radares cadastrados."
+        }
+        val ageMs = nowWall - lastSyncMs
+        if (ageMs >= RESYNC_MAX_AGE_MS) {
+            val days = (ageMs / (24L * 60L * 60L * 1000L)).coerceAtLeast(7L)
+            return "Sua base de radares está há $days dias sem atualizar. Recomendamos atualizar para incluir radares novos."
+        }
+        return null
+    }
+
+    fun markReminderShown(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_REMINDER_SHOWN_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun snoozeReminder(context: Context, hours: Int = 24) {
+        val until = System.currentTimeMillis() + (hours.coerceIn(1, 336) * 3_600_000L)
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_REMINDER_SNOOZED_UNTIL_MS, until)
+            .putLong(KEY_LAST_REMINDER_SHOWN_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun buildStatusSummary(context: Context): String {
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+        if (syncInProgress.get()) {
+            return "Atualizando radares fixos da região..."
+        }
+        val osmCount = osmRadars.size
+        val customCount = customRadars.size
+        val total = osmCount + customCount
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastSyncMs = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+        if (total == 0) {
+            val err = lastSyncError
+            return if (!err.isNullOrBlank()) {
+                "Sem radares em cache (último erro: $err) — toque em Atualizar base"
+            } else {
+                "Base vazia — ative o GPS e toque em Atualizar base"
+            }
+        }
+        val ageText = if (lastSyncMs > 0L) {
+            val hours = ((System.currentTimeMillis() - lastSyncMs) / 3_600_000L).coerceAtLeast(0L)
+            when {
+                hours < 1L -> "atualizado agora"
+                hours < 24L -> "atualizado há ${hours}h"
+                else -> "atualizado há ${hours / 24L}d"
+            }
+        } else {
+            "cache local"
+        }
+        val customPart = if (customCount > 0) " + $customCount manual(is)" else ""
+        return "Base ativa: $osmCount fixos$customPart ($ageText)"
+    }
+
+    private fun fetchRadarsFromOverpass(lat: Double, lon: Double): List<SpeedRadar> {
+        val query = String.format(
+            Locale.US,
+            "[out:json][timeout:18];node[\"highway\"=\"speed_camera\"](around:%d,%.5f,%.5f);out body;",
+            SYNC_RADIUS_METERS,
+            lat,
+            lon
+        )
+        val encoded = "data=" + URLEncoder.encode(query, "UTF-8")
+        val endpoints = listOf(
+            "https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter"
+        )
+        var lastException: Throwable? = null
+        for (endpoint in endpoints) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 12_000
+                    readTimeout = 20_000
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                    setRequestProperty("User-Agent", "ClickCertoAndroid/1.0")
+                }
+                conn.outputStream.use { it.write(encoded.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw IllegalStateException("HTTP $code")
+                }
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                return parseOverpassJson(body)
+            } catch (t: Throwable) {
+                lastException = t
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        throw lastException ?: IllegalStateException("Falha Overpass")
+    }
+
+    private fun parseOverpassJson(raw: String): List<SpeedRadar> {
+        val root = JSONObject(raw)
+        val elements = root.optJSONArray("elements") ?: return emptyList()
+        val list = ArrayList<SpeedRadar>(elements.length())
+        for (i in 0 until elements.length()) {
+            val obj = elements.optJSONObject(i) ?: continue
+            val id = obj.optLong("id", 0L)
+            if (id <= 0L) continue
+            val lat = obj.optDouble("lat", Double.NaN)
+            val lon = obj.optDouble("lon", Double.NaN)
+            if (lat.isNaN() || lon.isNaN()) continue
+            val tags = obj.optJSONObject("tags")
+            val maxSpeed = parseMaxSpeedKmh(tags?.optString("maxspeed"))
+            val bearing = parseDirectionDeg(tags?.optString("direction"))
+            list.add(
+                SpeedRadar(
+                    id = "osm_$id",
+                    lat = lat,
+                    lon = lon,
+                    maxSpeedKmh = maxSpeed,
+                    bearingDeg = bearing,
+                    source = "osm"
+                )
+            )
+        }
+        return list
+    }
+
+    private fun parseMaxSpeedKmh(raw: String?): Int {
+        if (raw.isNullOrBlank()) return 0
+        val lower = raw.trim().lowercase(Locale.ROOT)
+        val match = Regex("""(\d{2,3})""").find(lower) ?: return 0
+        val num = match.groupValues[1].toIntOrNull() ?: return 0
+        val kmh = if (lower.contains("mph")) (num * 1.60934).roundToInt() else num
+        return if (kmh in 20..140) kmh else 0
+    }
+
+    private fun parseDirectionDeg(raw: String?): Float? {
+        if (raw.isNullOrBlank()) return null
+        val s = raw.trim().uppercase(Locale.ROOT)
+        s.toFloatOrNull()?.let { return normalizeDeg(it) }
+        return when (s) {
+            "N", "NORTH" -> 0f
+            "NNE" -> 22.5f
+            "NE" -> 45f
+            "ENE" -> 67.5f
+            "E", "EAST" -> 90f
+            "ESE" -> 112.5f
+            "SE" -> 135f
+            "SSE" -> 157.5f
+            "S", "SOUTH" -> 180f
+            "SSW" -> 202.5f
+            "SW" -> 225f
+            "WSW" -> 247.5f
+            "W", "WEST" -> 270f
+            "WNW" -> 292.5f
+            "NW" -> 315f
+            "NNW" -> 337.5f
+            else -> null
+        }
+    }
+
+    private fun rebuildSpatialIndexLocked() {
+        val ignored = ignoredIds
+        val map = HashMap<Long, MutableList<SpeedRadar>>()
+        fun insertAll(list: List<SpeedRadar>) {
+            for (r in list) {
+                if (r.id in ignored) continue
+                val key = cellKey(floor(r.lat * 100.0).toInt(), floor(r.lon * 100.0).toInt())
+                map.getOrPut(key) { mutableListOf() }.add(r)
+            }
+        }
+        insertAll(osmRadars)
+        insertAll(customRadars)
+        gridIndex = map
+    }
+
+    private fun cellKey(latCell: Int, lonCell: Int): Long {
+        return (latCell.toLong() shl 32) xor (lonCell.toLong() and 0xFFFFFFFFL)
+    }
+
+    private fun normalizeDeg(deg: Float): Float {
+        val m = deg % 360f
+        return if (m < 0f) m + 360f else m
+    }
+
+    private fun angleDiffDeg(a: Float, b: Float): Float {
+        var diff = abs(normalizeDeg(a) - normalizeDeg(b))
+        if (diff > 180f) diff = 360f - diff
+        return diff
+    }
+
+    private fun loadOsmCache(context: Context): List<SpeedRadar> {
+        return try {
+            val file = File(context.filesDir, CACHE_FILE_NAME)
+            if (!file.exists()) return emptyList()
+            parseCompactArray(file.readText(Charsets.UTF_8), defaultSource = "osm")
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun saveOsmCache(context: Context, list: List<SpeedRadar>) {
+        try {
+            val file = File(context.filesDir, CACHE_FILE_NAME)
+            file.writeText(encodeCompactArray(list), Charsets.UTF_8)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadCustomRadars(context: Context): List<SpeedRadar> {
+        return try {
+            val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_CUSTOM_RADARS, null) ?: return emptyList()
+            parseCompactArray(raw, defaultSource = "custom")
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun saveCustomRadars(context: Context, list: List<SpeedRadar>) {
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_CUSTOM_RADARS, encodeCompactArray(list))
+                .apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadIgnoredIds(context: Context): Set<String> {
+        return try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getStringSet(KEY_IGNORED_IDS, emptySet())
+                ?.toSet()
+                ?: emptySet()
+        } catch (_: Throwable) {
+            emptySet()
+        }
+    }
+
+    private fun encodeCompactArray(list: List<SpeedRadar>): String {
+        val arr = JSONArray()
+        for (r in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("lat", r.lat)
+                    put("lon", r.lon)
+                    if (r.maxSpeedKmh > 0) put("spd", r.maxSpeedKmh)
+                    r.bearingDeg?.let { put("dir", it.toDouble()) }
+                    if (r.source != "osm") put("src", r.source)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseCompactArray(raw: String, defaultSource: String): List<SpeedRadar> {
+        val arr = JSONArray(raw)
+        val out = ArrayList<SpeedRadar>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val lat = obj.optDouble("lat", Double.NaN)
+            val lon = obj.optDouble("lon", Double.NaN)
+            if (lat.isNaN() || lon.isNaN()) continue
+            val spd = obj.optInt("spd", 0).coerceIn(0, 140)
+            val dir = if (obj.has("dir")) obj.optDouble("dir").toFloat() else null
+            val src = obj.optString("src", defaultSource)
+            out.add(SpeedRadar(id = id, lat = lat, lon = lon, maxSpeedKmh = spd, bearingDeg = dir, source = src))
+        }
+        return out
+    }
+
+    private fun notifyListener() {
+        statusListener?.invoke()
+    }
+}
