@@ -133,7 +133,7 @@ object RadarMonitorController {
             radarId = "sample",
             distanceMeters = settings.radarAlertDistanceMeters,
             maxSpeedKmh = 60,
-            currentSpeedKmh = 58
+            currentSpeedKmh = 72
         )
         if (settings.radarVoiceEnabled) {
             (voiceSpeaker ?: voiceSpeakerRef)?.speakRadarAlert(
