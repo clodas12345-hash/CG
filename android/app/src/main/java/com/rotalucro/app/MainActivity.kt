@@ -1675,11 +1675,13 @@ class MainActivity : AppCompatActivity() {
             binding.scrollTabClicador.visibility = if (tab == 2) View.VISIBLE else View.GONE
             binding.scrollTabHistorico.visibility = if (tab == 3) View.VISIBLE else View.GONE
             binding.scrollTabCalor.visibility = if (tab == 4) View.VISIBLE else View.GONE
+            binding.scrollTabRadar.visibility = if (tab == 5) View.VISIBLE else View.GONE
 
             styleNavItem(binding.ivNavGanhos, binding.tvNavGanhos, tab == 1)
             styleNavItem(binding.ivNavClicador, binding.tvNavClicador, tab == 2)
             styleNavItem(binding.ivNavHistorico, binding.tvNavHistorico, tab == 3)
             styleNavItem(binding.ivNavCalor, binding.tvNavCalor, tab == 4)
+            styleNavItem(binding.ivNavRadar, binding.tvNavRadar, tab == 5)
 
             if (tab != 4) {
                 binding.hexHeatmapView.onPause()
@@ -1741,6 +1743,7 @@ class MainActivity : AppCompatActivity() {
         binding.navClicador.setOnClickListener { selectTab(2) }
         binding.navHistorico.setOnClickListener { selectTab(3) }
         binding.navCalor.setOnClickListener { selectTab(4) }
+        binding.navRadar.setOnClickListener { selectTab(5) }
 
         selectTab(1)
     }
@@ -2190,6 +2193,12 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnClicadorOpenAutoAccept.setOnClickListener {
             calorSubTab = "auto"
+            binding.navCalor.performClick()
+            updateSubTabUi()
+        }
+
+        binding.btnRadarOpenRiskAreas.setOnClickListener {
+            calorSubTab = "risk"
             binding.navCalor.performClick()
             updateSubTabUi()
         }
@@ -4825,7 +4834,8 @@ class MainActivity : AppCompatActivity() {
             binding.scrollTabGanhos,
             binding.scrollTabClicador,
             binding.scrollTabHistorico,
-            binding.scrollTabCalor
+            binding.scrollTabCalor,
+            binding.scrollTabRadar
         )
         scrollTabs.forEach { sv ->
             sv.clipToPadding = false

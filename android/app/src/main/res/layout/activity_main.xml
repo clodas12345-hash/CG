@@ -1212,6 +1212,55 @@
                         android:paddingHorizontal="10dp" />
                 </LinearLayout>
 
+                <Button
+                    android:id="@+id/btnSaveConfigGanhos"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="16dp"
+                    android:backgroundTint="#059669"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Salvar Ganhos e Pop-up"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="12dp" />
+
+            </LinearLayout>
+        </ScrollView>
+
+        <!-- TAB 5: RADAR E ALERTAS GPS -->
+        <ScrollView
+            android:id="@+id/scrollTabRadar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:overScrollMode="never"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Radar e Alertas GPS"
+                    android:textColor="#FFFFFF"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Radares fixos, velocímetro na tela e rodízio de SP em um só lugar. Tudo salva automaticamente."
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp" />
+
                 <!-- Alerta Extra de Radares Fixos (GPS) -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -1409,15 +1458,15 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     android:background="@drawable/bg_dark_card"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:padding="14dp">
 
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
                         android:layout_marginEnd="10dp"
+                        android:layout_weight="1"
                         android:orientation="vertical">
 
                         <TextView
@@ -1530,20 +1579,56 @@
                         android:textSize="11.5sp" />
                 </LinearLayout>
 
-                <Button
-                    android:id="@+id/btnSaveConfigGanhos"
+                <!-- Atalho rápido para Áreas de Risco (no Mapa de Calor) -->
+                <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
-                    android:layout_marginTop="16dp"
-                    android:backgroundTint="#059669"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:text="Salvar Ganhos e Pop-up"
-                    android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp"
-                    android:textStyle="bold"
-                    app:cornerRadius="12dp" />
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_dark_card"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="14dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Áreas de Risco no Mapa"
+                            android:textColor="#FFFFFF"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Gerencie zonas de alerta e bloqueio visual direto no mapa."
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btnRadarOpenRiskAreas"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:background="@drawable/bg_btn_outline_slate"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="12dp"
+                        android:text="Abrir"
+                        android:textAllCaps="false"
+                        android:textColor="#FCA5A5"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@null" />
+                </LinearLayout>
 
             </LinearLayout>
         </ScrollView>
@@ -1681,7 +1766,7 @@
                                 android:insetBottom="0dp"
                                 android:minWidth="0dp"
                                 android:paddingHorizontal="10dp"
-                                android:text="Metas e Mapa SP"
+                                android:text="Regras e Mapa SP"
                                 android:textAllCaps="false"
                                 android:textColor="#6EE7B7"
                                 android:textSize="11sp"
@@ -4422,9 +4507,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="Ganhos"
                 android:textColor="#34D399"
-                android:textSize="10sp"
+                android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -4442,7 +4529,7 @@
                 android:id="@+id/ivNavClicador"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
-                android:contentDescription="Clicador"
+                android:contentDescription="Clique"
                 android:src="@drawable/ic_nav_clicker"
                 app:tint="#94A3B8" />
 
@@ -4451,9 +4538,42 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Clicador"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Clique"
                 android:textColor="#94A3B8"
-                android:textSize="10sp"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navRadar"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivNavRadar"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="Radar"
+                android:src="@drawable/ic_nav_radar"
+                app:tint="#94A3B8" />
+
+            <TextView
+                android:id="@+id/tvNavRadar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Radar"
+                android:textColor="#94A3B8"
+                android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -4480,9 +4600,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="Calor"
                 android:textColor="#94A3B8"
-                android:textSize="10sp"
+                android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -4509,9 +4631,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="Histórico"
                 android:textColor="#94A3B8"
-                android:textSize="10sp"
+                android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
