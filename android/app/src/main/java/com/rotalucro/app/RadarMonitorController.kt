@@ -255,6 +255,7 @@ object RadarMonitorController {
                 maxSpeedKmh = limit,
                 currentSpeedKmh = match.currentSpeedKmh,
                 isConfirmed = FixedRadarManager.isRadarConfirmed(match.radar.id),
+                showVoteButtons = !FixedRadarManager.isRadarFullyConfirmed(match.radar.id),
                 onConfirmRadar = { confirmedId ->
                     FixedRadarManager.confirmRadar(ctx, confirmedId)
                 },

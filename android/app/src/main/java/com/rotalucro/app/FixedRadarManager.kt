@@ -29,6 +29,8 @@ object FixedRadarManager {
     private const val KEY_CUSTOM_RADARS = "custom_radars_json"
     private const val KEY_IGNORED_IDS = "ignored_radar_ids"
     private const val KEY_CONFIRMED_IDS = "confirmed_radar_ids"
+    private const val KEY_CONFIRM_COUNTS_JSON = "radar_confirm_counts_json"
+    private const val KEY_REJECT_COUNTS_JSON = "radar_reject_counts_json"
     private const val KEY_FILTER_VERSION = "radar_filter_version"
     private const val KEY_LAST_REMINDER_SHOWN_MS = "last_reminder_shown_ms"
     private const val KEY_REMINDER_SNOOZED_UNTIL_MS = "reminder_snoozed_until_ms"
@@ -40,6 +42,7 @@ object FixedRadarManager {
     private const val RESYNC_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
     private const val RETRY_COOLDOWN_MS = 5L * 60L * 1000L
     private const val REMINDER_MIN_REPEAT_MS = 12L * 60L * 60L * 1000L
+    private const val REJECT_ONCE_COOLDOWN_MS = 180_000L
 
     private val syncExecutor = Executors.newSingleThreadExecutor()
     private val syncInProgress = AtomicBoolean(false)
@@ -81,6 +84,9 @@ object FixedRadarManager {
     )
 
     private val approachByRadarId = ConcurrentHashMap<String, TrackedApproach>()
+    private val confirmCounts = ConcurrentHashMap<String, Int>()
+    private val rejectCounts = ConcurrentHashMap<String, Int>()
+    private val temporarySkipUntilMono = ConcurrentHashMap<String, Long>()
 
     data class RadarMatch(
         val radar: SpeedRadar,
@@ -103,6 +109,15 @@ object FixedRadarManager {
             customRadars = loadCustomRadars(appCtx)
             ignoredIds = loadIgnoredIds(appCtx)
             confirmedIds = loadConfirmedIds(appCtx)
+            confirmCounts.clear()
+            confirmCounts.putAll(loadCountMap(appCtx, KEY_CONFIRM_COUNTS_JSON))
+            for (legacyId in confirmedIds) {
+                if ((confirmCounts[legacyId] ?: 0) <= 0) {
+                    confirmCounts[legacyId] = 1
+                }
+            }
+            rejectCounts.clear()
+            rejectCounts.putAll(loadCountMap(appCtx, KEY_REJECT_COUNTS_JSON))
             activeFilterVersion = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getInt(KEY_FILTER_VERSION, 1)
             rebuildSpatialIndexLocked()
@@ -214,19 +229,32 @@ object FixedRadarManager {
 
     fun isRadarConfirmed(radarId: String): Boolean {
         if (radarId.isBlank() || radarId == "sample") return false
-        return radarId in confirmedIds
+        return (confirmCounts[radarId] ?: 0) >= 1 || radarId in confirmedIds
     }
 
-    fun confirmRadar(context: Context, radarId: String) {
-        if (radarId.isBlank() || radarId == "sample") return
+    fun isRadarFullyConfirmed(radarId: String): Boolean {
+        if (radarId.isBlank() || radarId == "sample") return false
+        return (confirmCounts[radarId] ?: 0) >= 2
+    }
+
+    fun confirmRadar(context: Context, radarId: String): Int {
+        if (radarId.isBlank() || radarId == "sample") return 0
         val appCtx = context.applicationContext
         ensureLoaded(appCtx)
+        var newCount = 1
         synchronized(indexLock) {
+            newCount = ((confirmCounts[radarId] ?: 0) + 1).coerceAtMost(100)
+            confirmCounts[radarId] = newCount
+            rejectCounts.remove(radarId)
+            temporarySkipUntilMono.remove(radarId)
+
             val nextConfirmed = (confirmedIds + radarId).toSet()
             confirmedIds = nextConfirmed
             val editor = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putStringSet(KEY_CONFIRMED_IDS, nextConfirmed)
+                .putString(KEY_CONFIRM_COUNTS_JSON, encodeCountMap(confirmCounts))
+                .putString(KEY_REJECT_COUNTS_JSON, encodeCountMap(rejectCounts))
             if (radarId in ignoredIds) {
                 val nextIgnored = (ignoredIds - radarId).toSet()
                 ignoredIds = nextIgnored
@@ -235,36 +263,58 @@ object FixedRadarManager {
             }
             editor.apply()
         }
-        ClickCertoDiagLog.log("RADAR", "Radar confirmado (existe): $radarId")
+        ClickCertoDiagLog.log("RADAR", "Radar confirmado (${newCount}x): $radarId")
         notifyListener()
+        return newCount
     }
 
-    fun ignoreRadar(context: Context, radarId: String) {
-        if (radarId.isBlank() || radarId == "sample") return
+    fun ignoreRadar(context: Context, radarId: String): Int {
+        if (radarId.isBlank() || radarId == "sample") return 0
         val appCtx = context.applicationContext
         ensureLoaded(appCtx)
+        var newRejectCount = 1
         synchronized(indexLock) {
+            newRejectCount = ((rejectCounts[radarId] ?: 0) + 1).coerceAtMost(100)
+            confirmCounts.remove(radarId)
+
             val editor = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             if (radarId in confirmedIds) {
                 val nextConfirmed = (confirmedIds - radarId).toSet()
                 confirmedIds = nextConfirmed
                 editor.putStringSet(KEY_CONFIRMED_IDS, nextConfirmed)
             }
-            if (radarId.startsWith("custom_")) {
-                val nextCustom = customRadars.filterNot { it.id == radarId }
-                customRadars = nextCustom
-                saveCustomRadars(appCtx, nextCustom)
+
+            if (newRejectCount >= 2) {
+                rejectCounts.remove(radarId)
+                temporarySkipUntilMono.remove(radarId)
+                if (radarId.startsWith("custom_")) {
+                    val nextCustom = customRadars.filterNot { it.id == radarId }
+                    customRadars = nextCustom
+                    saveCustomRadars(appCtx, nextCustom)
+                } else {
+                    val nextIgnored = (ignoredIds + radarId).toSet()
+                    ignoredIds = nextIgnored
+                    editor.putStringSet(KEY_IGNORED_IDS, nextIgnored)
+                }
+                approachByRadarId.remove(radarId)
+                rebuildSpatialIndexLocked()
             } else {
-                val nextIgnored = (ignoredIds + radarId).toSet()
-                ignoredIds = nextIgnored
-                editor.putStringSet(KEY_IGNORED_IDS, nextIgnored)
+                rejectCounts[radarId] = newRejectCount
+                temporarySkipUntilMono[radarId] = SystemClock.elapsedRealtime() + REJECT_ONCE_COOLDOWN_MS
+                approachByRadarId.remove(radarId)
             }
+
+            editor.putString(KEY_CONFIRM_COUNTS_JSON, encodeCountMap(confirmCounts))
+            editor.putString(KEY_REJECT_COUNTS_JSON, encodeCountMap(rejectCounts))
             editor.apply()
-            approachByRadarId.remove(radarId)
-            rebuildSpatialIndexLocked()
         }
-        ClickCertoDiagLog.log("RADAR", "Radar marcado como inexistente (ocultado): $radarId")
+        if (newRejectCount >= 2) {
+            ClickCertoDiagLog.log("RADAR", "Radar negado 2x — ocultado permanentemente: $radarId")
+        } else {
+            ClickCertoDiagLog.log("RADAR", "Radar negado 1x — ocultado nesta passagem: $radarId")
+        }
         notifyListener()
+        return newRejectCount
     }
 
     fun findNearestApproachingRadar(
@@ -306,6 +356,11 @@ object FixedRadarManager {
             for (dLon in -2..2) {
                 val cell = index[cellKey(baseLatCell + dLat, baseLonCell + dLon)] ?: continue
                 for (radar in cell) {
+                    val skipUntil = temporarySkipUntilMono[radar.id] ?: 0L
+                    if (skipUntil > 0L) {
+                        if (nowMono < skipUntil) continue
+                        temporarySkipUntilMono.remove(radar.id)
+                    }
                     Location.distanceBetween(lat, lon, radar.lat, radar.lon, results)
                     val dist = results[0]
                     val prev = approachByRadarId[radar.id]
@@ -767,6 +822,34 @@ object FixedRadarManager {
         } catch (_: Throwable) {
             emptySet()
         }
+    }
+
+    private fun loadCountMap(context: Context, key: String): Map<String, Int> {
+        return try {
+            val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(key, null) ?: return emptyMap()
+            val obj = JSONObject(raw)
+            val out = HashMap<String, Int>(obj.length())
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optInt(k, 0)
+                if (k.isNotBlank() && v > 0) out[k] = v
+            }
+            out
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    private fun encodeCountMap(map: Map<String, Int>): String {
+        val obj = JSONObject()
+        for ((k, v) in map) {
+            if (k.isNotBlank() && v > 0) {
+                obj.put(k, v)
+            }
+        }
+        return obj.toString()
     }
 
     private fun encodeCompactArray(list: List<SpeedRadar>): String {

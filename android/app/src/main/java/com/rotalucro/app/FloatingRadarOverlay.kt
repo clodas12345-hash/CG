@@ -41,11 +41,16 @@ class FloatingRadarOverlay(private val context: Context) {
     private var tvDistance: TextView? = null
     private var tvCurrentSpeed: TextView? = null
     private var btnConfirmView: TextView? = null
+    private var btnRowView: LinearLayout? = null
     private var overLimitAnimator: AnimatorSet? = null
     private var currentRadarId: String = ""
     private var currentConfirmed: Boolean = false
+    private var currentShowVoteButtons: Boolean = true
     private var confirmFeedbackUntilMono: Long = 0L
     private var isShowingReminder: Boolean = false
+    private var lastDistanceMeters: Int = 0
+    private var lastMaxSpeedKmh: Int = 0
+    private var lastCurrentSpeedKmh: Int = 0
 
     private val autoHideRunnable = Runnable { hideImmediate() }
 
@@ -68,6 +73,7 @@ class FloatingRadarOverlay(private val context: Context) {
         maxSpeedKmh: Int,
         currentSpeedKmh: Int,
         isConfirmed: Boolean = false,
+        showVoteButtons: Boolean = true,
         onConfirmRadar: ((String) -> Unit)? = null,
         onIgnoreRadar: ((String) -> Unit)? = null
     ) {
@@ -77,13 +83,18 @@ class FloatingRadarOverlay(private val context: Context) {
                 return@Runnable
             }
             mainHandler.removeCallbacks(autoHideRunnable)
-            if (currentRadarId != radarId) {
+            val isNewRadarEncounter = (currentRadarId != radarId) || rootView == null || isShowingReminder
+            if (isNewRadarEncounter) {
                 confirmFeedbackUntilMono = 0L
                 currentConfirmed = isConfirmed
+                currentShowVoteButtons = showVoteButtons
             } else {
                 currentConfirmed = currentConfirmed || isConfirmed
             }
             currentRadarId = radarId
+            lastDistanceMeters = distanceMeters
+            lastMaxSpeedKmh = maxSpeedKmh
+            lastCurrentSpeedKmh = currentSpeedKmh
 
             if (rootView != null && isShowingReminder) {
                 hideImmediate()
@@ -91,7 +102,8 @@ class FloatingRadarOverlay(private val context: Context) {
 
             val existing = rootView
             if (existing != null) {
-                bindValues(distanceMeters, maxSpeedKmh, currentSpeedKmh)
+                btnRowView?.visibility = if (currentShowVoteButtons) View.VISIBLE else View.GONE
+                bindValues(lastDistanceMeters, lastMaxSpeedKmh, lastCurrentSpeedKmh)
                 val timeoutMs = if (radarId == "sample") 7_000L else 120_000L
                 mainHandler.postDelayed(autoHideRunnable, timeoutMs)
                 return@Runnable
@@ -103,7 +115,7 @@ class FloatingRadarOverlay(private val context: Context) {
                     val idToConfirm = currentRadarId
                     currentConfirmed = true
                     confirmFeedbackUntilMono = SystemClock.elapsedRealtime() + 1_800L
-                    bindValues(distanceMeters, maxSpeedKmh, currentSpeedKmh)
+                    bindValues(lastDistanceMeters, lastMaxSpeedKmh, lastCurrentSpeedKmh)
                     if (idToConfirm.isNotBlank() && idToConfirm != "sample") {
                         onConfirmRadar?.invoke(idToConfirm)
                     }
@@ -116,7 +128,8 @@ class FloatingRadarOverlay(private val context: Context) {
                     }
                 }
             )
-            bindValues(distanceMeters, maxSpeedKmh, currentSpeedKmh)
+            btnRowView?.visibility = if (currentShowVoteButtons) View.VISIBLE else View.GONE
+            bindValues(lastDistanceMeters, lastMaxSpeedKmh, lastCurrentSpeedKmh)
 
             val settings = RideStorage.loadSettings(context)
             val (screenW, screenH) = getScreenSize()
@@ -128,11 +141,12 @@ class FloatingRadarOverlay(private val context: Context) {
                 isMedium -> 242 * density
                 else -> 211 * density
             }).toInt().coerceAtMost(screenW)
-            val estH = (when {
-                isWide -> 176 * density
-                isMedium -> 166 * density
-                else -> 158 * density
-            }).toInt()
+            val baseH = when {
+                isWide -> 176f
+                isMedium -> 166f
+                else -> 158f
+            }
+            val estH = ((if (currentShowVoteButtons) baseH else (baseH - 58f)) * density).toInt()
             val startX = (settings.radarBadgeXRatio.coerceIn(0.02f, 0.95f) * screenW - estW / 2f)
                 .toInt()
                 .coerceIn((4 * density).toInt(), (screenW - estW - (4 * density).toInt()).coerceAtLeast(0))
@@ -387,8 +401,10 @@ class FloatingRadarOverlay(private val context: Context) {
         tvDistance = null
         tvCurrentSpeed = null
         btnConfirmView = null
+        btnRowView = null
         currentRadarId = ""
         currentConfirmed = false
+        currentShowVoteButtons = true
         confirmFeedbackUntilMono = 0L
         isShowingReminder = false
         try {
@@ -690,6 +706,7 @@ class FloatingRadarOverlay(private val context: Context) {
         }
         btnRow.addView(confirmBtn)
         btnRow.addView(rejectBtn)
+        btnRowView = btnRow
         container.addView(btnRow)
 
         wrapper.addView(
