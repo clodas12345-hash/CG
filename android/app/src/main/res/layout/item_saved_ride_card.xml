@@ -293,6 +293,54 @@
             app:tint="#38BDF8" />
     </LinearLayout>
 
+    <!-- Intermediate Stop(s) Row with Map Button -->
+    <LinearLayout
+        android:id="@+id/layoutCardStops"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvCardStopLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Parada intermediária"
+                android:textColor="#FBBF24"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvCardStop"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:text="Endereço da parada"
+                android:textColor="#FDE68A"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnMapStop"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_map_pin_amber"
+            android:contentDescription="Localizar parada no mapa"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_map_pin"
+            app:tint="#F59E0B" />
+    </LinearLayout>
+
     <!-- Destination Row with Map Button -->
     <LinearLayout
         android:layout_width="match_parent"

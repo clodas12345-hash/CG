@@ -1199,6 +1199,105 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
+                        android:text="Estilo de fala (tipo Waze)"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+
+                    <Spinner
+                        android:id="@+id/spinnerVoiceStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_dark_input"
+                        android:paddingHorizontal="10dp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Voz instalada no aparelho"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+
+                    <Spinner
+                        android:id="@+id/spinnerTtsVoice"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_dark_input"
+                        android:paddingHorizontal="10dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Tom da voz (grave ↔ aguda)"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvVoicePitchValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="100% · Normal"
+                            android:textColor="#38BDF8"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekVoicePitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="34dp"
+                        android:layout_marginTop="2dp"
+                        android:max="60"
+                        android:progress="30"
+                        android:progressTint="#10B981"
+                        android:thumbTint="#34D399" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/tvVoiceAvailableHint"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:text="Carregando vozes disponíveis no aparelho…"
+                            android:textColor="#94A3B8"
+                            android:textSize="10.5sp" />
+
+                        <TextView
+                            android:id="@+id/btnDownloadVoices"
+                            android:layout_width="wrap_content"
+                            android:layout_height="30dp"
+                            android:background="@drawable/bg_btn_outline_slate"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="Baixar vozes"
+                            android:textColor="#6EE7B7"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
                         android:text="Posição do pop-up flutuante na tela"
                         android:textColor="#94A3B8"
                         android:textSize="12sp" />
@@ -2700,7 +2799,7 @@
                             android:clickable="true"
                             android:focusable="true"
                             android:gravity="center"
-                            android:text="Recusadas"
+                            android:text="Recus./Ign."
                             android:textColor="#94A3B8"
                             android:textSize="11sp"
                             android:textStyle="bold" />

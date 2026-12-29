@@ -289,6 +289,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private val lastScanByPackageMs = ConcurrentHashMap<String, Long>()
     private val lastRefreshByPackageMs = ConcurrentHashMap<String, Long>()
     private val dismissRunnables = ConcurrentHashMap<String, Runnable>()
+    private val finalizeIgnoredRunnables = ConcurrentHashMap<String, Runnable>()
     private val dismissLock = Any()
     private val activeOfferShownMs = ConcurrentHashMap<String, Long>()
     private val activeOfferLastSeenMs = ConcurrentHashMap<String, Long>()
@@ -350,7 +351,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     }
 
     private val rejectClickRegex = Regex(
-        "\\b(?:recusar|ignorar|rejeitar|dispensar|pular|passar|fechar)\\b",
+        "\\b(?:recusar|ignorar|rejeitar|dispensar|pular|passar|fechar|descartar|decline|close|skip|reject|dismiss|pass|n[ãa]o\\s+aceitar|n[ãa]o\\s+obrigad[oa]|cancelar\\s+oferta)\\b|^\\s*[x×✕✖]\\s*$",
         RegexOption.IGNORE_CASE
     )
 
@@ -1989,6 +1990,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
 
         // 3) Histórico (busca GPS em segundo plano para nunca atrasar o pop-up)
         val savedCard = SavedRideCard(offer = offer, calc = calc, decision = "DETECTED")
+        cancelFinalizeIgnoredOffer(appKey)
         pendingOffers[appKey] = PendingOffer(
             id = offer.id,
             timestampMs = now,
@@ -2601,10 +2603,12 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     if (sinceShown >= 350L && sinceLastSeen >= 300L) {
                         dismissOverlayTracking(appKey)
                         clearOfferState(appKey)
+                        scheduleFinalizeIgnoredOffer(appKey)
                     }
                 } else if (sinceLastSeen >= 900L) {
                     clearOverlayTracking(appKey)
                     clearOfferState(appKey)
+                    scheduleFinalizeIgnoredOffer(appKey)
                 }
                 continue
             }
@@ -2632,11 +2636,53 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                     }
                     dismissOverlayTracking(appKey)
                     clearOfferState(appKey)
+                    scheduleFinalizeIgnoredOffer(appKey)
                 }
             } else if (sinceLastSeen >= 280L && missed >= 2) {
                 clearOverlayTracking(appKey)
                 clearOfferState(appKey)
+                scheduleFinalizeIgnoredOffer(appKey)
             }
+        }
+    }
+
+    private fun cancelFinalizeIgnoredOffer(appKey: String) {
+        synchronized(dismissLock) {
+            finalizeIgnoredRunnables.remove(appKey)?.let { handler.removeCallbacks(it) }
+        }
+    }
+
+    private fun scheduleFinalizeIgnoredOffer(appKey: String) {
+        val pending = pendingOffers[appKey] ?: return
+        val pendingId = pending.id
+        synchronized(dismissLock) {
+            finalizeIgnoredRunnables.remove(appKey)?.let { handler.removeCallbacks(it) }
+            val task = Runnable {
+                synchronized(dismissLock) {
+                    finalizeIgnoredRunnables.remove(appKey)
+                }
+                val current = pendingOffers[appKey] ?: return@Runnable
+                if (current.id != pendingId) return@Runnable
+                if (activeOfferRideKey.containsKey(appKey)) return@Runnable
+                // Marca como recusada/ignorada sem remover pendingOffers: se o app entrar
+                // em rota logo em seguida, checkInTripTransition ainda promove para ACCEPTED.
+                val fallbackCard = current.savedCard.copy(decision = "REJECTED")
+                ioExecutor.execute {
+                    try {
+                        val updated = RideStorage.updateCardDecision(
+                            applicationContext,
+                            pendingId,
+                            "REJECTED"
+                        )
+                        if (!updated) {
+                            RideStorage.saveCard(applicationContext, fallbackCard)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            finalizeIgnoredRunnables[appKey] = task
+            handler.postDelayed(task, 3_500L)
         }
     }
 
@@ -2658,6 +2704,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         autoAcceptReason: String = ""
     ) {
         val appKey = appSlotKey(pkg)
+        cancelFinalizeIgnoredOffer(appKey)
         val pending = pendingOffers.remove(appKey) ?: return
         val ageMs = System.currentTimeMillis() - pending.timestampMs
         if (ageMs > 45_000L) return
@@ -3656,6 +3703,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         synchronized(dismissLock) {
             dismissRunnables.clear()
+            finalizeIgnoredRunnables.clear()
         }
         activeOfferShownMs.clear()
         activeOfferLastSeenMs.clear()

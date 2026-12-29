@@ -67,6 +67,11 @@ class MainActivity : AppCompatActivity() {
     // State mirrors for preview-matched interactive buttons
     private var selectedEvaluateOn: String = "gross"
     private var selectedVoiceGender: String = "female"
+    private var selectedVoiceName: String = ""
+    private var selectedVoiceStyle: String = "padrao"
+    private var selectedVoicePitchPct: Int = 100
+    private var installedVoiceOptions: List<RideVoiceSpeaker.TtsVoiceOption> = emptyList()
+    private var suppressVoicePickerEvents: Boolean = false
     private var selectedClickerEnabled: Boolean = false
     private var selectedClickerTargetPkg: String = DriverSettings.PACKAGE_INDRIVE
     private var selectedClickerMode: ClickerMode = ClickerMode.ALTERNATE
@@ -199,7 +204,11 @@ class MainActivity : AppCompatActivity() {
         }
         setupSpHexAndAutoAcceptControls()
         refreshHistoryAndHeatmap()
-        voiceSpeaker = RideVoiceSpeaker(this)
+        voiceSpeaker = RideVoiceSpeaker(this).also { speaker ->
+            speaker.onVoicesReady = { options ->
+                populateTtsVoiceSpinner(options)
+            }
+        }
         KeepAliveAutomationService.sync(applicationContext)
 
         setupTabs()
@@ -240,6 +249,9 @@ class MainActivity : AppCompatActivity() {
                     val defaults = DriverSettings()
                     selectedEvaluateOn = defaults.evaluateOn
                     selectedVoiceGender = defaults.voiceGender
+                    selectedVoiceName = defaults.voiceName
+                    selectedVoiceStyle = defaults.voiceStyle
+                    selectedVoicePitchPct = defaults.voicePitchPct
                     selectedVehicleType = defaults.vehicleType
                     cachedFuelPricePerLiter = defaults.fuelPricePerLiter
                     cachedCombustionKmPerL = defaults.consumptionKmPerLiter
@@ -272,7 +284,7 @@ class MainActivity : AppCompatActivity() {
             val nowMs = System.currentTimeMillis()
             val matchingCount = cachedCards.count { c ->
                 val appMatch = historyAppFilter == "ALL" || c.offer.appName.equals(historyAppFilter, ignoreCase = true)
-                val decMatch = historyDecisionFilter == "ALL" || c.decision == historyDecisionFilter
+                val decMatch = RideStorage.matchesDecisionFilter(c.decision, historyDecisionFilter)
                 val periodMatch = RideStorage.matchesHistoryPeriod(
                     c.offer.timestamp,
                     historyPeriodFilter,
@@ -288,8 +300,8 @@ class MainActivity : AppCompatActivity() {
             val appDesc = if (historyAppFilter == "ALL") "todos os apps" else historyAppFilter
             val decDesc = when (historyDecisionFilter) {
                 "ACCEPTED" -> "somente corridas aceitas"
-                "REJECTED" -> "somente corridas recusadas"
-                else -> "todas as corridas (aceitas e recusadas)"
+                "REJECTED" -> "somente corridas recusadas/ignoradas"
+                else -> "todas as corridas (aceitas, recusadas e ignoradas)"
             }
             val periodDesc = describeActiveHistoryPeriod(nowMs)
             val msg = "Deseja limpar $decDesc de $appDesc no período \"$periodDesc\" ($matchingCount registro${if (matchingCount == 1) "" else "s"})? As demais e o mapa de calor continuarão salvos."
@@ -357,11 +369,13 @@ class MainActivity : AppCompatActivity() {
             2 -> binding.navClicador.performClick()
             3 -> binding.navHistorico.performClick()
             4 -> binding.navCalor.performClick()
+            5 -> binding.navRadar.performClick()
         }
     }
 
     override fun onResume() {
         super.onResume()
+        voiceSpeaker?.refreshVoices()
         if (activeTab == 4) {
             when (calorSubTab) {
                 "auto" -> binding.spHexPickerMapView.onResume()
@@ -469,6 +483,8 @@ class MainActivity : AppCompatActivity() {
         binding.switchVoiceReadEnabled.setOnCheckedChangeListener(autoSaveReadPrefs)
         binding.btnVoiceFemale.setOnClickListener {
             selectedVoiceGender = "female"
+            selectedVoiceName = ""
+            syncTtsVoiceSpinnerSelection()
             updateVoiceGenderButtons()
             if (!suppressAutoAcceptDialog) {
                 RideStorage.saveSettings(this, collectSettingsFromUi())
@@ -476,16 +492,54 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnVoiceMale.setOnClickListener {
             selectedVoiceGender = "male"
+            selectedVoiceName = ""
+            syncTtsVoiceSpinnerSelection()
             updateVoiceGenderButtons()
             if (!suppressAutoAcceptDialog) {
                 RideStorage.saveSettings(this, collectSettingsFromUi())
             }
         }
+        binding.spinnerVoiceStyle.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressAutoAcceptDialog || suppressVoicePickerEvents) return
+                val styleKey = RideVoiceSpeaker.VOICE_STYLES.getOrNull(position)?.first ?: "padrao"
+                if (styleKey == selectedVoiceStyle) return
+                selectedVoiceStyle = styleKey
+                RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        binding.spinnerTtsVoice.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressAutoAcceptDialog || suppressVoicePickerEvents) return
+                val chosenName = if (position <= 0) "" else installedVoiceOptions.getOrNull(position - 1)?.voiceName.orEmpty()
+                if (chosenName == selectedVoiceName) return
+                selectedVoiceName = chosenName
+                RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        binding.seekVoicePitch.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                val pct = (70 + progress).coerceIn(70, 130)
+                selectedVoicePitchPct = pct
+                updateVoicePitchLabel(pct)
+            }
+            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
+                if (!suppressAutoAcceptDialog && !suppressVoicePickerEvents) {
+                    RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+                }
+            }
+        })
+        binding.btnDownloadVoices.setOnClickListener {
+            openAndroidTtsVoiceInstall()
+        }
         binding.btnTestVoiceSample.setOnClickListener {
             val updated = collectSettingsFromUi()
             RideStorage.saveSettings(this, updated)
             voiceSpeaker?.speakRideVerdict(
-                fareBRL = 65.78,
+                fareBRL = 37.90,
                 verdict = RideVerdict.GREEN,
                 appName = "99",
                 bypassCooldown = true
@@ -938,6 +992,73 @@ class MainActivity : AppCompatActivity() {
     private fun updateVoiceGenderButtons() {
         styleSegmented(binding.btnVoiceFemale, selectedVoiceGender != "male")
         styleSegmented(binding.btnVoiceMale, selectedVoiceGender == "male")
+    }
+
+    private fun updateVoicePitchLabel(pct: Int) {
+        val desc = when {
+            pct <= 82 -> "Bem grave"
+            pct <= 94 -> "Mais grave"
+            pct <= 106 -> "Normal"
+            pct <= 118 -> "Mais aguda"
+            else -> "Bem aguda"
+        }
+        binding.tvVoicePitchValue.text = "$pct% · $desc"
+    }
+
+    private fun populateTtsVoiceSpinner(options: List<RideVoiceSpeaker.TtsVoiceOption>) {
+        installedVoiceOptions = options
+        val labels = mutableListOf("Automática (pelo botão acima)")
+        options.forEach { labels.add(it.label) }
+        suppressVoicePickerEvents = true
+        binding.spinnerTtsVoice.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+        syncTtsVoiceSpinnerSelection()
+        suppressVoicePickerEvents = false
+
+        binding.tvVoiceAvailableHint.text = when {
+            options.isEmpty() -> "Nenhuma voz em português listada pelo aparelho."
+            options.size == 1 -> "1 voz instalada. Toque em Baixar vozes para ter mais opções."
+            else -> "${options.size} vozes em português encontradas — teste cada uma!"
+        }
+    }
+
+    private fun syncTtsVoiceSpinnerSelection() {
+        val idx = if (selectedVoiceName.isBlank()) {
+            0
+        } else {
+            val found = installedVoiceOptions.indexOfFirst { it.voiceName == selectedVoiceName }
+            if (found >= 0) found + 1 else 0
+        }
+        val prev = suppressVoicePickerEvents
+        suppressVoicePickerEvents = true
+        if (binding.spinnerTtsVoice.adapter != null && idx < binding.spinnerTtsVoice.adapter.count) {
+            binding.spinnerTtsVoice.setSelection(idx, false)
+        }
+        suppressVoicePickerEvents = prev
+    }
+
+    private fun openAndroidTtsVoiceInstall() {
+        val attempts = listOf(
+            Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA),
+            Intent("com.android.settings.TTS_SETTINGS")
+        )
+        for (intent in attempts) {
+            try {
+                startActivity(intent)
+                Toast.makeText(
+                    this,
+                    "Baixe vozes em Português (Brasil) e depois volte ao app para escolher.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            } catch (_: Exception) {
+            }
+        }
+        Toast.makeText(
+            this,
+            "Abra Configurações → Idioma e entrada → Conversão de texto em voz.",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun updateClickerToggleButton() {
@@ -1795,6 +1916,13 @@ class MainActivity : AppCompatActivity() {
         )
         binding.spinnerRodizioVoiceInterval.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, rodizioIntervals)
+
+        binding.spinnerVoiceStyle.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            RideVoiceSpeaker.VOICE_STYLES.map { it.second }
+        )
+        populateTtsVoiceSpinner(emptyList())
     }
 
     private fun setupSpHexAndAutoAcceptControls() {
@@ -3611,7 +3739,17 @@ class MainActivity : AppCompatActivity() {
         suppressAutoAcceptDialog = true
         binding.switchVoiceReadEnabled.isChecked = s.voiceReadEnabled
         selectedVoiceGender = if (s.voiceGender == "male") "male" else "female"
+        selectedVoiceName = s.voiceName
+        selectedVoiceStyle = s.voiceStyle
+        selectedVoicePitchPct = s.voicePitchPct.coerceIn(70, 130)
         updateVoiceGenderButtons()
+        suppressVoicePickerEvents = true
+        val styleIdx = RideVoiceSpeaker.VOICE_STYLES.indexOfFirst { it.first == selectedVoiceStyle }.coerceAtLeast(0)
+        binding.spinnerVoiceStyle.setSelection(styleIdx, false)
+        syncTtsVoiceSpinnerSelection()
+        binding.seekVoicePitch.progress = (selectedVoicePitchPct - 70).coerceIn(0, 60)
+        updateVoicePitchLabel(selectedVoicePitchPct)
+        suppressVoicePickerEvents = false
         binding.cbReadUber.isChecked = s.readUberEnabled
         binding.cbRead99.isChecked = s.read99Enabled
         binding.cbReadInDrive.isChecked = s.readInDriveEnabled
@@ -3769,6 +3907,9 @@ class MainActivity : AppCompatActivity() {
             popupPosition = pos,
             voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked,
             voiceGender = if (selectedVoiceGender == "male") "male" else "female",
+            voiceName = selectedVoiceName.trim(),
+            voiceStyle = selectedVoiceStyle,
+            voicePitchPct = selectedVoicePitchPct.coerceIn(70, 130),
             pushHeadsUpEnabled = false,
             readUberEnabled = binding.cbReadUber.isChecked,
             read99Enabled = binding.cbRead99.isChecked,
@@ -4076,25 +4217,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openRouteInMaps(origin: String, destination: String) {
+    private fun openRouteInMaps(
+        origin: String,
+        destination: String,
+        stops: List<String> = emptyList()
+    ) {
         val cleanOrigin = origin.trim()
         val cleanDest = destination.trim()
+        val validStops = stops.map { it.trim() }.filter { it.isNotEmpty() && isLocatableAddress(it) }
         val o = Uri.encode(cleanOrigin)
         val d = Uri.encode(cleanDest)
-        val url = if (cleanOrigin.isNotEmpty() && isLocatableAddress(cleanOrigin)) {
-            "https://www.google.com/maps/dir/?api=1&origin=$o&destination=$d&travelmode=driving"
+        val waypointsParam = if (validStops.isNotEmpty()) {
+            "&waypoints=" + validStops.joinToString("|") { Uri.encode(it) }
         } else {
-            "https://www.google.com/maps/dir/?api=1&destination=$d&travelmode=driving"
+            ""
+        }
+        val url = if (cleanOrigin.isNotEmpty() && isLocatableAddress(cleanOrigin)) {
+            "https://www.google.com/maps/dir/?api=1&origin=$o&destination=$d$waypointsParam&travelmode=driving"
+        } else {
+            "https://www.google.com/maps/dir/?api=1&destination=$d$waypointsParam&travelmode=driving"
         }
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             startActivity(intent)
         } catch (_: Exception) {
             try {
+                val daddrChain = (validStops + cleanDest).joinToString("+to:") { Uri.encode(it) }
                 val fallbackUrl = if (cleanOrigin.isNotEmpty() && isLocatableAddress(cleanOrigin)) {
-                    "https://maps.google.com/maps?saddr=$o&daddr=$d&dirflg=d"
+                    "https://maps.google.com/maps?saddr=$o&daddr=$daddrChain&dirflg=d"
                 } else {
-                    "https://maps.google.com/maps?daddr=$d&dirflg=d"
+                    "https://maps.google.com/maps?daddr=$daddrChain&dirflg=d"
                 }
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)))
             } catch (_: Exception) {
@@ -4177,7 +4329,7 @@ class MainActivity : AppCompatActivity() {
         val nowMs = System.currentTimeMillis()
         val filtered = cards.filter { c ->
             val appMatch = historyAppFilter == "ALL" || c.offer.appName.equals(historyAppFilter, ignoreCase = true)
-            val decMatch = historyDecisionFilter == "ALL" || c.decision == historyDecisionFilter
+            val decMatch = RideStorage.matchesDecisionFilter(c.decision, historyDecisionFilter)
             val tagMatch = when (historyTagFilter) {
                 "CASH" -> c.offer.isCashPayment
                 "STOP" -> c.offer.hasIntermediateStop
@@ -4243,7 +4395,11 @@ class MainActivity : AppCompatActivity() {
             val tvDestLabel = itemView.findViewById<TextView>(R.id.tvCardDestLabel)
             val tvDest = itemView.findViewById<TextView>(R.id.tvCardDest)
             val tvTripMeta = itemView.findViewById<TextView>(R.id.tvCardTripMeta)
+            val layoutCardStops = itemView.findViewById<View>(R.id.layoutCardStops)
+            val tvCardStopLabel = itemView.findViewById<TextView>(R.id.tvCardStopLabel)
+            val tvCardStop = itemView.findViewById<TextView>(R.id.tvCardStop)
             val btnMapOrigin = itemView.findViewById<ImageButton>(R.id.btnMapOrigin)
+            val btnMapStop = itemView.findViewById<ImageButton>(R.id.btnMapStop)
             val btnMapDest = itemView.findViewById<ImageButton>(R.id.btnMapDest)
             val btnToggleAccepted = itemView.findViewById<Button>(R.id.btnToggleAccepted)
             val btnMapRoute = itemView.findViewById<Button>(R.id.btnMapRoute)
@@ -4279,7 +4435,7 @@ class MainActivity : AppCompatActivity() {
                     "Aceita · no mapa de calor"
                 }
                 "REJECTED" -> "Recusada"
-                else -> "Salva pelo leitor"
+                else -> "Ignorada / não aceita"
             }
             tvStatus.text = "${c.calc.verdictLabel} · $decisionLabel"
 
@@ -4362,6 +4518,30 @@ class MainActivity : AppCompatActivity() {
                 c.offer.tripDistanceKm
             )
 
+            val validStops = c.offer.stopAddresses.map { it.trim() }.filter { it.isNotEmpty() }
+            val locatableStops = validStops.filter { isLocatableAddress(it) }
+            if (validStops.isNotEmpty()) {
+                layoutCardStops.visibility = View.VISIBLE
+                tvCardStopLabel.text = if (validStops.size == 1) {
+                    "Parada intermediária"
+                } else {
+                    "${validStops.size} paradas intermediárias"
+                }
+                tvCardStop.text = if (validStops.size == 1) {
+                    validStops.first()
+                } else {
+                    validStops.mapIndexed { idx, addr -> "${idx + 1}. $addr" }.joinToString("\n")
+                }
+                val firstLocatableStop = locatableStops.firstOrNull()
+                btnMapStop.visibility = if (firstLocatableStop != null) View.VISIBLE else View.GONE
+                btnMapStop.setOnClickListener {
+                    if (firstLocatableStop != null) openAddressInMaps(firstLocatableStop)
+                }
+            } else {
+                layoutCardStops.visibility = View.GONE
+                btnMapStop.visibility = View.GONE
+            }
+
             val originOk = isLocatableAddress(c.offer.originAddress)
             val destOk = isLocatableAddress(c.offer.destinationAddress)
 
@@ -4371,9 +4551,14 @@ class MainActivity : AppCompatActivity() {
             btnMapDest.visibility = if (destOk) View.VISIBLE else View.GONE
             btnMapDest.setOnClickListener { openAddressInMaps(c.offer.destinationAddress) }
 
+            btnMapRoute.text = if (locatableStops.isNotEmpty()) {
+                "Ver rota (${locatableStops.size + 2} pts)"
+            } else {
+                "Ver rota"
+            }
             btnMapRoute.visibility = if (originOk && destOk) View.VISIBLE else View.GONE
             btnMapRoute.setOnClickListener {
-                openRouteInMaps(c.offer.originAddress, c.offer.destinationAddress)
+                openRouteInMaps(c.offer.originAddress, c.offer.destinationAddress, c.offer.stopAddresses)
             }
 
             btnDeleteCard.setOnClickListener {

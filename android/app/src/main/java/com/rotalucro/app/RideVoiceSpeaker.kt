@@ -13,14 +13,31 @@ import kotlin.math.roundToInt
 
 class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
 
+    data class TtsVoiceOption(
+        val voiceName: String,
+        val label: String,
+        val isLocal: Boolean,
+        val localeTag: String
+    )
+
     companion object {
         const val SAME_RIDE_SPEECH_COOLDOWN_MS = 30_000L
         private const val SOFT_SPEECH_RATE = 1.06f
-        private const val SOFT_SPEECH_PITCH = 0.96f
         private const val RODIZIO_PREFS = "click_certo_rodizio_voice"
         private const val KEY_LAST_RODIZIO_MS = "last_rodizio_spoken_ms"
         private const val KEY_LAST_RODIZIO_DAY = "last_rodizio_spoken_day"
+
+        val VOICE_STYLES = listOf(
+            "padrao" to "Padrão (Direta)",
+            "animado" to "Animado (Estilo Waze)",
+            "parceiro" to "Parceiro (Descontraído)",
+            "executivo" to "Executivo (Grave e calmo)",
+            "curto" to "Turbo (Ultra curto)",
+            "locutor" to "Locutor (Rádio)"
+        )
     }
+
+    var onVoicesReady: ((List<TtsVoiceOption>) -> Unit)? = null
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -47,6 +64,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             applySofterVoiceProfile(tts, RideStorage.loadSettings(appContext), force = true)
             isReady = true
             initFailed = false
+            notifyVoicesReady()
             val queued = synchronized(pendingQueue) {
                 val list = pendingQueue.toList()
                 pendingQueue.clear()
@@ -62,11 +80,111 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    private fun notifyVoicesReady() {
+        val cb = onVoicesReady ?: return
+        val list = getAvailablePortugueseVoices()
+        mainHandler.post { cb(list) }
+    }
+
+    fun refreshVoices() {
+        if (isReady && tts != null) {
+            notifyVoicesReady()
+        }
+    }
+
+    fun getAvailablePortugueseVoices(): List<TtsVoiceOption> {
+        val engine = tts ?: return emptyList()
+        val rawVoices = try {
+            engine.voices
+        } catch (_: Throwable) {
+            null
+        } ?: return emptyList()
+
+        val ptVoices = rawVoices.filter { voice ->
+            voice.locale?.language?.equals("pt", ignoreCase = true) == true
+        }
+        if (ptVoices.isEmpty()) return emptyList()
+
+        val sorted = ptVoices.sortedWith(
+            compareBy<Voice>(
+                { it.isNetworkConnectionRequired },
+                { !(it.locale?.country?.equals("BR", ignoreCase = true) ?: false) },
+                { -it.quality },
+                { it.name ?: "" }
+            )
+        )
+
+        val localCounterByRegion = HashMap<String, Int>()
+        return sorted.map { v ->
+            val rawName = (v.name ?: "").trim()
+            val isLocal = !v.isNetworkConnectionRequired
+            val country = v.locale?.country?.uppercase(Locale.ROOT).orEmpty()
+            val region = if (country == "BR") "BR" else if (country.isNotEmpty()) country else "PT"
+            val localeTag = v.locale?.toLanguageTag().orEmpty()
+            val connTag = if (isLocal) "Local" else "Online"
+            val idxKey = "$region|$connTag"
+            val nextIdx = (localCounterByRegion[idxKey] ?: 0) + 1
+            localCounterByRegion[idxKey] = nextIdx
+            val friendlyName = formatFriendlyVoiceLabel(rawName, region, connTag, nextIdx)
+            TtsVoiceOption(
+                voiceName = rawName,
+                label = friendlyName,
+                isLocal = isLocal,
+                localeTag = localeTag
+            )
+        }
+    }
+
+    private fun formatFriendlyVoiceLabel(rawName: String, region: String, connTag: String, index: Int): String {
+        val lower = rawName.lowercase(Locale.ROOT)
+        // Se for um código opaco do Google TTS (ex.: pt-br-x-ptd-local), mostra um rótulo amigável + código curto
+        val googleCodeMatch = Regex("""pt-[a-z]{2}-x-([a-z0-9]+)""").find(lower)
+        if (googleCodeMatch != null) {
+            val code = googleCodeMatch.groupValues[1]
+            val alias = when (code) {
+                "afs" -> "Voz Padrão"
+                "ptd" -> "Voz B"
+                "pte" -> "Voz C"
+                "ptf" -> "Voz D"
+                "ptg" -> "Voz E"
+                "pbd" -> "Voz F"
+                else -> "Voz $index"
+            }
+            return "$region · $alias ($code · $connTag)"
+        }
+
+        // Para vozes com nome legível (ex.: Samsung / Luciana / Ricardo / Antonio)
+        val cleaned = rawName
+            .replace(Regex("""(?i)pt[_-]?[a-z]{2}[_-]?"""), "")
+            .replace(Regex("""(?i)[_-]?(local|network|embedded|phone|compact|high|standard)$"""), "")
+            .replace(Regex("""[_#-]+"""), " ")
+            .trim()
+        val display = if (cleaned.isNotEmpty()) {
+            cleaned.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+        } else {
+            "Voz $index"
+        }
+        return "$region · $display ($connTag)"
+    }
+
     @Volatile
     private var lastLoggedVoiceConfig: String = ""
 
     @Volatile
-    private var appliedVoiceGender: String? = null
+    private var appliedVoiceSig: String? = null
+
+    private fun styleTuning(style: String): Pair<Float, Float> = when (style) {
+        // (rateMultiplier, pitchMultiplier)
+        "animado" -> 1.11f to 1.06f
+        "parceiro" -> 1.04f to 1.01f
+        "executivo" -> 0.94f to 0.90f
+        "curto" -> 1.19f to 1.00f
+        "locutor" -> 0.96f to 0.87f
+        else -> 1.00f to 1.00f
+    }
+
+    private fun buildVoiceSignature(settings: DriverSettings): String =
+        "${settings.voiceGender}|${settings.voiceName.trim()}|${settings.voiceStyle}|${settings.voicePitchPct}"
 
     private fun applySofterVoiceProfile(
         engine: TextToSpeech?,
@@ -74,7 +192,8 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         force: Boolean = false
     ) {
         if (engine == null) return
-        if (!force && appliedVoiceGender == settings.voiceGender) {
+        val newSig = buildVoiceSignature(settings)
+        if (!force && appliedVoiceSig == newSig) {
             return
         }
         try {
@@ -97,41 +216,61 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
 
         val wantMale = settings.voiceGender == "male"
+        val requestedName = settings.voiceName.trim()
         var matchedExplicitGender = false
         var chosenVoiceName = "default"
+        var usingExactVoice = false
         var availablePtSummary = ""
+
         try {
-            val selection = selectHumanPortugueseVoice(engine, settings.voiceGender)
-            matchedExplicitGender = selection.explicitMatch
-            availablePtSummary = selection.availablePtSummary
-            if (selection.voice != null) {
-                engine.voice = selection.voice
-                chosenVoiceName = selection.voice.name ?: "unnamed"
+            if (requestedName.isNotEmpty()) {
+                val exactVoice = engine.voices?.firstOrNull { it.name == requestedName }
+                if (exactVoice != null) {
+                    engine.voice = exactVoice
+                    chosenVoiceName = exactVoice.name ?: requestedName
+                    usingExactVoice = true
+                    matchedExplicitGender = true
+                }
+            }
+            if (!usingExactVoice) {
+                val selection = selectHumanPortugueseVoice(engine, settings.voiceGender)
+                matchedExplicitGender = selection.explicitMatch
+                availablePtSummary = selection.availablePtSummary
+                if (selection.voice != null) {
+                    engine.voice = selection.voice
+                    chosenVoiceName = selection.voice.name ?: "unnamed"
+                }
             }
         } catch (_: Throwable) {
         }
 
-        val targetPitch = when {
-            wantMale && matchedExplicitGender -> 0.95f
-            wantMale -> 0.62f
+        val basePitch = when {
+            usingExactVoice -> 1.00f
+            wantMale && matchedExplicitGender -> 0.94f
+            wantMale -> 0.80f
             matchedExplicitGender -> 1.02f
-            else -> 1.04f
+            else -> 1.03f
         }
-        val targetRate = if (wantMale && !matchedExplicitGender) 0.98f else SOFT_SPEECH_RATE
+        val baseRate = if (wantMale && !matchedExplicitGender && !usingExactVoice) 1.00f else SOFT_SPEECH_RATE
+        val (styleRateMult, stylePitchMult) = styleTuning(settings.voiceStyle)
+        val userPitchMult = (settings.voicePitchPct.coerceIn(70, 130)) / 100f
+
+        val targetPitch = (basePitch * stylePitchMult * userPitchMult).coerceIn(0.65f, 1.40f)
+        val targetRate = (baseRate * styleRateMult).coerceIn(0.75f, 1.55f)
 
         try {
             engine.setSpeechRate(targetRate)
             engine.setPitch(targetPitch)
         } catch (_: Throwable) {
         }
-        appliedVoiceGender = settings.voiceGender
+        appliedVoiceSig = newSig
 
-        val sig = "${settings.voiceGender}|$chosenVoiceName|$matchedExplicitGender|$targetPitch"
-        if (sig != lastLoggedVoiceConfig) {
-            lastLoggedVoiceConfig = sig
+        val logSig = "$newSig|$chosenVoiceName|$matchedExplicitGender|$targetPitch|$targetRate"
+        if (logSig != lastLoggedVoiceConfig) {
+            lastLoggedVoiceConfig = logSig
             ClickCertoDiagLog.log(
                 "VOZ",
-                "Perfil=${settings.voiceGender} voz='$chosenVoiceName' match=$matchedExplicitGender pitch=$targetPitch rate=$targetRate disponíveis=[$availablePtSummary]"
+                "Perfil=$newSig voz='$chosenVoiceName' exact=$usingExactVoice match=$matchedExplicitGender pitch=$targetPitch rate=$targetRate disponíveis=[$availablePtSummary]"
             )
         }
     }
@@ -284,28 +423,64 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         hasToll: Boolean = false,
         rodizioWarning: String? = null,
         intermunicipalCity: String? = null,
-        isLongTrip: Boolean = false
+        isLongTrip: Boolean = false,
+        voiceStyle: String = "padrao"
     ): String {
         val valueSpeech = formatFareForSpeech(fareBRL)
-        val phrase = when (verdict) {
-            RideVerdict.GREEN -> "Aceitar corrida de $valueSpeech"
-            RideVerdict.YELLOW -> "Analisar corrida de $valueSpeech"
-            RideVerdict.RED -> "Recusar corrida de $valueSpeech"
-        }
+        val shortValue = formatFareShortForSpeech(fareBRL)
         val trimmedApp = appName.trim()
-        val sb = StringBuilder(
-            if (trimmedApp.isNotEmpty()) {
-                val prep = if (trimmedApp.lowercase(Locale.ROOT).contains("indrive")) "do" else "da"
-                "$phrase $prep $trimmedApp"
-            } else {
-                phrase
+        val appPartDa = if (trimmedApp.isNotEmpty()) {
+            val prep = if (trimmedApp.lowercase(Locale.ROOT).contains("indrive")) "do" else "da"
+            " $prep $trimmedApp"
+        } else {
+            ""
+        }
+        val appPartNa = if (trimmedApp.isNotEmpty()) {
+            val prep = if (trimmedApp.lowercase(Locale.ROOT).contains("indrive")) "no" else "na"
+            " $prep $trimmedApp"
+        } else {
+            ""
+        }
+
+        val core = when (voiceStyle) {
+            "animado" -> when (verdict) {
+                RideVerdict.GREEN -> "Boa! Corrida top de $shortValue$appPartNa, manda ver!"
+                RideVerdict.YELLOW -> "Olha aí, $shortValue$appPartNa, dá uma conferida!"
+                RideVerdict.RED -> "Cilada! $shortValue$appPartNa, melhor recusar!"
             }
-        )
+            "parceiro" -> when (verdict) {
+                RideVerdict.GREEN -> "Aí sim! $shortValue$appPartNa, vale muito!"
+                RideVerdict.YELLOW -> "Fica esperto, $shortValue$appPartNa, analisa aí."
+                RideVerdict.RED -> "Nem compensa, $shortValue$appPartNa, pula essa."
+            }
+            "executivo" -> when (verdict) {
+                RideVerdict.GREEN -> "Excelente corrida. $valueSpeech$appPartNa."
+                RideVerdict.YELLOW -> "Corrida para análise. $valueSpeech$appPartNa."
+                RideVerdict.RED -> "Corrida abaixo da meta. $valueSpeech$appPartNa."
+            }
+            "curto" -> when (verdict) {
+                RideVerdict.GREEN -> "Aceitar, $shortValue${if (trimmedApp.isNotEmpty()) ", $trimmedApp" else ""}"
+                RideVerdict.YELLOW -> "Analisar, $shortValue${if (trimmedApp.isNotEmpty()) ", $trimmedApp" else ""}"
+                RideVerdict.RED -> "Recusar, $shortValue${if (trimmedApp.isNotEmpty()) ", $trimmedApp" else ""}"
+            }
+            "locutor" -> when (verdict) {
+                RideVerdict.GREEN -> "Atenção motorista! Boa oportunidade: $valueSpeech$appPartNa."
+                RideVerdict.YELLOW -> "Atenção motorista! Analise com calma: $valueSpeech$appPartNa."
+                RideVerdict.RED -> "Atenção motorista! Melhor recusar: $valueSpeech$appPartNa."
+            }
+            else -> when (verdict) {
+                RideVerdict.GREEN -> "Aceitar corrida de $valueSpeech$appPartDa"
+                RideVerdict.YELLOW -> "Analisar corrida de $valueSpeech$appPartDa"
+                RideVerdict.RED -> "Recusar corrida de $valueSpeech$appPartDa"
+            }
+        }
+
+        val sb = StringBuilder(core)
         if (hasIntermediateStop) sb.append(", com parada")
         if (isCashPayment) sb.append(", em dinheiro")
         if (hasToll) sb.append(", com pedágio")
         if (!intermunicipalCity.isNullOrBlank()) sb.append(", para $intermunicipalCity")
-        if (isLongTrip) sb.append(", corrida longa")
+        if (isLongTrip) sb.append(if (voiceStyle == "curto") ", longa" else ", corrida longa")
         if (!rodizioWarning.isNullOrBlank()) sb.append(", $rodizioWarning")
         return sb.toString()
     }
@@ -351,6 +526,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             (bypassCooldown || canSpeakRodizioNow(rodizioVoiceIntervalMin, now))
         val effectiveRodizioWarning = if (shouldIncludeRodizio) rodizioWarning else null
 
+        val currentStyle = RideStorage.loadSettings(appContext).voiceStyle
         val message = buildVerdictSpeechMessage(
             fareBRL = fareBRL,
             verdict = verdict,
@@ -360,7 +536,8 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             hasToll = hasToll,
             rodizioWarning = effectiveRodizioWarning,
             intermunicipalCity = intermunicipalCity,
-            isLongTrip = isLongTrip
+            isLongTrip = isLongTrip,
+            voiceStyle = currentStyle
         )
         val effectiveKey = if (rideKey.isNotBlank()) {
             rideKey
@@ -400,7 +577,15 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun speakRiskAlert(rideKey: String = "", bypassCooldown: Boolean = false) {
-        val message = "Corrida em área de risco, analisar valor"
+        val style = RideStorage.loadSettings(appContext).voiceStyle
+        val message = when (style) {
+            "animado" -> "Eita, área de risco! Olha bem o valor!"
+            "parceiro" -> "Fica ligado, corrida em área de risco."
+            "executivo" -> "Atenção. Área de risco identificada. Analise o valor."
+            "curto" -> "Área de risco, analisar"
+            "locutor" -> "Atenção motorista! Área de risco identificada. Analise antes de aceitar."
+            else -> "Corrida em área de risco, analisar valor"
+        }
         val now = System.currentTimeMillis()
         val effectiveKey = if (rideKey.isNotBlank()) "risk|$rideKey" else "risk|default"
 
@@ -458,11 +643,16 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             roundedDist < 220 -> "à frente"
             else -> "a $roundedDist metros"
         }
-        val prefix = if (stage == "far") "Atenção, radar fixo" else "Radar fixo"
-        val message = if (maxSpeedKmh > 0) {
-            "$prefix $distPhrase, limite $maxSpeedKmh"
-        } else {
-            "$prefix $distPhrase"
+        val style = RideStorage.loadSettings(appContext).voiceStyle
+        val message = when (style) {
+            "animado" -> if (maxSpeedKmh > 0) "Olho vivo! Radar $distPhrase, limite $maxSpeedKmh!" else "Olho vivo! Radar $distPhrase!"
+            "parceiro" -> if (maxSpeedKmh > 0) "Cuidado, radar $distPhrase, limite $maxSpeedKmh." else "Cuidado, radar $distPhrase."
+            "curto" -> if (maxSpeedKmh > 0) "Radar $distPhrase, $maxSpeedKmh" else "Radar $distPhrase"
+            "locutor" -> if (maxSpeedKmh > 0) "Atenção! Radar fixo $distPhrase, limite de $maxSpeedKmh quilômetros por hora." else "Atenção! Radar fixo $distPhrase."
+            else -> {
+                val prefix = if (stage == "far") "Atenção, radar fixo" else "Radar fixo"
+                if (maxSpeedKmh > 0) "$prefix $distPhrase, limite $maxSpeedKmh" else "$prefix $distPhrase"
+            }
         }
         val queueMode = if (lastSpokenTimeMs > 0L && (now - lastSpokenTimeMs) < 4_000L) {
             TextToSpeech.QUEUE_ADD
@@ -502,7 +692,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
         try {
             val settings = RideStorage.loadSettings(appContext)
-            if (appliedVoiceGender != settings.voiceGender) {
+            if (appliedVoiceSig != buildVoiceSignature(settings)) {
                 applySofterVoiceProfile(tts, settings, force = true)
             }
             val boost = settings.voiceVolumeBoost.coerceIn(0.5f, 3.0f)
@@ -529,6 +719,17 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    fun formatFareShortForSpeech(value: Double): String {
+        val totalCents = (value.coerceAtLeast(0.0) * 100.0).roundToInt()
+        val reais = totalCents / 100
+        val centavos = totalCents % 100
+        return when {
+            centavos == 0 -> if (reais == 1) "1 real" else "$reais reais"
+            centavos < 10 -> "$reais e zero $centavos"
+            else -> "$reais e $centavos"
+        }
+    }
+
     fun shutdown() {
         val task = Runnable {
             synchronized(pendingQueue) {
@@ -536,7 +737,7 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             }
             recentSpokenByKey.clear()
             isReady = false
-            appliedVoiceGender = null
+            appliedVoiceSig = null
             try {
                 tts?.stop()
                 tts?.shutdown()

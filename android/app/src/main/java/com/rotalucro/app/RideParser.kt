@@ -2964,13 +2964,27 @@ object RideParser {
         // 1) Extração posicional exata logo após os pares tempo/distância (Uber e 99)
         var originFromPairs: String? = null
         var destFromPairs: String? = null
+        val stopsFromPairs = mutableListOf<String>()
         if (!isInDrive && structuredPairs.isNotEmpty()) {
-            val p0 = structuredPairs[0]
-            val p1 = structuredPairs.getOrNull(1)
-            val p2 = structuredPairs.getOrNull(2)
-            originFromPairs = readAddressAfterPair(p0, p1?.lineIndex ?: lines.size, lines)
-            if (p1 != null) {
-                destFromPairs = readAddressAfterPair(p1, p2?.lineIndex ?: lines.size, lines)
+            val pairAddrs = mutableListOf<String?>()
+            for (idx in structuredPairs.indices) {
+                val endIdx = structuredPairs.getOrNull(idx + 1)?.lineIndex ?: lines.size
+                pairAddrs.add(readAddressAfterPair(structuredPairs[idx], endIdx, lines))
+            }
+            val validPairAddrs = pairAddrs.filterNotNull()
+                .map { it.trim() }
+                .filter { it.length >= 6 && !isAddressNoiseLine(it) }
+                .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+            if (validPairAddrs.size >= 3) {
+                originFromPairs = validPairAddrs.first()
+                destFromPairs = validPairAddrs.last()
+                validPairAddrs.subList(1, validPairAddrs.size - 1)
+                    .filter { looksLikeStructuredAddress(it) || looksLikeStreetAddress(it) }
+                    .take(3)
+                    .forEach { stopsFromPairs.add(it) }
+            } else {
+                originFromPairs = pairAddrs.getOrNull(0)
+                destFromPairs = pairAddrs.getOrNull(1)
             }
         }
 
@@ -3035,6 +3049,9 @@ object RideParser {
             collectStructuredCandidates(lines)
         }
 
+        val joinedLowerAll = lines.joinToString(" | ").lowercase(java.util.Locale.ROOT)
+        val hasStopFlag = detectIntermediateStop(lines, joinedLowerAll)
+
         val origin = if (isInDrive) {
             fallbackCandidates.getOrNull(0)
                 ?: originFromPairs
@@ -3046,22 +3063,49 @@ object RideParser {
         }
 
         val dest = if (isInDrive) {
-            fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
-                ?: destFromPairs?.takeIf { !it.equals(origin, ignoreCase = true) }
-                ?: "Destino detectado na tela"
+            if (hasStopFlag && fallbackCandidates.size >= 3) {
+                fallbackCandidates.last().takeIf { !it.equals(origin, ignoreCase = true) }
+                    ?: fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
+                    ?: "Destino detectado na tela"
+            } else {
+                fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
+                    ?: destFromPairs?.takeIf { !it.equals(origin, ignoreCase = true) }
+                    ?: "Destino detectado na tela"
+            }
         } else {
             when {
                 destFromPairs != null && !destFromPairs.equals(origin, ignoreCase = true) -> destFromPairs
+                hasStopFlag && fallbackCandidates.size >= 3 -> fallbackCandidates.last().takeIf { !it.equals(origin, ignoreCase = true) }
+                    ?: fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
+                    ?: "Destino detectado na tela"
                 else -> fallbackCandidates.firstOrNull { !it.equals(origin, ignoreCase = true) }
                     ?: "Destino detectado na tela"
             }
         }
 
+        val stopAddresses = mutableListOf<String>()
+        val seenStops = mutableSetOf(
+            origin.trim().lowercase(java.util.Locale.ROOT),
+            dest.trim().lowercase(java.util.Locale.ROOT)
+        )
+        fun addStopCandidate(raw: String) {
+            val clean = raw.trim()
+            if (clean.length < 6 || isAddressNoiseLine(clean)) return
+            val key = clean.lowercase(java.util.Locale.ROOT)
+            if (seenStops.add(key) && stopAddresses.size < 3) {
+                stopAddresses.add(clean)
+            }
+        }
+        if (stopsFromPairs.isNotEmpty()) {
+            stopsFromPairs.forEach { addStopCandidate(it) }
+        } else if (hasStopFlag && fallbackCandidates.size >= 3) {
+            fallbackCandidates.subList(1, fallbackCandidates.size - 1).forEach { addStopCandidate(it) }
+        }
+
         val region = RideCalculator.extractRegion(origin)
         val category = extractCategory(packageName, lines)
 
-        val joinedLowerAll = lines.joinToString(" | ").lowercase(java.util.Locale.ROOT)
-        val hasIntermediateStop = detectIntermediateStop(lines, joinedLowerAll)
+        val hasIntermediateStop = hasStopFlag || stopAddresses.isNotEmpty()
         val isCashPayment = detectCashPayment(joinedLowerAll)
         val hasToll = detectTollIncluded(joinedLowerAll)
         val intermunicipalCity = SpIntermunicipalHelper.detectCityOutsideSaoPaulo(dest).orEmpty()
@@ -3071,7 +3115,7 @@ object RideParser {
             ClickCertoDiagLog.logThrottled(
                 key = "99_parse_ok",
                 tag = "99_PARSER",
-                message = "Oferta 99 ACEITA: R$ ${String.format(java.util.Locale.US, "%.2f", fareBRL)} | busca=${String.format(java.util.Locale.US, "%.1f", pickupKm)}km/${pickupMin}m | viagem=${String.format(java.util.Locale.US, "%.1f", tripKm)}km/${tripMin}m | pares=${structuredPairs.size} | cat=$category | stop=$hasIntermediateStop | cash=$isCashPayment | toll=$hasToll | outSp=$isIntermunicipal | orig=${origin.take(26)} | dest=${dest.take(26)}",
+                message = "Oferta 99 ACEITA: R$ ${String.format(java.util.Locale.US, "%.2f", fareBRL)} | busca=${String.format(java.util.Locale.US, "%.1f", pickupKm)}km/${pickupMin}m | viagem=${String.format(java.util.Locale.US, "%.1f", tripKm)}km/${tripMin}m | pares=${structuredPairs.size} | cat=$category | stop=$hasIntermediateStop (${stopAddresses.size}) | cash=$isCashPayment | toll=$hasToll | outSp=$isIntermunicipal | orig=${origin.take(26)} | dest=${dest.take(26)}",
                 minIntervalMs = 2_000L
             )
         }
@@ -3096,7 +3140,8 @@ object RideParser {
             isCashPayment = isCashPayment,
             hasToll = hasToll,
             isIntermunicipal = isIntermunicipal,
-            intermunicipalCity = intermunicipalCity
+            intermunicipalCity = intermunicipalCity,
+            stopAddresses = stopAddresses
         )
     }
 

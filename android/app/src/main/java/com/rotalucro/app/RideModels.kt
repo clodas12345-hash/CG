@@ -131,6 +131,9 @@ data class DriverSettings(
     val floatingBarKeepOpen: Boolean = false,
     val floatingBarKeepPlaying: Boolean = false,
     val voiceGender: String = "female", // "female" | "male"
+    val voiceName: String = "",         // exact Android TTS Voice.name ("" = auto)
+    val voiceStyle: String = "padrao",  // "padrao" | "animado" | "parceiro" | "executivo" | "curto" | "locutor"
+    val voicePitchPct: Int = 100,       // 70..130 (100 = normal)
     val voiceVolumeBoost: Float = 1.5f,  // 1.5f = +50% volume
     val radarAlertEnabled: Boolean = false,
     val radarAlertDistanceMeters: Int = 400,
@@ -360,7 +363,8 @@ data class RideOffer(
     val isCashPayment: Boolean = false,
     val hasToll: Boolean = false,
     val isIntermunicipal: Boolean = false,
-    val intermunicipalCity: String = ""
+    val intermunicipalCity: String = "",
+    val stopAddresses: List<String> = emptyList()
 )
 
 data class RideCalculation(
@@ -723,6 +727,11 @@ object RideStorage {
                 floatingBarKeepOpen = json.optBoolean("floatingBarKeepOpen", false),
                 floatingBarKeepPlaying = json.optBoolean("floatingBarKeepPlaying", false),
                 voiceGender = json.optString("voiceGender", "female").let { if (it == "male") "male" else "female" },
+                voiceName = json.optString("voiceName", "").trim(),
+                voiceStyle = json.optString("voiceStyle", "padrao").let {
+                    if (it in setOf("padrao", "animado", "parceiro", "executivo", "curto", "locutor")) it else "padrao"
+                },
+                voicePitchPct = json.optInt("voicePitchPct", 100).coerceIn(70, 130),
                 voiceVolumeBoost = json.optDouble("voiceVolumeBoost", 1.5).toFloat().coerceIn(0.5f, 3.0f),
                 radarAlertEnabled = json.optBoolean("radarAlertEnabled", false),
                 radarAlertDistanceMeters = json.optInt("radarAlertDistanceMeters", 400).coerceIn(200, 1000),
@@ -852,6 +861,9 @@ object RideStorage {
             put("floatingBarKeepOpen", settings.floatingBarKeepOpen)
             put("floatingBarKeepPlaying", settings.floatingBarKeepPlaying)
             put("voiceGender", if (settings.voiceGender == "male") "male" else "female")
+            put("voiceName", settings.voiceName.trim())
+            put("voiceStyle", if (settings.voiceStyle in setOf("padrao", "animado", "parceiro", "executivo", "curto", "locutor")) settings.voiceStyle else "padrao")
+            put("voicePitchPct", settings.voicePitchPct.coerceIn(70, 130))
             put("voiceVolumeBoost", settings.voiceVolumeBoost.toDouble())
             put("radarAlertEnabled", settings.radarAlertEnabled)
             put("radarAlertDistanceMeters", settings.radarAlertDistanceMeters.coerceIn(200, 1000))
@@ -967,6 +979,14 @@ object RideStorage {
                         put("intermunicipalCity", item.offer.intermunicipalCity)
                     }
                 }
+                if (item.offer.stopAddresses.isNotEmpty()) {
+                    val stopsArr = JSONArray()
+                    item.offer.stopAddresses.take(4).forEach { s ->
+                        val clean = s.trim()
+                        if (clean.isNotEmpty()) stopsArr.put(clean)
+                    }
+                    if (stopsArr.length() > 0) put("stopAddresses", stopsArr)
+                }
             }
             arr.put(obj)
         }
@@ -1001,7 +1021,15 @@ object RideStorage {
                     isCashPayment = obj.optBoolean("isCashPayment", false),
                     hasToll = obj.optBoolean("hasToll", false),
                     isIntermunicipal = obj.optBoolean("isIntermunicipal", false),
-                    intermunicipalCity = obj.optString("intermunicipalCity", "")
+                    intermunicipalCity = obj.optString("intermunicipalCity", ""),
+                    stopAddresses = obj.optJSONArray("stopAddresses")?.let { sArr ->
+                        val stops = mutableListOf<String>()
+                        for (sIdx in 0 until sArr.length()) {
+                            val s = sArr.optString(sIdx, "").trim()
+                            if (s.isNotEmpty()) stops.add(s)
+                        }
+                        stops
+                    } ?: emptyList()
                 )
                 val calc = RideCalculator.calculate(offer, settings)
                 val decision = obj.optString("decision", "DETECTED")
@@ -1083,11 +1111,16 @@ object RideStorage {
             originLng = incoming.offer.originLng ?: existing.offer.originLng,
             passengerRating = if (incoming.offer.passengerRating != "—") incoming.offer.passengerRating else existing.offer.passengerRating,
             category = if (incoming.offer.category != "Padrão") incoming.offer.category else existing.offer.category,
-            hasIntermediateStop = existing.offer.hasIntermediateStop || incoming.offer.hasIntermediateStop,
+            hasIntermediateStop = existing.offer.hasIntermediateStop || incoming.offer.hasIntermediateStop || incoming.offer.stopAddresses.isNotEmpty() || existing.offer.stopAddresses.isNotEmpty(),
             isCashPayment = existing.offer.isCashPayment || incoming.offer.isCashPayment,
             hasToll = existing.offer.hasToll || incoming.offer.hasToll,
             isIntermunicipal = existing.offer.isIntermunicipal || incoming.offer.isIntermunicipal,
-            intermunicipalCity = incoming.offer.intermunicipalCity.ifBlank { existing.offer.intermunicipalCity }
+            intermunicipalCity = incoming.offer.intermunicipalCity.ifBlank { existing.offer.intermunicipalCity },
+            stopAddresses = if (incoming.offer.stopAddresses.size >= existing.offer.stopAddresses.size && incoming.offer.stopAddresses.isNotEmpty()) {
+                incoming.offer.stopAddresses
+            } else {
+                existing.offer.stopAddresses
+            }
         )
         val bestCalc = if (incoming.calc.totalDistanceKm > existing.calc.totalDistanceKm) incoming.calc else existing.calc
         val bestAutoAccepted = bestDecision == "ACCEPTED" && (existing.autoAccepted || incoming.autoAccepted)
@@ -1211,6 +1244,12 @@ object RideStorage {
             .apply()
     }
 
+    fun matchesDecisionFilter(decision: String, filter: String): Boolean = when (filter) {
+        "ACCEPTED" -> decision == "ACCEPTED"
+        "REJECTED" -> decision == "REJECTED" || decision == "DETECTED"
+        else -> true
+    }
+
     fun clearFilteredCards(
         context: Context,
         appFilter: String,
@@ -1230,7 +1269,7 @@ object RideStorage {
         val nowMs = System.currentTimeMillis()
         val kept = existing.filterNot { card ->
             val appMatch = appFilter == "ALL" || card.offer.appName.equals(appFilter, ignoreCase = true)
-            val decMatch = decisionFilter == "ALL" || card.decision == decisionFilter
+            val decMatch = matchesDecisionFilter(card.decision, decisionFilter)
             val dateMatch = matchesHistoryPeriod(card.offer.timestamp, periodFilter, customDayKey, nowMs)
             appMatch && decMatch && dateMatch
         }
@@ -1421,7 +1460,7 @@ object RideStorage {
             .sortedByDescending { it.key }
             .map { (key, dayCards) ->
                 val accepted = dayCards.filter { it.decision == "ACCEPTED" }
-                val rejected = dayCards.filter { it.decision == "REJECTED" }
+                val rejected = dayCards.filter { it.decision == "REJECTED" || it.decision == "DETECTED" }
                 val greenCount = dayCards.count { it.calc.verdict == RideVerdict.GREEN }
                 val greenPct = ((greenCount * 100.0) / dayCards.size.coerceAtLeast(1)).roundToInt().coerceIn(0, 100)
                 val (avgHour, avgKm) = computeWeightedPerHourAndKm(dayCards)
