@@ -15,6 +15,8 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
+import android.location.Geocoder
+import android.location.LocationManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -103,6 +105,10 @@ class MainActivity : AppCompatActivity() {
     private var selectedAutoAcceptEndMinute: Int = 0
     private var suppressAutoAcceptDialog: Boolean = false
     private var lastSavedPopupPosIdx: Int = -1
+    private var lastSavedNightModeIdx: Int = -1
+    private var suppressGoingHomeChange: Boolean = false
+    private var cachedGoingHomeLat: Double = 0.0
+    private var cachedGoingHomeLng: Double = 0.0
     private var suppressRadarChange: Boolean = false
     private var suppressRodizioChange: Boolean = false
     private var lastSavedRadarDistIdx: Int = -1
@@ -330,6 +336,9 @@ class MainActivity : AppCompatActivity() {
             RadarMonitorController.syncState(applicationContext)
             TabletSplitAccessibilityService.syncRadarState()
             refreshHistoryAndHeatmap()
+            if (updated.goingHomeAddress.isNotBlank() && !RideStorage.hasValidGoingHomeCoords(updated)) {
+                geocodeGoingHomeAddressAsync(updated.goingHomeAddress)
+            }
             val activeApps = listOfNotNull(
                 if (updated.readUberEnabled) "Uber" else null,
                 if (updated.read99Enabled) "99" else null,
@@ -558,6 +567,106 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this@MainActivity, "Posição do pop-up: $posLabel", Toast.LENGTH_SHORT).show()
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        binding.spinnerPopupNightMode.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressAutoAcceptDialog || position == lastSavedNightModeIdx) return
+                lastSavedNightModeIdx = position
+                RideStorage.saveSettings(this@MainActivity, collectSettingsFromUi())
+                val modeLabel = when (position) {
+                    1 -> "Sempre noite (suave)"
+                    2 -> "Sempre dia (vibrante)"
+                    else -> "Automático (18h às 6h)"
+                }
+                Toast.makeText(this@MainActivity, "Modo noite do pop-up: $modeLabel", Toast.LENGTH_SHORT).show()
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+
+        // Modo Volta pra Casa
+        binding.switchGoingHomeEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressGoingHomeChange) return@setOnCheckedChangeListener
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            KeepAliveAutomationService.sync(applicationContext)
+            if (isChecked && updated.goingHomeAddress.isNotBlank() && !RideStorage.hasValidGoingHomeCoords(updated)) {
+                geocodeGoingHomeAddressAsync(updated.goingHomeAddress)
+            }
+            updateGoingHomeStatusLabel(updated)
+            Toast.makeText(
+                this,
+                if (isChecked) "Modo Volta pra Casa ativado" else "Modo Volta pra Casa desativado",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        binding.cbGoingHomeVoice.setOnCheckedChangeListener { _, _ ->
+            if (suppressGoingHomeChange) return@setOnCheckedChangeListener
+            RideStorage.saveSettings(this, collectSettingsFromUi())
+        }
+        binding.cbGoingHomeAutoAccept.setOnCheckedChangeListener { _, _ ->
+            if (suppressGoingHomeChange) return@setOnCheckedChangeListener
+            val updated = collectSettingsFromUi()
+            RideStorage.saveSettings(this, updated)
+            KeepAliveAutomationService.sync(applicationContext)
+        }
+        binding.btnUseCurrentAsHome.setOnClickListener {
+            if (!RadarMonitorController.hasLocationPermission(this)) {
+                Toast.makeText(this, "Libere a Localização (GPS) para salvar sua casa", Toast.LENGTH_LONG).show()
+                requestPermissionsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+                return@setOnClickListener
+            }
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val loc = try {
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+                    .mapNotNull { p -> try { lm?.getLastKnownLocation(p) } catch (_: SecurityException) { null } }
+                    .maxByOrNull { it.time }
+            } catch (_: Exception) {
+                null
+            }
+            if (loc == null) {
+                Toast.makeText(this, "Sem sinal de GPS no momento. Digite o endereço.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            cachedGoingHomeLat = loc.latitude
+            cachedGoingHomeLng = loc.longitude
+            val fallbackLabel = String.format(Locale.US, "GPS salvo (%.4f, %.4f)", loc.latitude, loc.longitude)
+            binding.etGoingHomeAddress.setText(fallbackLabel)
+            val saved = collectSettingsFromUi().copy(
+                goingHomeLat = loc.latitude,
+                goingHomeLng = loc.longitude
+            )
+            RideStorage.saveSettings(this, saved)
+            updateGoingHomeStatusLabel(saved)
+            bgUiExecutor.execute {
+                val addrLabel = try {
+                    @Suppress("DEPRECATION")
+                    val hits = Geocoder(applicationContext, Locale("pt", "BR")).getFromLocation(loc.latitude, loc.longitude, 1)
+                    val a = hits?.firstOrNull()
+                    val line = a?.getAddressLine(0)?.trim().orEmpty()
+                    if (line.isNotEmpty()) line else fallbackLabel
+                } catch (_: Throwable) {
+                    fallbackLabel
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (addrLabel != fallbackLabel) {
+                        binding.etGoingHomeAddress.setText(addrLabel)
+                        val refreshed = collectSettingsFromUi().copy(
+                            goingHomeAddress = addrLabel,
+                            goingHomeLat = loc.latitude,
+                            goingHomeLng = loc.longitude
+                        )
+                        RideStorage.saveSettings(this, refreshed)
+                        updateGoingHomeStatusLabel(refreshed)
+                    }
+                    Toast.makeText(this, "Endereço de casa salvo pelo GPS!", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
         // Controles do Alerta Extra de Radares Fixos (GPS)
@@ -1873,6 +1982,14 @@ class MainActivity : AppCompatActivity() {
         val positions = listOf("Lado esquerdo", "Centro", "Lado direito")
         binding.spinnerPopupPosition.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, positions)
+
+        val nightModes = listOf(
+            "Automático (18h às 6h)",
+            "Sempre noite (suave)",
+            "Sempre dia (vibrante)"
+        )
+        binding.spinnerPopupNightMode.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, nightModes)
 
         val regionModes = listOf(
             "Dentro da região OU levando para ela (Rec.)",
@@ -3762,6 +3879,24 @@ class MainActivity : AppCompatActivity() {
         lastSavedPopupPosIdx = posIdx
         binding.spinnerPopupPosition.setSelection(posIdx, false)
 
+        val nightIdx = when (s.popupNightMode) {
+            "on" -> 1
+            "off" -> 2
+            else -> 0
+        }
+        lastSavedNightModeIdx = nightIdx
+        binding.spinnerPopupNightMode.setSelection(nightIdx, false)
+
+        suppressGoingHomeChange = true
+        binding.switchGoingHomeEnabled.isChecked = s.goingHomeEnabled
+        binding.etGoingHomeAddress.setText(s.goingHomeAddress)
+        cachedGoingHomeLat = s.goingHomeLat
+        cachedGoingHomeLng = s.goingHomeLng
+        binding.cbGoingHomeVoice.isChecked = s.goingHomeVoiceEnabled
+        binding.cbGoingHomeAutoAccept.isChecked = s.goingHomeAutoAccept
+        suppressGoingHomeChange = false
+        updateGoingHomeStatusLabel(s)
+
         binding.switchAutoAcceptEnabled.isChecked = s.autoAcceptEnabled
         binding.switchClicadorAutoAccept.isChecked = s.autoAcceptEnabled
         binding.etAutoAcceptMinKm.setText(formatCompactDecimal(s.autoAcceptMinPerKm))
@@ -3865,6 +4000,15 @@ class MainActivity : AppCompatActivity() {
             2 -> PopupPosition.RIGHT
             else -> PopupPosition.LEFT
         }
+        val nightMode = when (binding.spinnerPopupNightMode.selectedItemPosition) {
+            1 -> "on"
+            2 -> "off"
+            else -> "auto"
+        }
+        val homeAddr = binding.etGoingHomeAddress.text.toString().trim()
+        val homeAddrChanged = !homeAddr.equals(current.goingHomeAddress.trim(), ignoreCase = true)
+        val effectiveHomeLat = if (homeAddr.isBlank()) 0.0 else if (homeAddrChanged) 0.0 else cachedGoingHomeLat
+        val effectiveHomeLng = if (homeAddr.isBlank()) 0.0 else if (homeAddrChanged) 0.0 else cachedGoingHomeLng
         val minKmGreen = parseBrazilianNumber(binding.etMinPerKm.text.toString(), 2.0)
         val minKmYellowRaw = parseBrazilianNumber(binding.etMinPerKmYellow.text.toString(), 1.5)
         val minHourGreen = parseBrazilianNumber(binding.etMinPerHour.text.toString(), 45.0)
@@ -3905,6 +4049,13 @@ class MainActivity : AppCompatActivity() {
             clickerTargetPackage = selectedClickerTargetPkg,
             clickerMode = selectedClickerMode,
             popupPosition = pos,
+            popupNightMode = nightMode,
+            goingHomeEnabled = binding.switchGoingHomeEnabled.isChecked,
+            goingHomeAddress = homeAddr,
+            goingHomeLat = effectiveHomeLat,
+            goingHomeLng = effectiveHomeLng,
+            goingHomeVoiceEnabled = binding.cbGoingHomeVoice.isChecked,
+            goingHomeAutoAccept = binding.cbGoingHomeAutoAccept.isChecked,
             voiceReadEnabled = binding.switchVoiceReadEnabled.isChecked,
             voiceGender = if (selectedVoiceGender == "male") "male" else "female",
             voiceName = selectedVoiceName.trim(),
@@ -3982,6 +4133,61 @@ class MainActivity : AppCompatActivity() {
                 else -> 30
             }
         )
+    }
+
+    private fun updateGoingHomeStatusLabel(settings: DriverSettings) {
+        val label = when {
+            settings.goingHomeAddress.isBlank() -> {
+                binding.tvGoingHomeStatus.setTextColor(Color.parseColor("#94A3B8"))
+                "Digite seu endereço ou toque em Usar GPS"
+            }
+            RideStorage.hasValidGoingHomeCoords(settings) -> {
+                binding.tvGoingHomeStatus.setTextColor(Color.parseColor("#5EEAD4"))
+                val state = if (settings.goingHomeEnabled) "Ativo" else "Pronto (desativado)"
+                "$state · Localização confirmada ✓"
+            }
+            else -> {
+                binding.tvGoingHomeStatus.setTextColor(Color.parseColor("#FCD34D"))
+                "Buscando coordenadas do endereço..."
+            }
+        }
+        binding.tvGoingHomeStatus.text = label
+    }
+
+    private fun geocodeGoingHomeAddressAsync(rawAddress: String) {
+        val cleaned = rawAddress.trim()
+        if (cleaned.length < 4) return
+        val lower = cleaned.lowercase(Locale.ROOT)
+        val query = if (lower.contains("são paulo") || lower.contains("sao paulo") || lower.contains("brasil")) {
+            cleaned
+        } else {
+            "$cleaned, São Paulo - SP, Brasil"
+        }
+        bgUiExecutor.execute {
+            val coords: Pair<Double, Double>? = try {
+                @Suppress("DEPRECATION")
+                val hits = Geocoder(applicationContext, Locale("pt", "BR")).getFromLocationName(query, 1)
+                val first = hits?.firstOrNull()
+                if (first != null) first.latitude to first.longitude else null
+            } catch (_: Throwable) {
+                null
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val latest = RideStorage.loadSettings(this)
+                if (!latest.goingHomeAddress.trim().equals(cleaned, ignoreCase = true)) return@runOnUiThread
+                if (coords != null) {
+                    cachedGoingHomeLat = coords.first
+                    cachedGoingHomeLng = coords.second
+                    val updated = latest.copy(goingHomeLat = coords.first, goingHomeLng = coords.second)
+                    RideStorage.saveSettings(this, updated)
+                    updateGoingHomeStatusLabel(updated)
+                } else {
+                    binding.tvGoingHomeStatus.setTextColor(Color.parseColor("#FDA4AF"))
+                    binding.tvGoingHomeStatus.text = "Endereço não encontrado — tente incluir bairro ou use o GPS"
+                }
+            }
+        }
     }
 
     private fun updateRodizioStatusLabel(settings: DriverSettings = RideStorage.loadSettings(this)) {

@@ -99,28 +99,54 @@ class FloatingOverlayManager(private val context: Context) {
         val iconSymbol: String
     )
 
-    private fun verdictPalette(verdict: RideVerdict): VerdictPalette = when (verdict) {
-        RideVerdict.GREEN -> VerdictPalette(
-            headerHex = "#10B981",
-            bodyHex = "#FF052E16",
-            borderHex = "#047857",
-            heroHex = "#6EE7B7",
-            iconSymbol = "✓"
-        )
-        RideVerdict.YELLOW -> VerdictPalette(
-            headerHex = "#EA8C00",
-            bodyHex = "#FF2D1705",
-            borderHex = "#D97706",
-            heroHex = "#FEF08A",
-            iconSymbol = "!"
-        )
-        RideVerdict.RED -> VerdictPalette(
-            headerHex = "#F40B47",
-            bodyHex = "#FF3B0617",
-            borderHex = "#BE123C",
-            heroHex = "#FDA4AF",
-            iconSymbol = "✕"
-        )
+    private fun verdictPalette(verdict: RideVerdict, isNight: Boolean): VerdictPalette = if (isNight) {
+        when (verdict) {
+            RideVerdict.GREEN -> VerdictPalette(
+                headerHex = "#065F46",
+                bodyHex = "#E8031A0E",
+                borderHex = "#047857",
+                heroHex = "#34D399",
+                iconSymbol = "✓"
+            )
+            RideVerdict.YELLOW -> VerdictPalette(
+                headerHex = "#78350F",
+                bodyHex = "#E81C0E03",
+                borderHex = "#92400E",
+                heroHex = "#D97706",
+                iconSymbol = "!"
+            )
+            RideVerdict.RED -> VerdictPalette(
+                headerHex = "#881337",
+                bodyHex = "#E8240410",
+                borderHex = "#9F1239",
+                heroHex = "#FB7185",
+                iconSymbol = "✕"
+            )
+        }
+    } else {
+        when (verdict) {
+            RideVerdict.GREEN -> VerdictPalette(
+                headerHex = "#10B981",
+                bodyHex = "#FF052E16",
+                borderHex = "#047857",
+                heroHex = "#6EE7B7",
+                iconSymbol = "✓"
+            )
+            RideVerdict.YELLOW -> VerdictPalette(
+                headerHex = "#EA8C00",
+                bodyHex = "#FF2D1705",
+                borderHex = "#D97706",
+                heroHex = "#FEF08A",
+                iconSymbol = "!"
+            )
+            RideVerdict.RED -> VerdictPalette(
+                headerHex = "#F40B47",
+                bodyHex = "#FF3B0617",
+                borderHex = "#BE123C",
+                heroHex = "#FDA4AF",
+                iconSymbol = "✕"
+            )
+        }
     }
 
     private fun makeCardBackground(palette: VerdictPalette, density: Float): GradientDrawable {
@@ -149,10 +175,15 @@ class FloatingOverlayManager(private val context: Context) {
         }
     }
 
-    private fun makeHourHighlightBackground(palette: VerdictPalette, density: Float): GradientDrawable {
+    private fun makeHourHighlightBackground(
+        palette: VerdictPalette,
+        density: Float,
+        isNight: Boolean = false
+    ): GradientDrawable {
         val base = Color.parseColor(palette.headerHex)
-        val fill = Color.argb(64, Color.red(base), Color.green(base), Color.blue(base))
-        val stroke = Color.parseColor(palette.heroHex)
+        val fill = Color.argb(if (isNight) 44 else 64, Color.red(base), Color.green(base), Color.blue(base))
+        val hero = Color.parseColor(palette.heroHex)
+        val stroke = if (isNight) Color.argb(180, Color.red(hero), Color.green(hero), Color.blue(hero)) else hero
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 11f * density
@@ -274,11 +305,12 @@ class FloatingOverlayManager(private val context: Context) {
                 onError?.invoke("Falha ao inflar pop-up: ${e.javaClass.simpleName}")
                 return@Runnable
             }
+            val isNight = RideStorage.shouldUseNightPopup(settings.popupNightMode)
             view.visibility = View.VISIBLE
-            view.alpha = 1f
+            view.alpha = if (isNight) 0.88f else 1f
 
             val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-            val palette = verdictPalette(calc.verdict)
+            val palette = verdictPalette(calc.verdict, isNight)
 
             val root = view.findViewById<LinearLayout>(R.id.overlayCardRoot)
             val headerBar = view.findViewById<LinearLayout>(R.id.overlayHeaderBar)
@@ -367,8 +399,11 @@ class FloatingOverlayManager(private val context: Context) {
                 btnMarkRisk.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 7f * density
-                    setColor(Color.parseColor("#33EF4444"))
-                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#80EF4444"))
+                    setColor(Color.parseColor(if (isNight) "#26EF4444" else "#33EF4444"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor(if (isNight) "#55EF4444" else "#80EF4444"))
+                }
+                if (isNight) {
+                    btnMarkRisk.setTextColor(Color.parseColor("#E2B4B4"))
                 }
                 var saving = false
                 var saved = false
@@ -404,7 +439,7 @@ class FloatingOverlayManager(private val context: Context) {
             root.setPadding(strokePx, strokePx, strokePx, strokePx)
             root.background = makeCardBackground(palette, density)
             headerBar.background = makeHeaderBackground(palette, density)
-            perHourBox.background = makeHourHighlightBackground(palette, density)
+            perHourBox.background = makeHourHighlightBackground(palette, density, isNight)
             tvIcon.background = makeIconCircleDrawable(density)
             tvIcon.text = palette.iconSymbol
             tvVerdictLabel.text = calc.verdictLabel
@@ -416,8 +451,13 @@ class FloatingOverlayManager(private val context: Context) {
             }
 
             val heroColor = Color.parseColor(palette.heroHex)
+            val primaryInk = if (isNight) Color.parseColor("#E2E8F0") else Color.WHITE
             tvPerKm.setTextColor(heroColor)
-            tvPerHour.setTextColor(Color.WHITE)
+            tvPerHour.setTextColor(primaryInk)
+            tvVerdictLabel.setTextColor(primaryInk)
+            tvApp.setTextColor(if (isNight) Color.parseColor("#CBD5E1") else Color.WHITE)
+            tvTotalDist.setTextColor(primaryInk)
+            tvTotalTime.setTextColor(primaryInk)
 
             val perKmText = RideCalculator.formatBRL(calc.grossPerKm)
             val perHourText = RideCalculator.formatBRL(calc.grossPerHour)
@@ -732,6 +772,34 @@ class FloatingOverlayManager(private val context: Context) {
                 banner.text = warningText
                 banner.visibility = View.VISIBLE
             }
+            entry.view.requestLayout()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            mainHandler.post(task)
+        }
+    }
+
+    fun updateGoingHomeBadge(packageName: String, distanceToHomeKm: Double?) {
+        val task = Runnable {
+            val entry = activeOverlays[packageName] ?: return@Runnable
+            val layoutFlags = entry.view.findViewById<LinearLayout>(R.id.layoutOverlayFlags)
+            val chip = entry.view.findViewById<TextView>(R.id.tvFlagGoingHome) ?: return@Runnable
+            val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+            val isNight = entry.view.alpha < 0.95f
+            chip.text = if (distanceToHomeKm != null && distanceToHomeKm > 0.0) {
+                String.format(Locale.US, "CASA · %.1f km", distanceToHomeKm)
+            } else {
+                "RUMO A CASA"
+            }
+            chip.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 5f * density
+                setColor(Color.parseColor(if (isNight) "#0F766E" else "#0D9488"))
+            }
+            chip.visibility = View.VISIBLE
+            layoutFlags?.visibility = View.VISIBLE
             entry.view.requestLayout()
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {

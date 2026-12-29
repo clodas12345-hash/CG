@@ -2014,9 +2014,97 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         // 4) Alerta de Área de Risco (verifica embarque e destino em segundo plano)
         checkAndAlertRiskArea(appKey, offer, settings, rideIdentityKey)
 
+        // 4.5) Modo Volta pra Casa (sinaliza, fala e opcionalmente aceita corridas rumo a casa)
+        checkAndAlertGoingHome(appKey, offer, calc, settings, rideIdentityKey)
+
         // 5) Aceite automático inteligente (opcional, desligado por padrão)
         maybeTriggerAutoAccept(appKey, offer, calc, settings)
         return true
+    }
+
+    private fun checkAndAlertGoingHome(
+        appKey: String,
+        offer: RideOffer,
+        calc: RideCalculation,
+        settings: DriverSettings,
+        rideIdentityKey: String
+    ) {
+        if (!settings.goingHomeEnabled) return
+        val homeAddr = settings.goingHomeAddress.trim()
+        var homeLat = settings.goingHomeLat
+        var homeLng = settings.goingHomeLng
+        if (homeLat == 0.0 && homeLng == 0.0 && homeAddr.isBlank()) return
+
+        val offerId = offer.id
+        ioExecutor.execute {
+            try {
+                if (homeLat == 0.0 && homeLng == 0.0 && homeAddr.isNotBlank()) {
+                    val resolvedHome = resolveAddressLatLng(homeAddr) ?: return@execute
+                    homeLat = resolvedHome.first
+                    homeLng = resolvedHome.second
+                    val latest = RideStorage.loadSettings(applicationContext)
+                    if (latest.goingHomeAddress.trim().equals(homeAddr, ignoreCase = true) &&
+                        !RideStorage.hasValidGoingHomeCoords(latest)
+                    ) {
+                        RideStorage.saveSettings(
+                            applicationContext,
+                            latest.copy(goingHomeLat = homeLat, goingHomeLng = homeLng)
+                        )
+                    }
+                }
+                if (homeLat == 0.0 || homeLng == 0.0) return@execute
+
+                val destPt = resolveAddressLatLng(offer.destinationAddress) ?: return@execute
+                val startPt = resolveAddressLatLng(offer.originAddress)
+                    ?: (if (offer.originLat != null && offer.originLng != null) offer.originLat to offer.originLng else null)
+                    ?: getLastKnownLocationSafe()
+
+                val (headingHome, destDistKm) = RideStorage.isHeadingTowardHome(
+                    startLat = startPt?.first,
+                    startLng = startPt?.second,
+                    destLat = destPt.first,
+                    destLng = destPt.second,
+                    homeLat = homeLat,
+                    homeLng = homeLng,
+                    minApproachKm = settings.goingHomeMinApproachKm
+                )
+                if (!headingHome) return@execute
+
+                if (::overlayManager.isInitialized) {
+                    overlayManager.updateGoingHomeBadge(appKey, destDistKm)
+                }
+                if (settings.goingHomeVoiceEnabled && settings.voiceReadEnabled && ::voiceSpeaker.isInitialized) {
+                    voiceSpeaker.speakGoingHomeAlert(destDistKm)
+                }
+
+                if (settings.goingHomeAutoAccept && isAppAllowedForAutoAccept(appKey, settings)) {
+                    val blockedByStop = settings.autoAcceptBlockStops && offer.hasIntermediateStop
+                    val blockedByCash = settings.autoAcceptBlockCash && offer.isCashPayment
+                    val blockedByOutSp = settings.autoAcceptBlockOutOfSp && offer.isIntermunicipal
+                    val isLongTripBlock = (settings.maxTripDistanceKm > 0.0 && calc.totalDistanceKm > settings.maxTripDistanceKm) ||
+                        (settings.maxTripTimeMin > 0 && calc.totalTimeMin > settings.maxTripTimeMin)
+                    val blockedByLong = settings.autoAcceptBlockLongTrip && isLongTripBlock
+                    val now = System.currentTimeMillis()
+                    if (!blockedByStop && !blockedByCash && !blockedByOutSp && !blockedByLong && (now - lastAutoAcceptMs) >= 3_000L) {
+                        val reason = "Volta pra casa (${String.format(Locale.US, "%.1f", destDistKm)} km)"
+                        handler.post {
+                            val activePending = pendingOffers[appKey] ?: return@post
+                            if (activePending.id != offerId) return@post
+                            performAutoAcceptClick(
+                                pkg = appKey,
+                                offerId = offerId,
+                                fareBRL = offer.fareBRL,
+                                speak = settings.voiceReadEnabled,
+                                reasonLabel = reason,
+                                attempt = 0,
+                                rideIdentityKey = rideIdentityKey
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun checkAndAlertRiskArea(

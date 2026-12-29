@@ -576,6 +576,23 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         speakRaw(message, queueMode)
     }
 
+    fun speakGoingHomeAlert(distanceToHomeKm: Double? = null) {
+        val style = RideStorage.loadSettings(appContext).voiceStyle
+        val distPart = if (distanceToHomeKm != null && distanceToHomeKm >= 0.5) {
+            val rounded = distanceToHomeKm.roundToInt().coerceAtLeast(1)
+            " a $rounded ${if (rounded == 1) "quilômetro" else "quilômetros"} de casa"
+        } else {
+            ""
+        }
+        val message = when (style) {
+            "animado" -> "Boa! Rumo a casa$distPart!"
+            "parceiro" -> "Essa te leva pra casa$distPart."
+            "curto" -> "Rumo a casa"
+            else -> "Corrida rumo a casa$distPart"
+        }
+        speakRaw(message, TextToSpeech.QUEUE_ADD)
+    }
+
     fun speakRiskAlert(rideKey: String = "", bypassCooldown: Boolean = false) {
         val style = RideStorage.loadSettings(appContext).voiceStyle
         val message = when (style) {

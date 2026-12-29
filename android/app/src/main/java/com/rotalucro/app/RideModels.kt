@@ -155,10 +155,18 @@ data class DriverSettings(
     val autoAcceptBlockLongTrip: Boolean = false,
     val speedometerEnabled: Boolean = false,
     val speedometerXRatio: Float = 0.08f,
-    val speedometerYRatio: Float = 0.22f
+    val speedometerYRatio: Float = 0.22f,
+    val popupNightMode: String = "auto", // "auto" | "on" | "off"
+    val goingHomeEnabled: Boolean = false,
+    val goingHomeAddress: String = "",
+    val goingHomeLat: Double = 0.0,
+    val goingHomeLng: Double = 0.0,
+    val goingHomeVoiceEnabled: Boolean = true,
+    val goingHomeAutoAccept: Boolean = false,
+    val goingHomeMinApproachKm: Double = 1.0
 ) {
     fun hasAnyBackgroundAutomation(): Boolean =
-        clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled || radarAlertEnabled || speedometerEnabled
+        clickerEnabled || floatingBarKeepOpen || floatingBarKeepPlaying || autoAcceptEnabled || autoAcceptScheduleEnabled || radarAlertEnabled || speedometerEnabled || (goingHomeEnabled && goingHomeAutoAccept)
 
     companion object {
         const val VEHICLE_COMBUSTION = "combustion"
@@ -755,7 +763,17 @@ object RideStorage {
                 autoAcceptBlockLongTrip = json.optBoolean("autoAcceptBlockLongTrip", false),
                 speedometerEnabled = json.optBoolean("speedometerEnabled", false),
                 speedometerXRatio = json.optDouble("speedometerXRatio", 0.08).toFloat().coerceIn(0.01f, 0.98f),
-                speedometerYRatio = json.optDouble("speedometerYRatio", 0.22).toFloat().coerceIn(0.02f, 0.95f)
+                speedometerYRatio = json.optDouble("speedometerYRatio", 0.22).toFloat().coerceIn(0.02f, 0.95f),
+                popupNightMode = json.optString("popupNightMode", "auto").let {
+                    if (it in setOf("auto", "on", "off")) it else "auto"
+                },
+                goingHomeEnabled = json.optBoolean("goingHomeEnabled", false),
+                goingHomeAddress = json.optString("goingHomeAddress", "").trim(),
+                goingHomeLat = json.optDouble("goingHomeLat", 0.0).let { if (it.isFinite()) it else 0.0 },
+                goingHomeLng = json.optDouble("goingHomeLng", 0.0).let { if (it.isFinite()) it else 0.0 },
+                goingHomeVoiceEnabled = json.optBoolean("goingHomeVoiceEnabled", true),
+                goingHomeAutoAccept = json.optBoolean("goingHomeAutoAccept", false),
+                goingHomeMinApproachKm = json.optDouble("goingHomeMinApproachKm", 1.0).coerceIn(0.3, 15.0)
             )
         } catch (_: Exception) {
             DriverSettings()
@@ -886,6 +904,14 @@ object RideStorage {
             put("speedometerEnabled", settings.speedometerEnabled)
             put("speedometerXRatio", settings.speedometerXRatio.coerceIn(0.01f, 0.98f).toDouble())
             put("speedometerYRatio", settings.speedometerYRatio.coerceIn(0.02f, 0.95f).toDouble())
+            put("popupNightMode", if (settings.popupNightMode in setOf("auto", "on", "off")) settings.popupNightMode else "auto")
+            put("goingHomeEnabled", settings.goingHomeEnabled)
+            put("goingHomeAddress", settings.goingHomeAddress.trim())
+            put("goingHomeLat", if (settings.goingHomeLat.isFinite()) settings.goingHomeLat else 0.0)
+            put("goingHomeLng", if (settings.goingHomeLng.isFinite()) settings.goingHomeLng else 0.0)
+            put("goingHomeVoiceEnabled", settings.goingHomeVoiceEnabled)
+            put("goingHomeAutoAccept", settings.goingHomeAutoAccept)
+            put("goingHomeMinApproachKm", settings.goingHomeMinApproachKm.coerceIn(0.3, 15.0))
             val hexArr = JSONArray()
             for (k in settings.preferredHexKeys.take(4000)) {
                 hexArr.put(k)
@@ -941,6 +967,55 @@ object RideStorage {
             startMin < endMin -> nowMin in startMin..endMin
             else -> nowMin >= startMin || nowMin <= endMin
         }
+    }
+
+    fun isNightTimeNow(nowCal: Calendar = Calendar.getInstance()): Boolean {
+        val hour = nowCal.get(Calendar.HOUR_OF_DAY)
+        return hour >= 18 || hour < 6
+    }
+
+    fun shouldUseNightPopup(mode: String, nowCal: Calendar = Calendar.getInstance()): Boolean = when (mode) {
+        "on" -> true
+        "off" -> false
+        else -> isNightTimeNow(nowCal)
+    }
+
+    fun hasValidGoingHomeCoords(settings: DriverSettings): Boolean =
+        settings.goingHomeLat != 0.0 && settings.goingHomeLng != 0.0 &&
+            settings.goingHomeLat in -90.0..90.0 && settings.goingHomeLng in -180.0..180.0
+
+    fun haversineKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = Math.sin(dLat / 2.0) * Math.sin(dLat / 2.0) +
+            Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
+            Math.sin(dLng / 2.0) * Math.sin(dLng / 2.0)
+        val c = 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a))
+        return r * c
+    }
+
+    /**
+     * Returns (isHeadingTowardHome, distanceFromDestToHomeKm).
+     * True if destination lands within 3 km of home OR gets at least minApproachKm closer than start.
+     */
+    fun isHeadingTowardHome(
+        startLat: Double?,
+        startLng: Double?,
+        destLat: Double,
+        destLng: Double,
+        homeLat: Double,
+        homeLng: Double,
+        minApproachKm: Double = 1.0
+    ): Pair<Boolean, Double> {
+        val destDist = haversineKm(destLat, destLng, homeLat, homeLng)
+        if (destDist <= 3.0) return true to destDist
+        if (startLat != null && startLng != null) {
+            val startDist = haversineKm(startLat, startLng, homeLat, homeLng)
+            val approach = startDist - destDist
+            return (approach >= minApproachKm.coerceAtLeast(0.3)) to destDist
+        }
+        return (destDist <= 6.0) to destDist
     }
 
     private fun serializeCards(cards: List<SavedRideCard>): String {

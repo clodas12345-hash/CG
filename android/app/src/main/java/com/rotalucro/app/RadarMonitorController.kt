@@ -54,6 +54,9 @@ object RadarMonitorController {
     private var pendingRadarId: String? = null
 
     @Volatile
+    private var missedActiveRadarFixes: Int = 0
+
+    @Volatile
     private var lastOverLimitBeepMonoMs: Long = 0L
 
     private var appContext: Context? = null
@@ -65,6 +68,7 @@ object RadarMonitorController {
     private val staleAlertWatchdog = Runnable {
         activeRadarId = null
         pendingRadarId = null
+        missedActiveRadarFixes = 0
         FixedRadarManager.clearApproachTracking()
         overlay?.hideRadarAlertOnly()
     }
@@ -213,7 +217,7 @@ object RadarMonitorController {
         var registered = false
         try {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_200L, 0f, locationListener, Looper.getMainLooper())
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, locationListener, Looper.getMainLooper())
                 registered = true
             }
         } catch (_: Throwable) {
@@ -239,6 +243,7 @@ object RadarMonitorController {
         mainHandler.removeCallbacks(staleAlertWatchdog)
         activeRadarId = null
         pendingRadarId = null
+        missedActiveRadarFixes = 0
         if (clearTracking) {
             FixedRadarManager.clearApproachTracking()
         }
@@ -256,6 +261,7 @@ object RadarMonitorController {
         }
         activeRadarId = null
         pendingRadarId = null
+        missedActiveRadarFixes = 0
         lastMovingMonoMs = 0L
         FixedRadarManager.clearApproachTracking()
         overlay?.hide()
@@ -346,15 +352,24 @@ object RadarMonitorController {
             if (settings.speedometerEnabled) {
                 speedometerOverlay?.updateSpeed(speedKmh, overLimit = false)
             }
+            if (currentActive != null && missedActiveRadarFixes < 2) {
+                // Evita que 1 oscilação rápida de GPS/bússola apague o pop-up do radar
+                missedActiveRadarFixes += 1
+                return
+            }
             clearActiveRadarAlert(clearTracking = false)
             maybeShowFloatingUpdateReminder(ctx, settings, location)
             return
         }
+        missedActiveRadarFixes = 0
 
         val isNewRadar = (currentActive != match.radar.id)
         if (isNewRadar) {
-            // Exige 2 leituras GPS consecutivas (ou distância muito curta <= 120 m) para evitar falsos alarmes
-            if (match.distanceMeters > 120 && pendingRadarId != match.radar.id) {
+            val highConfidenceFix = match.distanceMeters <= 220 ||
+                (location.hasAccuracy() && location.accuracy <= 18f)
+            // Em leitura precisa (<=18 m) ou próxima (<=220 m), abre o pop-up na hora;
+            // leituras mais distantes/ruidosas ainda pedem 2 confirmações para evitar falso alarme.
+            if (!highConfidenceFix && pendingRadarId != match.radar.id) {
                 pendingRadarId = match.radar.id
                 if (settings.speedometerEnabled) {
                     speedometerOverlay?.updateSpeed(speedKmh, overLimit = false)
@@ -385,7 +400,8 @@ object RadarMonitorController {
         mainHandler.postDelayed(staleAlertWatchdog, STALE_ALERT_WATCHDOG_MS)
 
         if (settings.radarPopupEnabled) {
-            overlay?.showOrUpdate(
+            val targetOverlay = overlay ?: FloatingRadarOverlay(ctx).also { overlay = it }
+            targetOverlay.showOrUpdate(
                 radarId = match.radar.id,
                 distanceMeters = match.distanceMeters,
                 maxSpeedKmh = limit,

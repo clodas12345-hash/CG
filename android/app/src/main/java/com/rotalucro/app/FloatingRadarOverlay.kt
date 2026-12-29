@@ -31,9 +31,11 @@ import kotlin.math.hypot
 class FloatingRadarOverlay(private val context: Context) {
 
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val appWm = context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val density = context.resources.displayMetrics.density
 
+    private var activeWm: WindowManager? = null
     private var rootView: ViewGroup? = null
     private var badgeCardView: LinearLayout? = null
     private var rootParams: WindowManager.LayoutParams? = null
@@ -85,9 +87,15 @@ class FloatingRadarOverlay(private val context: Context) {
         val runTask = Runnable {
             val isAccessibilityCtx = context is AccessibilityService
             if (!isAccessibilityCtx && !Settings.canDrawOverlays(context)) {
+                ClickCertoDiagLog.logThrottled("radar_no_perm", "RADAR", "Pop-up do radar bloqueado: sem permissão de sobreposição", 10_000L)
                 return@Runnable
             }
             mainHandler.removeCallbacks(autoHideRunnable)
+            // Se o Android desanexou a janela do overlay em segundo plano, descarta o view antigo e recria
+            val existingCheck = rootView
+            if (existingCheck != null && (!existingCheck.isAttachedToWindow || existingCheck.windowToken == null)) {
+                hideImmediate()
+            }
             val isNewRadarEncounter = (currentRadarId != radarId) || rootView == null || isShowingReminder
             if (isNewRadarEncounter) {
                 confirmFeedbackUntilMono = 0L
@@ -117,6 +125,7 @@ class FloatingRadarOverlay(private val context: Context) {
 
             val existing = rootView
             if (existing != null) {
+                existing.visibility = View.VISIBLE
                 if (lastMaxSpeedKmh > 0) {
                     speedPickerRowView?.visibility = View.GONE
                 }
@@ -187,12 +196,13 @@ class FloatingRadarOverlay(private val context: Context) {
             val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-            val winTypes = buildList {
-                if (isAccessibilityCtx) add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-                if (Settings.canDrawOverlays(context)) add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            val attempts = buildList<Pair<WindowManager, Int>> {
+                if (isAccessibilityCtx) add(wm to WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                if (Settings.canDrawOverlays(context)) add(appWm to WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
             }
 
-            for (winType in winTypes) {
+            var lastErr: Throwable? = null
+            for ((targetWm, winType) in attempts) {
                 val params = WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
@@ -210,18 +220,28 @@ class FloatingRadarOverlay(private val context: Context) {
                 }
                 try {
                     attachDragListener(container, params)
-                    wm.addView(container, params)
+                    targetWm.addView(container, params)
+                    activeWm = targetWm
                     rootView = container
                     rootParams = params
                     val timeoutMs = if (radarId == "sample") 7_000L else 25_000L
                     mainHandler.postDelayed(autoHideRunnable, timeoutMs)
                     return@Runnable
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    lastErr = e
                     try {
-                        wm.removeViewImmediate(container)
+                        targetWm.removeViewImmediate(container)
                     } catch (_: Throwable) {
                     }
                 }
+            }
+            if (lastErr != null) {
+                ClickCertoDiagLog.logThrottled(
+                    "radar_add_fail",
+                    "RADAR",
+                    "Falha ao abrir pop-up do radar: ${lastErr.javaClass.simpleName}",
+                    8_000L
+                )
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -351,12 +371,12 @@ class FloatingRadarOverlay(private val context: Context) {
             val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-            val winTypes = buildList {
-                if (isAccessibilityCtx) add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-                if (Settings.canDrawOverlays(context)) add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            val attempts = buildList<Pair<WindowManager, Int>> {
+                if (isAccessibilityCtx) add(wm to WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                if (Settings.canDrawOverlays(context)) add(appWm to WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
             }
 
-            for (winType in winTypes) {
+            for ((targetWm, winType) in attempts) {
                 val params = WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
@@ -374,14 +394,15 @@ class FloatingRadarOverlay(private val context: Context) {
                 }
                 try {
                     attachDragListener(container, params)
-                    wm.addView(container, params)
+                    targetWm.addView(container, params)
+                    activeWm = targetWm
                     rootView = container
                     rootParams = params
                     mainHandler.postDelayed(autoHideRunnable, 16_000L)
                     return@Runnable
                 } catch (_: Throwable) {
                     try {
-                        wm.removeViewImmediate(container)
+                        targetWm.removeViewImmediate(container)
                     } catch (_: Throwable) {
                     }
                 }
@@ -420,10 +441,13 @@ class FloatingRadarOverlay(private val context: Context) {
         mainHandler.removeCallbacks(autoHideRunnable)
         stopOverLimitPulse()
         val v = rootView ?: run {
+            activeWm = null
             isShowingReminder = false
             badgeCardView = null
             return
         }
+        val targetWm = activeWm ?: wm
+        activeWm = null
         rootView = null
         badgeCardView = null
         rootParams = null
@@ -442,10 +466,10 @@ class FloatingRadarOverlay(private val context: Context) {
         lastOnSetRadarSpeed = null
         isShowingReminder = false
         try {
-            wm.removeViewImmediate(v)
+            targetWm.removeViewImmediate(v)
         } catch (_: Throwable) {
             try {
-                wm.removeView(v)
+                targetWm.removeView(v)
             } catch (_: Throwable) {
             }
         }
@@ -862,7 +886,7 @@ class FloatingRadarOverlay(private val context: Context) {
                         params.x = (startX + dx.toInt()).coerceIn(0, maxX)
                         params.y = (startY + dy.toInt()).coerceIn(0, maxY)
                         try {
-                            wm.updateViewLayout(v, params)
+                            (activeWm ?: wm).updateViewLayout(v, params)
                         } catch (_: Throwable) {
                         }
                     }
