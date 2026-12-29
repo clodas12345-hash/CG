@@ -3110,12 +3110,17 @@ object RideParser {
         val hasToll = detectTollIncluded(joinedLowerAll)
         val intermunicipalCity = SpIntermunicipalHelper.detectCityOutsideSaoPaulo(dest).orEmpty()
         val isIntermunicipal = intermunicipalCity.isNotBlank()
+        val rawJoinedLower = if (is99) rawLines.joinToString(" ").lowercase(java.util.Locale.ROOT) else ""
+        val preferBottomPopup = is99 && (
+            is99SolicitacoesListLayout(packageName, joinedLowerAll) ||
+                is99SolicitacoesListLayout(packageName, rawJoinedLower)
+            )
 
         if (is99) {
             ClickCertoDiagLog.logThrottled(
                 key = "99_parse_ok",
                 tag = "99_PARSER",
-                message = "Oferta 99 ACEITA: R$ ${String.format(java.util.Locale.US, "%.2f", fareBRL)} | busca=${String.format(java.util.Locale.US, "%.1f", pickupKm)}km/${pickupMin}m | viagem=${String.format(java.util.Locale.US, "%.1f", tripKm)}km/${tripMin}m | pares=${structuredPairs.size} | cat=$category | stop=$hasIntermediateStop (${stopAddresses.size}) | cash=$isCashPayment | toll=$hasToll | outSp=$isIntermunicipal | orig=${origin.take(26)} | dest=${dest.take(26)}",
+                message = "Oferta 99 ACEITA: R$ ${String.format(java.util.Locale.US, "%.2f", fareBRL)} | busca=${String.format(java.util.Locale.US, "%.1f", pickupKm)}km/${pickupMin}m | viagem=${String.format(java.util.Locale.US, "%.1f", tripKm)}km/${tripMin}m | pares=${structuredPairs.size} | cat=$category | stop=$hasIntermediateStop (${stopAddresses.size}) | cash=$isCashPayment | toll=$hasToll | outSp=$isIntermunicipal | bottom=$preferBottomPopup | orig=${origin.take(26)} | dest=${dest.take(26)}",
                 minIntervalMs = 2_000L
             )
         }
@@ -3141,8 +3146,23 @@ object RideParser {
             hasToll = hasToll,
             isIntermunicipal = isIntermunicipal,
             intermunicipalCity = intermunicipalCity,
-            stopAddresses = stopAddresses
+            stopAddresses = stopAddresses,
+            preferBottomPopup = preferBottomPopup
         )
+    }
+
+    fun is99SolicitacoesListLayout(packageName: String, rawText: String): Boolean {
+        if (!DriverSettings.is99Package(packageName) || rawText.isBlank()) return false
+        val normalized = java.text.Normalizer.normalize(rawText, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(java.util.Locale.ROOT)
+        return normalized.contains("solicitacoes") ||
+            normalized.contains("solicitacoe") ||
+            normalized.contains("solicitaco") ||
+            normalized.contains("escolha uma") ||
+            normalized.contains("escolha um") ||
+            normalized.contains("tudo por enquanto") ||
+            Regex("\\b(?:escolher|escolhe|escother|escolhcr)\\b").containsMatchIn(normalized)
     }
 
     private fun detectIntermediateStop(lines: List<String>, joinedLower: String): Boolean {

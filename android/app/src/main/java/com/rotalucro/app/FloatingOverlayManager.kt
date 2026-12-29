@@ -569,7 +569,9 @@ class FloatingOverlayManager(private val context: Context) {
             val targetX = rawTargetX
                 .coerceIn(paneMinX, paneMaxX)
                 .coerceIn(0, maxX)
+            val placeAtBottom = offer.preferBottomPopup
             val topOffset = if (isVerticalSplit) (2 * density).toInt() else (4 * density).toInt()
+            val bottomOffset = if (isVerticalSplit) (8 * density).toInt() else (20 * density).toInt()
             val baseHeightDp = 136f +
                 (if (hasAnyFlag) 24f else 0f) +
                 (if (onMarkRiskHere != null) 28f else 0f)
@@ -577,22 +579,35 @@ class FloatingOverlayManager(private val context: Context) {
             val paneMinY = (effTop + vDividerPad).coerceAtMost(effBottom)
             val paneMaxY = (effBottom - estPopupHeight - vDividerPad).coerceAtLeast(paneMinY)
             val globalMaxY = (screenH - estPopupHeight).coerceAtLeast(0)
-            var targetY = (effTop + topOffset)
-                .coerceIn(paneMinY, paneMaxY)
-                .coerceIn(0, globalMaxY)
+            var estTopY = if (placeAtBottom) {
+                (effBottom - estPopupHeight - bottomOffset)
+                    .coerceIn(paneMinY, paneMaxY)
+                    .coerceIn(0, globalMaxY)
+            } else {
+                (effTop + topOffset)
+                    .coerceIn(paneMinY, paneMaxY)
+                    .coerceIn(0, globalMaxY)
+            }
             // Se houver outro pop-up sobreposto na mesma janela, desloca sem sair dela.
             val stackStepPx = estPopupHeight
             val horizontalOverlap = activeOverlays.entries.any { (otherPkg, otherEntry) ->
                 otherPkg != packageName &&
                     otherEntry.screenRect.width() > 0 &&
                     kotlin.math.abs(otherEntry.screenRect.left - targetX) < (popupWidth * 0.7f).toInt() &&
-                    kotlin.math.abs(otherEntry.screenRect.top - targetY) < (140 * density).toInt()
+                    kotlin.math.abs(otherEntry.screenRect.top - estTopY) < (140 * density).toInt()
             }
             if (horizontalOverlap) {
-                targetY = (targetY + stackStepPx)
-                    .coerceIn(paneMinY, paneMaxY)
-                    .coerceIn(0, globalMaxY)
+                estTopY = if (placeAtBottom) {
+                    (estTopY - stackStepPx)
+                        .coerceIn(paneMinY, paneMaxY)
+                        .coerceIn(0, globalMaxY)
+                } else {
+                    (estTopY + stackStepPx)
+                        .coerceIn(paneMinY, paneMaxY)
+                        .coerceIn(0, globalMaxY)
+                }
             }
+            val targetY = estTopY
 
             fun buildParams(winType: Int, flags: Int): WindowManager.LayoutParams = WindowManager.LayoutParams(
                 popupWidth,
@@ -662,12 +677,15 @@ class FloatingOverlayManager(private val context: Context) {
 
             var addedWm: WindowManager? = null
             var addedWinType: Int = -1
+            var addedParams: WindowManager.LayoutParams? = null
             var lastErr: Throwable? = null
             for ((wm, winType, flags) in attempts) {
                 try {
-                    wm.addView(view, buildParams(winType, flags))
+                    val candidateParams = buildParams(winType, flags)
+                    wm.addView(view, candidateParams)
                     addedWm = wm
                     addedWinType = winType
+                    addedParams = candidateParams
                     break
                 } catch (e: Throwable) {
                     lastErr = e
@@ -678,7 +696,7 @@ class FloatingOverlayManager(private val context: Context) {
                 }
             }
 
-            if (addedWm != null) {
+            if (addedWm != null && addedParams != null) {
                 val typeLabel = when (addedWinType) {
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> "ACCESSIBILITY_OVERLAY"
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY -> "APPLICATION_OVERLAY"
@@ -692,13 +710,31 @@ class FloatingOverlayManager(private val context: Context) {
                 val padPx = (14 * density).toInt()
                 val estRect = Rect(
                     (targetX - padPx).coerceAtLeast(0),
-                    (targetY - padPx).coerceAtLeast(0),
+                    (estTopY - padPx).coerceAtLeast(0),
                     (targetX + popupWidth + padPx).coerceAtMost(screenW),
-                    (targetY + estPopupHeight + padPx).coerceAtMost(screenH)
+                    (estTopY + estPopupHeight + padPx).coerceAtMost(screenH)
                 )
                 val entry = OverlayEntry(view, addedWm, pulse, estRect)
                 view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                     if (v.width > 0 && v.height > 0) {
+                        if (placeAtBottom && v.isAttachedToWindow) {
+                            val maxBottomAllowed = (effBottom - v.height - vDividerPad).coerceAtLeast(paneMinY)
+                            var desiredY = (effBottom - v.height - bottomOffset)
+                                .coerceIn(paneMinY, maxBottomAllowed)
+                                .coerceIn(0, (screenH - v.height).coerceAtLeast(0))
+                            if (horizontalOverlap) {
+                                desiredY = (desiredY - v.height)
+                                    .coerceIn(paneMinY, maxBottomAllowed)
+                                    .coerceIn(0, (screenH - v.height).coerceAtLeast(0))
+                            }
+                            if (kotlin.math.abs(addedParams.y - desiredY) > 2) {
+                                addedParams.y = desiredY
+                                try {
+                                    addedWm.updateViewLayout(v, addedParams)
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
                         val loc = IntArray(2)
                         v.getLocationOnScreen(loc)
                         val measuredRect = Rect(
@@ -715,7 +751,7 @@ class FloatingOverlayManager(private val context: Context) {
                 }
                 activeOverlays[packageName] = entry
                 refreshOverlaySnapshots()
-                ClickCertoDiagLog.log("POPUP", "Pop-up exibido ($packageName, pos=${settings.popupPosition.name}, $typeLabel, ${popupWidth}px em x=$targetX, y=$targetY, win=${effLeft},${effTop}-${effLeft + safeWidth},${effBottom}, scr=${screenW}x${screenH})")
+                ClickCertoDiagLog.log("POPUP", "Pop-up exibido ($packageName, pos=${settings.popupPosition.name}, wantBottom=${offer.preferBottomPopup}, posY=${if (placeAtBottom) "BOTTOM" else "TOP"}, $typeLabel, ${popupWidth}px em x=$targetX, y=$targetY, win=${effLeft},${effTop}-${effLeft + safeWidth},${effBottom}, scr=${screenW}x${screenH})")
             } else {
                 val detail = lastErr?.let { "${it.javaClass.simpleName}: ${it.message?.take(60).orEmpty()}" } ?: "Sem janela disponível"
                 ClickCertoDiagLog.log("POPUP", "Falha ao adicionar pop-up ($packageName): $detail")

@@ -372,7 +372,8 @@ data class RideOffer(
     val hasToll: Boolean = false,
     val isIntermunicipal: Boolean = false,
     val intermunicipalCity: String = "",
-    val stopAddresses: List<String> = emptyList()
+    val stopAddresses: List<String> = emptyList(),
+    val preferBottomPopup: Boolean = false
 )
 
 data class RideCalculation(

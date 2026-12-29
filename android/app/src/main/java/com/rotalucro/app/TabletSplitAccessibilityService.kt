@@ -1292,17 +1292,59 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         } else {
             estimatedA11yOfferApps.remove(appKey)
         }
+        val finalOffer = if (
+            appName == "99" &&
+            !offer.preferBottomPopup &&
+            has99SolicitacoesWindowSignal(root, pkg)
+        ) {
+            offer.copy(preferBottomPopup = true)
+        } else {
+            offer
+        }
         return handleDetectedOffer(
             pkg = pkg,
             appKey = appKey,
             appName = appName,
-            offer = offer,
+            offer = finalOffer,
             bounds = bounds,
             settings = settings,
             foundOfferPackages = foundOfferPackages,
-            source = if (offer.metricsEstimated) "A11Y-EST" else "A11Y",
+            source = if (finalOffer.metricsEstimated) "A11Y-EST" else "A11Y",
             winType = windowType
         )
+    }
+
+    private fun has99SolicitacoesWindowSignal(root: AccessibilityNodeInfo?, pkg: String): Boolean {
+        if (!DriverSettings.is99Package(pkg)) return false
+        fun scanNodeTree(start: AccessibilityNodeInfo?, maxVisits: Int): Boolean {
+            if (start == null) return false
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(start)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < maxVisits) {
+                val n = queue.removeFirst()
+                visited++
+                val t = try { n.text?.toString().orEmpty() } catch (_: Throwable) { "" }
+                if (t.isNotEmpty() && RideParser.is99SolicitacoesListLayout(pkg, t)) return true
+                val d = try { n.contentDescription?.toString().orEmpty() } catch (_: Throwable) { "" }
+                if (d.isNotEmpty() && RideParser.is99SolicitacoesListLayout(pkg, d)) return true
+                val count = try { n.childCount } catch (_: Throwable) { 0 }
+                for (i in 0 until count) {
+                    val child = try { n.getChild(i) } catch (_: Throwable) { null } ?: continue
+                    queue.add(child)
+                }
+            }
+            return false
+        }
+        if (scanNodeTree(root, 180)) return true
+        val windowList = try { windows } catch (_: Throwable) { emptyList() }
+        for (w in windowList) {
+            val wr = try { w.root } catch (_: Throwable) { null } ?: continue
+            val wPkg = resolveWindowPackageName(w, wr, pkg) ?: continue
+            if (!isSameMonitoredApp(wPkg, pkg)) continue
+            if (scanNodeTree(wr, 140)) return true
+        }
+        return false
     }
 
     private fun maybeRunOcrFallback(
@@ -1481,6 +1523,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 emptyList()
             }
             val excludedOverlayRects = overlayRectsAtStart + currentOverlayRects
+            var ocrSaw99SolicitacoesList = false
             ocrExtractor.analyzeSplitRegion(
                 fullScreenBitmap = frame.bitmap,
                 paneBounds = effectiveBounds,
@@ -1493,6 +1536,9 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                 excludeScreenRects = excludedOverlayRects,
                 onRawLines = { _, rawLines, _ ->
                     if (appName == "99" && !isSensitiveAppActive && isServiceRunning) {
+                        if (RideParser.is99SolicitacoesListLayout(pkg, rawLines.joinToString(" "))) {
+                            ocrSaw99SolicitacoesList = true
+                        }
                         val has99CardEvidence = is99IncomingRideCardEvidence(rawLines)
                         handler.post {
                             if (!isSensitiveAppActive && isServiceRunning) {
@@ -1517,13 +1563,18 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                                         return@post
                                     }
                                     ocrNoMatchCountByApp.remove(appKey)
-                                    val chosenOffer = if (fallbackEstimatedOffer != null && result.offer.metricsEstimated) {
+                                    val baseOffer = if (fallbackEstimatedOffer != null && result.offer.metricsEstimated) {
                                         fallbackEstimatedOffer
                                     } else {
                                         result.offer
                                     }
+                                    val chosenOffer = if (appName == "99" && ocrSaw99SolicitacoesList && !baseOffer.preferBottomPopup) {
+                                        baseOffer.copy(preferBottomPopup = true)
+                                    } else {
+                                        baseOffer
+                                    }
                                     val upgradingFromEstimated = !chosenOffer.metricsEstimated && estimatedA11yOfferApps.containsKey(appKey)
-                                    val chosenSource = if (chosenOffer === fallbackEstimatedOffer) "A11Y-EST" else "OCR-${result.region.label}"
+                                    val chosenSource = if (baseOffer === fallbackEstimatedOffer) "A11Y-EST" else "OCR-${result.region.label}"
                                     if (chosenOffer.metricsEstimated) {
                                         estimatedA11yOfferApps[appKey] = appKey
                                     } else {
@@ -1540,7 +1591,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
                                         source = chosenSource,
                                         allowEstimatedUpgrade = upgradingFromEstimated,
                                         onShown = {
-                                            if (chosenOffer !== fallbackEstimatedOffer) {
+                                            if (baseOffer !== fallbackEstimatedOffer) {
                                                 ocrActiveOfferApps[appKey] = SystemClock.elapsedRealtime()
                                             }
                                         }
@@ -3590,11 +3641,22 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val appKey = appSlotKey(pkg)
         val paneBounds = appPaneBoundsByKey[appKey] ?: findWindowBounds(pkg)
         if (paneBounds != null && paneBounds.width() >= 150 && paneBounds.height() >= 150) {
+            val density = resources.displayMetrics.density
             val paneIsSplit = !isNearFullScreenBounds(paneBounds, fullW, fullH)
             val candidateInvalid = candidateBounds == null || candidateBounds.width() < 150 || candidateBounds.height() < 150
             val candidateIsFullscreen = candidateBounds != null && isNearFullScreenBounds(candidateBounds, fullW, fullH)
             val candidateCrossesPane = candidateBounds != null && !paneBounds.contains(candidateBounds)
-            if (paneIsSplit && (candidateInvalid || winType == AccessibilityWindowInfo.TYPE_SYSTEM || candidateIsFullscreen || candidateCrossesPane)) {
+            val candidateIsSubWindow = candidateBounds != null &&
+                paneBounds.height() > (candidateBounds.height() * 1.15f) &&
+                (
+                    candidateBounds.top > (paneBounds.top + (40 * density).toInt()) ||
+                        candidateBounds.bottom < (paneBounds.bottom - (40 * density).toInt())
+                    )
+            if (candidateInvalid ||
+                winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
+                candidateIsSubWindow ||
+                (paneIsSplit && (candidateIsFullscreen || candidateCrossesPane))
+            ) {
                 return Rect(paneBounds)
             }
         }

@@ -362,11 +362,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         val initialTab = intent?.getIntExtra("open_tab", -1) ?: -1
-        if (initialTab in 1..4) {
+        if (initialTab in 1..5) {
             when (initialTab) {
                 2 -> binding.navClicador.performClick()
                 3 -> binding.navHistorico.performClick()
                 4 -> binding.navCalor.performClick()
+                5 -> binding.navRadar.performClick()
             }
         }
     }

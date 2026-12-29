@@ -31,7 +31,8 @@ object App99OfferParser {
         val destinationAddress: String?,
         val passengerRating: String?,
         val category: String?,
-        val rawLines: List<String>
+        val rawLines: List<String>,
+        val preferBottomPopup: Boolean = false
     ) {
         val isComplete: Boolean
             get() = pickupDistanceKm > 0.0 && pickupTimeMin > 0 &&
@@ -63,7 +64,8 @@ object App99OfferParser {
                 timestamp = System.currentTimeMillis(),
                 category = cat,
                 originLat = null,
-                originLng = null
+                originLng = null,
+                preferBottomPopup = preferBottomPopup
             )
         }
     }
@@ -181,6 +183,17 @@ object App99OfferParser {
             else -> "N/D"
         }
 
+        val normalizedForList = java.text.Normalizer.normalize(joinedLower, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(Locale.ROOT)
+        val isSolicitacoesList = normalizedForList.contains("solicitacoes") ||
+            normalizedForList.contains("solicitacoe") ||
+            normalizedForList.contains("solicitaco") ||
+            normalizedForList.contains("escolha uma") ||
+            normalizedForList.contains("escolha um") ||
+            normalizedForList.contains("tudo por enquanto") ||
+            Regex("\\b(?:escolher|escolhe|escother|escolhcr)\\b").containsMatchIn(normalizedForList)
+
         return App99ParsedOffer(
             packageName = packageName,
             fareBRL = fareBRL,
@@ -192,7 +205,8 @@ object App99OfferParser {
             destinationAddress = dest,
             passengerRating = rating,
             category = category,
-            rawLines = cleaned
+            rawLines = cleaned,
+            preferBottomPopup = isSolicitacoesList
         )
     }
 

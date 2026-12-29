@@ -1156,7 +1156,15 @@ class TabletSplitOcrExtractor {
 
             // 1) Reutiliza integralmente o RideParser existente
             RideParser.parseRideOffer(packageName, scopedLines)?.let { parsed ->
-                return parsed.copy(id = "ocr_${region.name.lowercase(Locale.ROOT)}_${packageName}_${System.currentTimeMillis() / 4000}")
+                val forceBottom = DriverSettings.is99Package(packageName) && (
+                    parsed.preferBottomPopup ||
+                        RideParser.is99SolicitacoesListLayout(packageName, joinedLower) ||
+                        RideParser.is99SolicitacoesListLayout(packageName, scopedJoined)
+                    )
+                return parsed.copy(
+                    id = "ocr_${region.name.lowercase(Locale.ROOT)}_${packageName}_${System.currentTimeMillis() / 4000}",
+                    preferBottomPopup = forceBottom
+                )
             }
 
             // 2) Fallback OCR resiliente (exclusivo para 99 quando o ML Kit quebrar formatação de pares)
@@ -1363,7 +1371,8 @@ class TabletSplitOcrExtractor {
                 originRegion = RideCalculator.extractRegion(origin),
                 passengerRating = rating,
                 timestamp = System.currentTimeMillis(),
-                category = category
+                category = category,
+                preferBottomPopup = RideParser.is99SolicitacoesListLayout(packageName, joinedLower)
             )
         }
 

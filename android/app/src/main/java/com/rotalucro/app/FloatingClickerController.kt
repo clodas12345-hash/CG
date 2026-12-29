@@ -89,6 +89,7 @@ class FloatingClickerController(
 
     private var recordOverlayView: View? = null
     private var confirmOverlayView: View? = null
+    private var radarPickerOverlayView: View? = null
 
     private val steps = mutableListOf<ClickerStep>()
     var isVisible: Boolean = false
@@ -248,6 +249,7 @@ class FloatingClickerController(
             stopPlayingImmediate(persistStop = !preserveSavedState)
             stopRecordingOverlay()
             dismissConfirmOverlay()
+            dismissRadarPickerOverlay()
             clearHandleWindows()
             bandLayerView?.let {
                 try { wm.removeView(it) } catch (_: Exception) {}
@@ -277,6 +279,7 @@ class FloatingClickerController(
             stopPlayingImmediate(persistStop = false)
             stopRecordingOverlay()
             dismissConfirmOverlay()
+            dismissRadarPickerOverlay()
             if (isVisible || wasPlaying) {
                 isSuspendedForSensitiveApp = true
             }
@@ -476,6 +479,197 @@ class FloatingClickerController(
             try { wm.removeView(it) } catch (_: Exception) {}
         }
         confirmOverlayView = null
+    }
+
+    private fun dismissRadarPickerOverlay() {
+        radarPickerOverlayView?.let {
+            try { wm.removeView(it) } catch (_: Exception) {}
+        }
+        radarPickerOverlayView = null
+    }
+
+    private fun openQuickAddRadarPicker() {
+        TabletSplitAccessibilityService.notifyInternalOverlayTouch()
+        if (!RadarMonitorController.hasLocationPermission(context)) {
+            Toast.makeText(context, "Libere a permissão de Localização na aba Radar", Toast.LENGTH_LONG).show()
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("open_tab", 5)
+            }
+            try { context.startActivity(intent) } catch (_: Exception) {}
+            return
+        }
+        val loc = RadarMonitorController.getLastKnownLocation(context)
+        if (loc == null) {
+            Toast.makeText(context, "Sem posição GPS atual. Aguarde o sinal e tente novamente.", Toast.LENGTH_LONG).show()
+            return
+        }
+        dismissRadarPickerOverlay()
+
+        val backdrop = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#88000000"))
+            setPadding((18 * density).toInt(), (18 * density).toInt(), (18 * density).toInt(), (18 * density).toInt())
+            setOnClickListener { dismissRadarPickerOverlay() }
+        }
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 16f * density
+                setColor(Color.parseColor("#0F172A"))
+                setStroke((1.5f * density).toInt().coerceAtLeast(2), Color.parseColor("#EF4444"))
+            }
+            setOnClickListener { }
+        }
+        val tvTitle = TextView(context).apply {
+            text = "Cadastrar novo radar aqui"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val tvSub = TextView(context).apply {
+            text = "Selecione o limite de velocidade"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, (3 * density).toInt(), 0, (12 * density).toInt())
+        }
+        card.addView(tvTitle)
+        card.addView(tvSub)
+
+        val speeds = intArrayOf(40, 50, 60, 70, 80, 90, 100, 110)
+        for (rowIdx in 0..1) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (8 * density).toInt()
+                }
+            }
+            for (colIdx in 0..3) {
+                val limit = speeds[rowIdx * 4 + colIdx]
+                val btnSpeed = TextView(context).apply {
+                    text = "$limit"
+                    textSize = 16f
+                    setTextColor(Color.WHITE)
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 12f * density
+                        setColor(Color.parseColor("#1E293B"))
+                        setStroke((1.5f * density).toInt().coerceAtLeast(2), Color.parseColor("#EF4444"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, (46 * density).toInt(), 1f).apply {
+                        if (colIdx < 3) rightMargin = (7 * density).toInt()
+                    }
+                    setOnClickListener {
+                        TabletSplitAccessibilityService.notifyInternalOverlayTouch()
+                        val bearing = if (loc.hasBearing()) loc.bearing else null
+                        FixedRadarManager.addCustomRadar(context, loc.latitude, loc.longitude, limit, bearing)
+                        dismissRadarPickerOverlay()
+                        ClickCertoDiagLog.log("RADAR", "Radar $limit km/h cadastrado via atalho flutuante")
+                        Toast.makeText(context, "Radar de $limit km/h cadastrado aqui!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                row.addView(btnSpeed)
+            }
+            card.addView(row)
+        }
+
+        val btnCancel = TextView(context).apply {
+            text = "Cancelar"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, (10 * density).toInt(), 0, (10 * density).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(Color.parseColor("#334155"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (4 * density).toInt()
+            }
+            setOnClickListener { dismissRadarPickerOverlay() }
+        }
+        card.addView(btnCancel)
+
+        backdrop.addView(
+            card,
+            LinearLayout.LayoutParams((300 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        try {
+            wm.addView(backdrop, params)
+            radarPickerOverlayView = backdrop
+        } catch (_: Exception) {
+            Toast.makeText(context, "Não foi possível abrir atalho de radar", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private inner class RadarShortcutView(ctx: Context) : View(ctx) {
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#EF4444")
+        }
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#1E293B")
+        }
+        private val plusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.WHITE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#FCA5A5")
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f + 1.5f * density
+            val r = 11.5f * density
+            ringPaint.strokeWidth = 2.6f * density
+            plusPaint.strokeWidth = 2.5f * density
+            wavePaint.strokeWidth = 1.6f * density
+
+            // Pequenas ondas de radar acima do círculo
+            val w1 = android.graphics.RectF(cx - 8f * density, cy - r - 6.5f * density, cx + 8f * density, cy - r + 4.5f * density)
+            canvas.drawArc(w1, 215f, 110f, false, wavePaint)
+
+            // Círculo estilo placa de radar com "+"
+            canvas.drawCircle(cx, cy, r, bgPaint)
+            canvas.drawCircle(cx, cy, r, ringPaint)
+
+            val arm = 4.6f * density
+            canvas.drawLine(cx - arm, cy, cx + arm, cy, plusPaint)
+            canvas.drawLine(cx, cy - arm, cx, cy + arm, plusPaint)
+        }
     }
 
     private fun confirmRemoveLastStep() {
@@ -835,6 +1029,16 @@ class FloatingClickerController(
         val btnPlay = makeBtn("▶", "#22C55E", 20f, "Iniciar ou pausar") { togglePlay() }
         playButton = btnPlay
         bar.addView(btnPlay)
+
+        val btnAddRadar = RadarShortcutView(context).apply {
+            contentDescription = "Cadastrar novo radar"
+            val size = (38 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                topMargin = (2 * density).toInt()
+            }
+            setOnClickListener { openQuickAddRadarPicker() }
+        }
+        bar.addView(btnAddRadar)
 
         val btnRecord = makeBtn("◎", "#FFFFFF", 19f, "Gravar alvo na tela") { startRecordingOverlay() }
         recordButton = btnRecord
