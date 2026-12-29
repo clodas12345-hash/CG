@@ -500,7 +500,7 @@ class FloatingOverlayManager(private val context: Context) {
             val isVerticalSplit = safeHeight < (screenH * 0.86f)
             val isMultiWindowSplit = isHorizontalSplit || isVerticalSplit
             val dividerPad = if (isHorizontalSplit) (10 * density).toInt() else (8 * density).toInt()
-            val vDividerPad = if (isVerticalSplit) (10 * density).toInt() else 0
+            val vDividerPad = if (isVerticalSplit) (4 * density).toInt() else 0
 
             val desiredWidth = when {
                 isTabletDevice && !isMultiWindowSplit ->
@@ -569,7 +569,7 @@ class FloatingOverlayManager(private val context: Context) {
             val targetX = rawTargetX
                 .coerceIn(paneMinX, paneMaxX)
                 .coerceIn(0, maxX)
-            val topOffset = if (isVerticalSplit) (14 * density).toInt() else (32 * density).toInt()
+            val topOffset = if (isVerticalSplit) (2 * density).toInt() else (4 * density).toInt()
             val baseHeightDp = 136f +
                 (if (hasAnyFlag) 24f else 0f) +
                 (if (onMarkRiskHere != null) 28f else 0f)
