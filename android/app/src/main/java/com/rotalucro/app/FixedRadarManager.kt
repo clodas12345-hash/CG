@@ -46,14 +46,16 @@ object FixedRadarManager {
     private const val REJECT_ONCE_COOLDOWN_MS = 180_000L
     private const val MIN_TRIGGER_SPEED_MPS = 2.78f // ~10 km/h
     private const val MIN_ACTIVE_BEARING_SPEED_MPS = 2.0f // ~7 km/h
-    private const val MAX_GPS_ACCURACY_NEW_M = 35f
+    private const val MAX_GPS_ACCURACY_NEW_M = 28f
     private const val MAX_GPS_ACCURACY_ACTIVE_M = 45f
-    private const val MAX_AHEAD_ANGLE_NEW_DEG = 42f
-    private const val MAX_AHEAD_ANGLE_ACTIVE_DEG = 68f
-    private const val MAX_CROSS_TRACK_NEW_M = 35.0
-    private const val MAX_CROSS_TRACK_ACTIVE_M = 58.0
-    private const val MAX_ROAD_BEARING_NEW_DEG = 55f
-    private const val MAX_ROAD_BEARING_ACTIVE_DEG = 75f
+    private const val MAX_AHEAD_ANGLE_NEW_DEG = 34f
+    private const val MAX_AHEAD_ANGLE_ACTIVE_DEG = 60f
+    private const val MAX_CROSS_TRACK_NEW_M = 24.0
+    private const val MAX_CROSS_TRACK_ACTIVE_M = 40.0
+    private const val MAX_ROAD_CROSS_TRACK_NEW_M = 17.0
+    private const val MAX_ROAD_CROSS_TRACK_ACTIVE_M = 26.0
+    private const val MAX_ROAD_BEARING_NEW_DEG = 40f
+    private const val MAX_ROAD_BEARING_ACTIVE_DEG = 62f
 
     private val syncExecutor = Executors.newSingleThreadExecutor()
     private val syncInProgress = AtomicBoolean(false)
@@ -440,7 +442,8 @@ object FixedRadarManager {
 
         val results = FloatArray(2)
         var bestMatch: RadarMatch? = null
-        var bestDist = Float.MAX_VALUE
+        var bestScore = Double.MAX_VALUE
+        val gpsAcc = if (location.hasAccuracy()) location.accuracy else 20f
 
         for (dLat in -2..2) {
             for (dLon in -2..2) {
@@ -474,6 +477,11 @@ object FixedRadarManager {
                     }
 
                     val bearingToRadar = normalizeDeg(results[1])
+                    val rBearing = radar.bearingDeg
+                    var driverCrossTrackAbs = 0.0
+                    var roadCrossTrackAbs: Double? = null
+                    var useRoadAxis = false
+
                     if (hasReliableBearing) {
                         val aheadDiff = angleDiffDeg(driverBearing, bearingToRadar)
                         val maxAheadAngle = if (isAlreadyActive) MAX_AHEAD_ANGLE_ACTIVE_DEG else MAX_AHEAD_ANGLE_NEW_DEG
@@ -482,17 +490,37 @@ object FixedRadarManager {
                             if (isAlreadyActive) approachByRadarId.remove(radar.id)
                             continue
                         }
-                        // Filtro lateral: evita disparar em ruas paralelas ou transversais
-                        val maxCrossTrack = if (isAlreadyActive) MAX_CROSS_TRACK_ACTIVE_M else MAX_CROSS_TRACK_NEW_M
-                        val crossTrack = dist * sin(Math.toRadians(aheadDiff.toDouble()))
-                        if (dist > 35f && abs(crossTrack) > maxCrossTrack) {
-                            if (isAlreadyActive) approachByRadarId.remove(radar.id)
-                            continue
+                        driverCrossTrackAbs = abs(dist * sin(Math.toRadians(aheadDiff.toDouble())))
+
+                        if (rBearing != null) {
+                            val roadDiff = angleDiffDeg(driverBearing, rBearing)
+                            val maxRoadBearingDiff = if (isAlreadyActive) MAX_ROAD_BEARING_ACTIVE_DEG else MAX_ROAD_BEARING_NEW_DEG
+                            if (roadDiff > maxRoadBearingDiff) {
+                                if (isAlreadyActive) approachByRadarId.remove(radar.id)
+                                continue
+                            }
+                            // Distância perpendicular real até o eixo da pista do radar (imune a oscilação da bússola em 300-600m)
+                            val bearingRadarToDriver = normalizeDeg(bearingToRadar + 180f)
+                            val laneAxisDiff = angleDiffDeg(rBearing, bearingRadarToDriver)
+                            val rct = abs(dist * sin(Math.toRadians(laneAxisDiff.toDouble())))
+                            roadCrossTrackAbs = rct
+                            useRoadAxis = roadDiff <= 26f
+
+                            // Filtro estrito para pistas paralelas (Local / Central / Expressa) quando o trecho está alinhado e GPS preciso
+                            if (dist > 35f && roadDiff <= 22f && gpsAcc <= 16f && dist <= 450f) {
+                                val maxRoadCross = if (isAlreadyActive) MAX_ROAD_CROSS_TRACK_ACTIVE_M else MAX_ROAD_CROSS_TRACK_NEW_M
+                                if (rct > maxRoadCross) {
+                                    if (isAlreadyActive) approachByRadarId.remove(radar.id)
+                                    continue
+                                }
+                            }
                         }
-                        // Se o radar tem direção cadastrada no OSM, valida o sentido da via
-                        val rBearing = radar.bearingDeg
-                        val maxRoadBearingDiff = if (isAlreadyActive) MAX_ROAD_BEARING_ACTIVE_DEG else MAX_ROAD_BEARING_NEW_DEG
-                        if (rBearing != null && angleDiffDeg(driverBearing, rBearing) > maxRoadBearingDiff) {
+
+                        // Filtro lateral de segurança contra ruas paralelas/transversais
+                        val baseCross = if (useRoadAxis && roadCrossTrackAbs != null) roadCrossTrackAbs else driverCrossTrackAbs
+                        val maxCrossTrack = if (isAlreadyActive) MAX_CROSS_TRACK_ACTIVE_M else MAX_CROSS_TRACK_NEW_M
+                        val dynamicCrossLimit = if (gpsAcc > 16f) maxCrossTrack + (gpsAcc - 16f) * 0.45 else maxCrossTrack
+                        if (dist > 35f && baseCross > dynamicCrossLimit) {
                             if (isAlreadyActive) approachByRadarId.remove(radar.id)
                             continue
                         }
@@ -513,8 +541,29 @@ object FixedRadarManager {
                         updatedMonoMs = nowMono
                     )
 
-                    if (dist < bestDist) {
-                        bestDist = dist
+                    val effectiveCross = if (useRoadAxis && roadCrossTrackAbs != null) roadCrossTrackAbs else driverCrossTrackAbs
+                    val lateralPenalty = if (useRoadAxis && roadCrossTrackAbs != null) {
+                        effectiveCross * 9.5
+                    } else {
+                        effectiveCross * 4.5
+                    }
+                    val distScore = dist * 0.35
+                    // Desempate seguro por velocidade apenas fora do eixo central da própria pista (nunca esconde radar real da sua faixa)
+                    val speedLanePenalty = if (radar.maxSpeedKmh > 0 && speedKmh >= 65 && effectiveCross > 6.5) {
+                        val overLimit = speedKmh - radar.maxSpeedKmh
+                        when {
+                            overLimit >= 32 -> 42.0
+                            overLimit >= 20 -> 18.0
+                            else -> 0.0
+                        }
+                    } else {
+                        0.0
+                    }
+                    val hysteresisBonus = if (isAlreadyActive) -20.0 else 0.0
+                    val totalScore = distScore + lateralPenalty + speedLanePenalty + hysteresisBonus
+
+                    if (totalScore < bestScore) {
+                        bestScore = totalScore
                         bestMatch = RadarMatch(
                             radar = radar,
                             distanceMeters = dist.roundToInt().coerceAtLeast(10),

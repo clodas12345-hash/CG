@@ -18,6 +18,8 @@ import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -58,6 +60,14 @@ object RadarMonitorController {
 
     @Volatile
     private var lastOverLimitBeepMonoMs: Long = 0L
+
+    @Volatile
+    private var hasSmoothedFix: Boolean = false
+    private var smoothedLat: Double = 0.0
+    private var smoothedLon: Double = 0.0
+    private var smoothedBearingDeg: Float = 0f
+    private var hasSmoothedBearing: Boolean = false
+    private var smoothedFixMonoMs: Long = 0L
 
     private var appContext: Context? = null
     private var overlay: FloatingRadarOverlay? = null
@@ -245,6 +255,8 @@ object RadarMonitorController {
         pendingRadarId = null
         missedActiveRadarFixes = 0
         if (clearTracking) {
+            hasSmoothedFix = false
+            hasSmoothedBearing = false
             FixedRadarManager.clearApproachTracking()
         }
         overlay?.hideRadarAlertOnly()
@@ -263,6 +275,8 @@ object RadarMonitorController {
         pendingRadarId = null
         missedActiveRadarFixes = 0
         lastMovingMonoMs = 0L
+        hasSmoothedFix = false
+        hasSmoothedBearing = false
         FixedRadarManager.clearApproachTracking()
         overlay?.hide()
         speedometerOverlay?.hide()
@@ -341,10 +355,11 @@ object RadarMonitorController {
             return
         }
 
+        val smoothedLocation = smoothGpsForRadar(location, nowMono, speedKmh)
         val currentActive = activeRadarId
         val match = FixedRadarManager.findNearestApproachingRadar(
             context = ctx,
-            location = location,
+            location = smoothedLocation,
             alertDistanceMeters = settings.radarAlertDistanceMeters,
             activeRadarId = currentActive
         )
@@ -434,6 +449,63 @@ object RadarMonitorController {
             if ((nowMono - lastOverLimitBeepMonoMs) >= OVER_LIMIT_BEEP_INTERVAL_MS) {
                 lastOverLimitBeepMonoMs = nowMono
                 OverLimitBeepPlayer.playDoublePip()
+            }
+        }
+    }
+
+    private fun smoothGpsForRadar(raw: Location, nowMono: Long, speedKmh: Int): Location {
+        val acc = if (raw.hasAccuracy()) raw.accuracy else 20f
+        val distArr = FloatArray(1)
+        val staleOrJump = !hasSmoothedFix ||
+            (nowMono - smoothedFixMonoMs) > 4_000L ||
+            run {
+                Location.distanceBetween(smoothedLat, smoothedLon, raw.latitude, raw.longitude, distArr)
+                distArr[0] > 120f
+            }
+        if (staleOrJump) {
+            hasSmoothedFix = true
+            smoothedLat = raw.latitude
+            smoothedLon = raw.longitude
+            if (raw.hasBearing() && speedKmh >= 8) {
+                smoothedBearingDeg = ((raw.bearing % 360f) + 360f) % 360f
+                hasSmoothedBearing = true
+            } else {
+                hasSmoothedBearing = false
+            }
+            smoothedFixMonoMs = nowMono
+            return raw
+        }
+
+        // Leituras mais precisas (<=5m) dominam a média; leituras ruidosas (>18m) são amortecidas para não pular de pista
+        val alpha = when {
+            acc <= 5f -> 0.85
+            acc <= 10f -> 0.68
+            acc <= 18f -> 0.45
+            else -> 0.25
+        }
+        smoothedLat += (raw.latitude - smoothedLat) * alpha
+        smoothedLon += (raw.longitude - smoothedLon) * alpha
+        smoothedFixMonoMs = nowMono
+
+        if (raw.hasBearing() && speedKmh >= 8) {
+            val rawRad = Math.toRadians(raw.bearing.toDouble())
+            if (!hasSmoothedBearing) {
+                smoothedBearingDeg = ((raw.bearing % 360f) + 360f) % 360f
+                hasSmoothedBearing = true
+            } else {
+                val bAlpha = alpha.coerceIn(0.30, 0.78)
+                val prevRad = Math.toRadians(smoothedBearingDeg.toDouble())
+                val sinMix = sin(prevRad) * (1.0 - bAlpha) + sin(rawRad) * bAlpha
+                val cosMix = cos(prevRad) * (1.0 - bAlpha) + cos(rawRad) * bAlpha
+                smoothedBearingDeg = ((Math.toDegrees(atan2(sinMix, cosMix)).toFloat() % 360f) + 360f) % 360f
+            }
+        }
+
+        return Location(raw).apply {
+            latitude = smoothedLat
+            longitude = smoothedLon
+            if (hasSmoothedBearing) {
+                bearing = smoothedBearingDeg
             }
         }
     }

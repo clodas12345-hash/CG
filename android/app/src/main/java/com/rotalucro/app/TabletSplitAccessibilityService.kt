@@ -250,6 +250,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     @Volatile
     private var touchPausedUntilMs: Long = 0L
     @Volatile
+    private var activeRideOrNavigationUntilMs: Long = 0L
+    @Volatile
     private var last99OfferCuePauseMs: Long = 0L
     @Volatile
     private var was99OfferEvidenceVisible: Boolean = false
@@ -468,7 +470,7 @@ class TabletSplitAccessibilityService : AccessibilityService() {
     private fun isClickerPausedNow(): Boolean {
         if (isSensitiveAppActive) return true
         val now = System.currentTimeMillis()
-        return now < pausedUntilMs || now < touchPausedUntilMs
+        return now < pausedUntilMs || now < touchPausedUntilMs || now < activeRideOrNavigationUntilMs
     }
 
     private fun isAnyClickerActive(settings: DriverSettings = getSettingsFast()): Boolean {
@@ -1183,6 +1185,24 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
         if (cardLines.isEmpty()) {
             try { checkInTripTransition(appKey, root) } catch (_: Throwable) {}
+            try {
+                val allNodesTexts = ArrayList<String>(48)
+                RideParser.collectNodes(root, allNodesTexts, maxNodes = 70)
+                val joinedTree = allNodesTexts.joinToString(" ").lowercase()
+                if (inTripConfirmKeywords.any { joinedTree.contains(it) } ||
+                    joinedTree.contains("cheguei no embarque") ||
+                    joinedTree.contains("cheguei ao local") ||
+                    joinedTree.contains("chegou ao local") ||
+                    joinedTree.contains("cheguei") ||
+                    joinedTree.contains("aguardando passageiro") ||
+                    joinedTree.contains("contatar passageiro") ||
+                    joinedTree.contains("a caminho") ||
+                    joinedTree.contains("cheguei no destino")
+                ) {
+                    activeRideOrNavigationUntilMs = System.currentTimeMillis() + 8_000L
+                    pauseClickerForRide(pkg, appName, settings, "tela_em_viagem_ou_navegacao")
+                }
+            } catch (_: Throwable) {}
             if (appName == "99") {
                 if (!ocrActiveOfferApps.containsKey(appKey)) {
                     was99OfferEvidenceVisible = false
@@ -1236,6 +1256,24 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         }
 
         if (offer == null) {
+            try {
+                val allNodesTexts = ArrayList<String>(48)
+                RideParser.collectNodes(root, allNodesTexts, maxNodes = 70)
+                val joinedTree = allNodesTexts.joinToString(" ").lowercase()
+                if (inTripConfirmKeywords.any { joinedTree.contains(it) } ||
+                    joinedTree.contains("cheguei no embarque") ||
+                    joinedTree.contains("cheguei ao local") ||
+                    joinedTree.contains("chegou ao local") ||
+                    joinedTree.contains("cheguei") ||
+                    joinedTree.contains("aguardando passageiro") ||
+                    joinedTree.contains("contatar passageiro") ||
+                    joinedTree.contains("a caminho") ||
+                    joinedTree.contains("cheguei no destino")
+                ) {
+                    activeRideOrNavigationUntilMs = System.currentTimeMillis() + 8_000L
+                    pauseClickerForRide(pkg, appName, settings, "tela_em_viagem_ou_navegacao")
+                }
+            } catch (_: Throwable) {}
             val hasFare = cardLines.any { it.contains("R$", ignoreCase = true) }
             val pairsCount = try { RideParser.extractTimeDistancePairsCount(cardLines) } catch (_: Throwable) { -1 }
             perAppDiagStatus[appName] = "$appName: cartaz (${cardLines.size} txt, R$=${if (hasFare) "sim" else "não"}, pares=$pairsCount)"
@@ -1256,6 +1294,8 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             maybeRunOcrFallback(pkg, bounds, settings, triggerReason = "oferta_nao_validada", winType = windowType)
             return false
         }
+
+        activeRideOrNavigationUntilMs = 0L
 
         // Não sobrescreve uma leitura OCR exata (com selos reais do mapa) por uma estimativa A11Y sem selos
         if (offer.metricsEstimated && ocrActiveOfferApps.containsKey(appKey)) {
