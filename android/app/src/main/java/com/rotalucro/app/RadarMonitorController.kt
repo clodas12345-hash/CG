@@ -553,7 +553,7 @@ object RadarMonitorController {
             val fadeCount = (SAMPLE_RATE * 0.006).roundToInt().coerceAtLeast(1)
             val total = pip1Count + gapCount + pip2Count
             val out = ShortArray(total)
-            val amp = Short.MAX_VALUE * 0.42
+            val amp = Short.MAX_VALUE * 0.42 * 1.15
 
             fun fillTone(offset: Int, count: Int, freqHz: Double) {
                 for (i in 0 until count) {

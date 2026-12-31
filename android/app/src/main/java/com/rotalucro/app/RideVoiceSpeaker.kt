@@ -678,12 +678,12 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
         }
         lastSpokenMessage = message
         lastSpokenTimeMs = now
-        speakRaw(message, queueMode)
+        speakRaw(message, queueMode, volumeFactor = 1.15f)
     }
 
-    private fun speakRaw(message: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
+    private fun speakRaw(message: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH, volumeFactor: Float = 1.0f) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.postAtFrontOfQueue { speakRaw(message, queueMode) }
+            mainHandler.postAtFrontOfQueue { speakRaw(message, queueMode, volumeFactor) }
             return
         }
         if (!isReady || tts == null) {
@@ -712,9 +712,9 @@ class RideVoiceSpeaker(context: Context) : TextToSpeech.OnInitListener {
             if (appliedVoiceSig != buildVoiceSignature(settings)) {
                 applySofterVoiceProfile(tts, settings, force = true)
             }
-            val boost = settings.voiceVolumeBoost.coerceIn(0.5f, 3.0f)
+            val boost = (settings.voiceVolumeBoost.coerceIn(0.5f, 3.0f) * volumeFactor).coerceIn(0.5f, 3.5f)
             val params = Bundle().apply {
-                // KEY_PARAM_VOLUME: 1.0f is standard, 1.5f is +50% louder as requested
+                // KEY_PARAM_VOLUME: 1.0f is standard, multiplied by volumeFactor (+15% for radar)
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, boost)
             }
             val speakRes = tts?.speak(message, queueMode, params, "ride_${System.currentTimeMillis()}")
