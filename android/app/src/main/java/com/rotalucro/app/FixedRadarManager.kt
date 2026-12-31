@@ -87,6 +87,26 @@ object FixedRadarManager {
     private var gridIndex: Map<Long, List<SpeedRadar>> = emptyMap()
 
     @Volatile
+    var activeWazeSpeedLimitKmh: Int = 0
+
+    @Volatile
+    var activeWazeLaneType: String = "" // "local", "central", "expressa"
+
+    fun updateWazeNavigationContext(speedLimitKmh: Int, laneType: String) {
+        if (speedLimitKmh in 20..140) {
+            activeWazeSpeedLimitKmh = speedLimitKmh
+        } else if (speedLimitKmh == 0) {
+            activeWazeSpeedLimitKmh = 0
+        }
+        val cleanLane = laneType.lowercase(Locale.ROOT).trim()
+        if (cleanLane in listOf("local", "central", "expressa", "marginal")) {
+            activeWazeLaneType = cleanLane
+        } else if (cleanLane.isEmpty()) {
+            activeWazeLaneType = ""
+        }
+    }
+
+    @Volatile
     private var statusListener: (() -> Unit)? = null
 
     private data class TrackedApproach(
@@ -508,7 +528,11 @@ object FixedRadarManager {
 
                             // Filtro estrito para pistas paralelas (Local / Central / Expressa) quando o trecho está alinhado e GPS preciso
                             if (dist > 35f && roadDiff <= 22f && gpsAcc <= 16f && dist <= 450f) {
-                                val maxRoadCross = if (isAlreadyActive) MAX_ROAD_CROSS_TRACK_ACTIVE_M else MAX_ROAD_CROSS_TRACK_NEW_M
+                                var maxRoadCross = if (isAlreadyActive) MAX_ROAD_CROSS_TRACK_ACTIVE_M else MAX_ROAD_CROSS_TRACK_NEW_M
+                                if (activeWazeLaneType.isNotEmpty()) {
+                                    // Se o Waze indica pista expressa ou local, aperta a tolerância lateral para evitar cruzar pistas paralelas
+                                    maxRoadCross = if (isAlreadyActive) 18.0 else 12.0
+                                }
                                 if (rct > maxRoadCross) {
                                     if (isAlreadyActive) approachByRadarId.remove(radar.id)
                                     continue
@@ -548,9 +572,10 @@ object FixedRadarManager {
                         effectiveCross * 4.5
                     }
                     val distScore = dist * 0.35
+                    val effectiveSpeedLimit = speedOverrides[radar.id] ?: if (activeWazeSpeedLimitKmh > 0) activeWazeSpeedLimitKmh else radar.maxSpeedKmh
                     // Desempate seguro por velocidade apenas fora do eixo central da própria pista (nunca esconde radar real da sua faixa)
-                    val speedLanePenalty = if (radar.maxSpeedKmh > 0 && speedKmh >= 65 && effectiveCross > 6.5) {
-                        val overLimit = speedKmh - radar.maxSpeedKmh
+                    val speedLanePenalty = if (effectiveSpeedLimit > 0 && speedKmh >= 65 && effectiveCross > 6.5) {
+                        val overLimit = speedKmh - effectiveSpeedLimit
                         when {
                             overLimit >= 32 -> 42.0
                             overLimit >= 20 -> 18.0
@@ -564,8 +589,13 @@ object FixedRadarManager {
 
                     if (totalScore < bestScore) {
                         bestScore = totalScore
+                        val resolvedRadar = if (activeWazeSpeedLimitKmh > 0 && radar.maxSpeedKmh <= 0) {
+                            radar.copy(maxSpeedKmh = activeWazeSpeedLimitKmh)
+                        } else {
+                            radar
+                        }
                         bestMatch = RadarMatch(
-                            radar = radar,
+                            radar = resolvedRadar,
                             distanceMeters = dist.roundToInt().coerceAtLeast(10),
                             currentSpeedKmh = speedKmh
                         )

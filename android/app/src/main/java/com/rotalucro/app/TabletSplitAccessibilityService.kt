@@ -3123,6 +3123,15 @@ class TabletSplitAccessibilityService : AccessibilityService() {
         val windowList = try { windows } catch (_: Exception) { emptyList() }
         val activeRoot = try { rootInActiveWindow } catch (_: Exception) { null }
 
+        // Rastreia janelas de navegação (Waze / Google Maps) para capturar velocidade e tipo de via (local/expressa)
+        for (window in windowList) {
+            val rawRoot = try { window.root } catch (_: Exception) { null } ?: continue
+            val rawPkg = try { rawRoot.packageName?.toString()?.lowercase(Locale.ROOT).orEmpty() } catch (_: Exception) { "" }
+            if (rawPkg.contains("waze") || rawPkg.contains("maps")) {
+                scanNavigationNodeTree(rawRoot)
+            }
+        }
+
         // BLOQUEIO IMEDIATO PARA BANCOS: verifica packageName bruto antes de ler qualquer nó/texto/overlay
         for (window in windowList) {
             val rawRoot = try { window.root } catch (_: Exception) { null } ?: continue
@@ -3918,6 +3927,50 @@ class TabletSplitAccessibilityService : AccessibilityService() {
             RadarMonitorController.syncState(applicationContext, applicationContext)
         } else {
             RadarMonitorController.stop()
+        }
+    }
+
+    private fun scanNavigationNodeTree(node: AccessibilityNodeInfo?) {
+        if (node == null) return
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(node)
+        var visited = 0
+        var detectedSpeed = 0
+        var detectedLane = ""
+        while (queue.isNotEmpty() && visited < 100) {
+            visited++
+            val cur = queue.removeFirst() ?: continue
+            try {
+                val text = cur.text?.toString()?.trim().orEmpty()
+                val desc = cur.contentDescription?.toString()?.trim().orEmpty()
+                val combined = "$text $desc".lowercase(Locale.ROOT)
+
+                if (text.matches(Regex("^(30|40|50|60|70|80|90|100|110|120)$"))) {
+                    val spd = text.toIntOrNull() ?: 0
+                    if (spd in 20..140) {
+                        detectedSpeed = spd
+                    }
+                }
+                if (combined.contains("expressa") || combined.contains("marginal")) {
+                    detectedLane = "expressa"
+                } else if (combined.contains("local")) {
+                    detectedLane = "local"
+                } else if (combined.contains("central")) {
+                    detectedLane = "central"
+                }
+
+                val childCount = cur.childCount
+                for (i in 0 until minOf(childCount, 12)) {
+                    val child = cur.getChild(i)
+                    if (child != null) {
+                        queue.add(child)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        if (detectedSpeed > 0 || detectedLane.isNotEmpty()) {
+            FixedRadarManager.updateWazeNavigationContext(detectedSpeed, detectedLane)
         }
     }
 }
